@@ -2,7 +2,7 @@
 (RigModules design/asset-editor.md, D61).
 
 No Qt. A view connects to changed and reads summary, fields and enum_names. A control's shape is plain attributes on its
-rigControlNode (RigModules D26): shapeType, shapeTransform (a matrix), filled and wireframeAlpha. The model shows the
+rigControlNode (RigModules D26): shapeType, shapeTransform (a matrix), filled, xray, and wireframeAlpha. The model shows the
 matrix as translate, rotate and scale, and sets them with setAttr, so RigModules changes nothing. An edit is either
 "set" (every selected control gets the value) or "adjust" (each control's own value is changed by it: translate,
 rotate and alpha add, scale multiplies), and is one undo step.
@@ -35,6 +35,7 @@ SHAPE_TYPE_FIELD = FieldSpec("shapeType", "Shape", "choice", tip="Its choices ar
 APPEARANCE_FIELDS = (
     SHAPE_TYPE_FIELD,
     FieldSpec("filled", "Filled", "bool", tip="Fill the shape at 0.75 of the wire's alpha"),
+    FieldSpec("xray", "Xray", "bool", tip="Let the shape draw through geometry"),
     FieldSpec("wireframeAlpha", "Alpha", "float", tip="0 to 1"),
 )
 TRANSFORM_FIELDS = _transform_fields()
@@ -86,12 +87,13 @@ class ShapeModel:
 
     def _read_fields(self) -> dict[str, FieldState]:
         names = self.enum_names
-        values: dict[str, list] = {"shapeType": [], "filled": [], "wireframeAlpha": [], "scale": []}
+        values: dict[str, list] = {"shapeType": [], "filled": [], "wireframeAlpha": [], "scale": [], "xray" : []}
         for name in _COMPONENTS:
             values[name] = []
         for control in self.controls:
             values["shapeType"].append(names[cmds.getAttr(control + ".shapeType")])
             values["filled"].append(bool(cmds.getAttr(control + ".filled")))
+            values["xray"].append(bool(cmds.getAttr(control + ".xray")))
             values["wireframeAlpha"].append(float(cmds.getAttr(control + ".wireframeAlpha")))
             translate, rotate, scale = shapemath.decompose(cmds.getAttr(control + ".shapeTransform"))
             parts = {"translate": translate, "rotate": rotate, "scale": scale}
@@ -134,6 +136,9 @@ class ShapeModel:
         if name == "filled":
             flag = bool(value)
             return lambda control: cmds.setAttr(control + ".filled", flag)
+        if name == "xray":
+            flag = bool(value)
+            return lambda control: cmds.setAttr(control + ".xray", flag)
         if name != "wireframeAlpha" and name != "scale" and name not in _COMPONENTS:
             raise RuntimeError(f"{name!r} is not a shape field.")
         number = self._number(name, value)
