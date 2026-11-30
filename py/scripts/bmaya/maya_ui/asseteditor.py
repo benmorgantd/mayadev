@@ -201,6 +201,10 @@ class AssetEditor(QtWidgets.QWidget):
         self.markup_form.field_edited.connect(
             lambda name, value: self.run(lambda: self.session.markup.set_field(name, value)))
         layout.addWidget(self.markup_form)
+
+        v_expander = QtWidgets.QSpacerItem(0, 1, QtWidgets.QSizePolicy.Minimum, QtWidgets.QSizePolicy.Expanding)
+        layout.addItem(v_expander)
+
         row = QtWidgets.QHBoxLayout()
         self.remove_markup_button = QtWidgets.QPushButton("Remove Markup")
         self.remove_markup_button.setToolTip("Remove the markup of the selected joints")
