@@ -1102,7 +1102,7 @@ def prune_to_max_influences(max_influences: int = 4) -> int:
 def bake_delta_mush_to_skin_cluster(smoothing_iterations: int = 10, smoothing_step: float = 0.5, envelope: float = 1.0,
                                     weight_smoothness: float = 0.25, pose_angle: float = 30.0) -> int:
     """Rewrites the skin weights of the selected skinned meshes so linear blend skinning comes close to what a delta mush
-    would make of it (RigModules D82): a first pass of clean weights from a rough skin. It reads the skeleton and the
+    would make of it (RigModules D83): a first pass of clean weights from a rough skin. It reads the skeleton and the
     current weights, poses the skeleton in pure math, and only sets weights, so nothing in the scene is animated or
     changed besides the weights. The rig is found from the meshes' influences. `smoothing_iterations` and
     `smoothing_step` describe the delta mush to match, `envelope` is how far the weights move toward the solution,
