@@ -173,6 +173,11 @@
                 },
                 {
                     "type": "tool",
+                    "tool": "rigmodules.weights.bake_delta_mush",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
                     "tool": "rigmodules.weights.brush",
                     "enabled": true
                 },

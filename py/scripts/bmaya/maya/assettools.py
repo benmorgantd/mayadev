@@ -1099,6 +1099,23 @@ def prune_to_max_influences(max_influences: int = 4) -> int:
     return changed
 
 
+def bake_delta_mush_to_skin_cluster(smoothing_iterations: int = 10, smoothing_step: float = 0.5, envelope: float = 1.0,
+                                    weight_smoothness: float = 0.25, pose_angle: float = 30.0) -> int:
+    """Rewrites the skin weights of the selected skinned meshes so linear blend skinning comes close to what a delta mush
+    would make of it (RigModules D82): a first pass of clean weights from a rough skin. It reads the skeleton and the
+    current weights, poses the skeleton in pure math, and only sets weights, so nothing in the scene is animated or
+    changed besides the weights. The rig is found from the meshes' influences. `smoothing_iterations` and
+    `smoothing_step` describe the delta mush to match, `envelope` is how far the weights move toward the solution,
+    `weight_smoothness` blends the change across neighbors and `pose_angle` is the joint turn, in degrees, the solve
+    samples. Locked influences and the skinCluster's maximum influences are kept. One undo step. Returns the number of
+    vertices that changed."""
+    changed = cmds.bakeDeltaMushToSkinCluster(
+        smoothingIterations=smoothing_iterations, smoothingStep=smoothing_step, envelope=envelope,
+        weightSmoothness=weight_smoothness, poseAngle=pose_angle)
+    bmaya.core.log.info(f"Baked a delta mush into the skin weights of {changed} vertex(es).")
+    return changed
+
+
 def activate_skin_brush(operation: str | None = None, radius: float | None = None, strength: float | None = None) -> str:
     """Makes the RigModules skin brush the active tool and returns the context's name (RigModules D65). Drag over the
     selected skinned meshes to paint: the weights under the brush are smoothed, the radius is a length over the mesh

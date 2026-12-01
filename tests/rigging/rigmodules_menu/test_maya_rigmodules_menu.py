@@ -70,7 +70,7 @@ class MenuLayout(unittest.TestCase):
     def test_every_tool_is_in_the_menu_once(self):
         ids = [item.tool for item in _layout().tool_items()]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 54)
+        self.assertEqual(len(ids), 55)
 
     def test_the_markers_submenu(self):
         # RigModules D73: make a foot's six markers, mirror them, and save and load the asset's markers file.
@@ -543,6 +543,21 @@ class MenuScripts(unittest.TestCase):
     def test_prune_to_max_influences_needs_a_mesh(self):
         with self.assertRaises(RuntimeError):
             self.run_tool("Prune to Max Influences (4)", None)
+
+    def test_bake_delta_mush_rewrites_the_selected_mesh_in_one_undo_step(self):
+        cmds = self.cmds
+        box, cluster = self.make_skinned_box()
+        before = [cmds.skinPercent(cluster, f"{box}.vtx[{v}]", query=True, value=True) for v in range(8)]
+        self.run_tool("Bake Delta Mush to Skin Weights", [box])
+        for v in range(8):
+            row = cmds.skinPercent(cluster, f"{box}.vtx[{v}]", query=True, value=True)
+            self.assertAlmostEqual(sum(row), 1.0, places=6)
+        cmds.undo()
+        self.assertEqual([cmds.skinPercent(cluster, f"{box}.vtx[{v}]", query=True, value=True) for v in range(8)], before)
+
+    def test_bake_delta_mush_needs_a_mesh(self):
+        with self.assertRaises(RuntimeError):
+            self.run_tool("Bake Delta Mush to Skin Weights", None)
 
     def test_the_skin_brush_needs_a_gui_maya(self):
         # Maya creates no contexts in batch, so mayapy can only check the refusal. The brush itself is checked by hand.

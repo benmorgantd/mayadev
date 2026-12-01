@@ -298,6 +298,18 @@
             "enabled": true
         },
         {
+            "id": "rigmodules.weights.bake_delta_mush",
+            "name": "Bake Delta Mush to Skin Weights",
+            "short_name": "Bake Delta Mush",
+            "call": {
+                "module": "bmaya.maya.assettools",
+                "function": "bake_delta_mush_to_skin_cluster",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
             "id": "rigmodules.weights.brush",
             "name": "Skin Brush",
             "short_name": "Skin Brush",
