@@ -557,13 +557,17 @@ def save_textures(node: str, look: str | None = None, copy_in: bool = False) -> 
 
 
 def import_textures(node: str, material: str, sources: dict[str, str], look: str | None = None,
-                    meshes: list[str] | None = None) -> bmaya.maya.assettextures.ApplyReport:
+                    meshes: list[str] | None = None, packing=None, adjust=None
+                    ) -> bmaya.maya.assettextures.ApplyReport:
     """Brings images into the look's textures folder under the naming convention,
     <asset>_<look>_<material>_<kind>.<extension> (bmaya.core.asset.textures.import_images), maps them in the look's
     textures file and builds the rig's shading from it. material names the material (body, head, ...): a look with
-    several imports each under its own name. sources maps an image kind (albedo, normal, rough, metal, emission,
-    opacity) to a file. The material is worn by meshes (transforms in the rig's namespace, every marked mesh of the
-    rig when left out), and it keeps the slots sources doesn't name. Other materials and the meshes that wear them are
+    several imports each under its own name. sources maps an image kind (albedo, normal, rough, metal, ao, emission,
+    opacity, packed) to a file. A packed image holds several values, one per channel, and packing says which slot
+    reads which channel (a name from bmaya.core.asset.textures.PACKINGS, or a dict of slot -> Slot, which can also
+    aim a slot at the alpha of the albedo). adjust maps a slot to the invert, scale or offset to put on it. Both work
+    on the material's existing images, so sources can be empty. The material is worn by meshes (transforms in the
+    rig's namespace, every marked mesh of the rig when left out), and it keeps the slots the import doesn't set. Other materials and the meshes that wear them are
     left as they are, and a mesh named here moves to this material. look is as in save_skin_weights. Raises
     TexturesError before a file is touched for a bad image or material name, and AssetError for a mesh with no
     meshId. Returns what load_textures does."""
@@ -583,25 +587,85 @@ def import_textures(node: str, material: str, sources: dict[str, str], look: str
     if not chosen:
         raise bmaya.core.asset.AssetError(f"The rig {info.rig_name!r} has no marked mesh to put the images on.")
     texture_map = bmaya.core.asset.textures.import_images(
-        asset, look, material, sources, {mesh_id: _short_node_name(mesh) for mesh_id, mesh in chosen.items()})
+        asset, look, material, sources, {mesh_id: _short_node_name(mesh) for mesh_id, mesh in chosen.items()}, packing,
+        adjust)
     path = bmaya.maya.assettextures.save_file(asset, look, texture_map)
-    bmaya.core.log.info(f"Imported {len(sources)} image(s) as the material {material!r} of {asset.id} look {look!r}: "
+    bmaya.core.log.info(f"Imported {len(sources)} image(s), {len(packing or {})} channel setting(s) and "
+                        f"{len(adjust or {})} adjustment(s) as the material {material!r} of {asset.id} look {look!r}: "
                         f"{path}")
     return load_textures(node, look)
+
+
+Packing = typing.Literal["", "orm", "gltf", "metalSmooth"]
+ChannelFrom = typing.Literal["", "packed.r", "packed.g", "packed.b", "packed.a", "albedo.a"]
+Toggle = typing.Literal["", "yes", "no"]
+PACKED_SLOTS = ("occlusion", "roughness", "metalness", "opacity")   # the single values the form can aim at a channel
 
 
 @dataclasses.dataclass
 class TextureFiles:
     """The form of Import Textures: the material's name, and a file for each kind of image. An empty file is left as it
-    is, so a later import can add a kind to a material."""
+    is, so a later import can add a kind to a material.
+
+    packed is one image with several values in its channels. packing picks a layout that sets the channels: orm
+    (occlusion, roughness, metalness in R, G, B), gltf (roughness G, metalness B) or metalSmooth (metalness R,
+    smoothness in A). Each <slot>_from sets one slot by hand and wins over the packing: packed.g reads the green
+    channel of the packed image, albedo.a the alpha of the albedo. <slot>_invert, <slot>_scale and <slot>_offset adjust
+    what the slot reads (value * scale + offset, after an invert) for the settings that are filled in; a slot the
+    material already has can be adjusted with no image at all."""
 
     material: str = ""
     albedo: ImagePath = ImagePath("")
     normal: ImagePath = ImagePath("")
     rough: ImagePath = ImagePath("")
     metal: ImagePath = ImagePath("")
+    ao: ImagePath = ImagePath("")
     emission: ImagePath = ImagePath("")
     opacity: ImagePath = ImagePath("")
+    packed: ImagePath = ImagePath("")
+    packing: Packing = ""
+    occlusion_from: ChannelFrom = ""
+    occlusion_invert: Toggle = ""
+    occlusion_scale: str = ""
+    occlusion_offset: str = ""
+    roughness_from: ChannelFrom = ""
+    roughness_invert: Toggle = ""
+    roughness_scale: str = ""
+    roughness_offset: str = ""
+    metalness_from: ChannelFrom = ""
+    metalness_invert: Toggle = ""
+    metalness_scale: str = ""
+    metalness_offset: str = ""
+    opacity_from: ChannelFrom = ""
+    opacity_invert: Toggle = ""
+    opacity_scale: str = ""
+    opacity_offset: str = ""
+
+
+def _form_channels(answer: TextureFiles) -> tuple[dict[str, bmaya.core.asset.textures.Slot] | None, dict | None]:
+    """The packing and the adjustments a filled-in TextureFiles asks for (import_textures' packing and adjust).
+    Raises TexturesError for a scale or offset that isn't a number."""
+    textures = bmaya.core.asset.textures
+    packing: dict[str, textures.Slot] = dict(textures.PACKINGS[answer.packing]) if answer.packing else {}
+    adjust: dict[str, dict] = {}
+    for slot in PACKED_SLOTS:
+        source = getattr(answer, slot + "_from")
+        if source:
+            image, channel = source.split(".")
+            packing[slot] = textures.Slot("" if image == textures.PACKED_WORD else image, channel)
+        changes: dict = {}
+        if getattr(answer, slot + "_invert"):
+            changes["invert"] = getattr(answer, slot + "_invert") == "yes"
+        for key in ("scale", "offset"):
+            text = getattr(answer, f"{slot}_{key}").strip()
+            if text:
+                try:
+                    changes[key] = float(text)
+                except ValueError:
+                    raise textures.TexturesError(f"The {key} of the {slot} is {text!r}: use a number.") from None
+        if changes:
+            adjust[slot] = changes
+    return packing or None, adjust or None
 
 
 def ask_and_import_textures(rig_root: str, look: str | None = None,
@@ -619,8 +683,11 @@ def ask_and_import_textures(rig_root: str, look: str | None = None,
     answer = _prompter(prompter).ask_form("Import Textures", TextureFiles())
     if answer is None:
         return None
-    sources = {word: str(path) for word, path in dataclasses.asdict(answer).items() if word != "material" and path}
-    return import_textures(rig_root, answer.material.strip(), sources, look, sorted(chosen))
+    textures = bmaya.core.asset.textures
+    sources = {word: str(path) for word, path in dataclasses.asdict(answer).items()
+               if (word in textures.FILE_SLOTS or word == textures.PACKED_WORD) and path}
+    packing, adjust = _form_channels(answer)
+    return import_textures(rig_root, answer.material.strip(), sources, look, sorted(chosen), packing, adjust)
 
 
 def import_textures_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> None:

@@ -170,6 +170,22 @@ class Forms(MayaUiTest):
         self.assertEqual(form.value(), bmaya.maya.assettools.ClipSettings(additive="local"))
 
 
+    def test_the_import_textures_form_has_dropdowns_for_the_packing_and_each_slot_channel(self):
+        from PySide6 import QtWidgets
+        import bmaya.maya.assettools
+        import bmaya.maya_ui.widgets
+        value = bmaya.maya.assettools.TextureFiles(
+            material="body", packing="orm", roughness_from="packed.a", roughness_invert="yes", roughness_scale="0.5",
+            opacity_from="albedo.a")
+        form = bmaya.maya_ui.widgets.DataclassForm(value)
+        options = lambda name: tuple(form.widgets[name].itemText(i) for i in range(form.widgets[name].count()))
+        self.assertEqual(options("packing"), ("", "orm", "gltf", "metalSmooth"))
+        self.assertEqual(options("roughness_from"), ("", "packed.r", "packed.g", "packed.b", "packed.a", "albedo.a"))
+        self.assertEqual(options("metalness_invert"), ("", "yes", "no"))
+        self.assertIsInstance(form.widgets["roughness_scale"], QtWidgets.QLineEdit)
+        self.assertEqual(form.value(), value, "the dropdowns and text fields read back what was shown")
+
+
 class SignatureFormTest(MayaUiTest):
 
     def test_a_required_argument_is_always_set(self):

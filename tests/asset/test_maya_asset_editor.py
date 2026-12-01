@@ -384,7 +384,9 @@ class FileRows(EditorBase):
         folder = self.hero.path("textures", "default")
         os.makedirs(folder)
         texture_map = bmaya.core.asset.textures.TextureMap(
-            {"mat": bmaya.core.asset.textures.Material(slots={"baseColor": "a.png"})},
+            {"mat": bmaya.core.asset.textures.Material(
+                images={"albedo": bmaya.core.asset.textures.Image("a.png")},
+                slots={"baseColor": bmaya.core.asset.textures.Slot("albedo")})},
             {"id1": bmaya.core.asset.textures.MeshEntry("box_geo", "mat")})
         bmaya.core.asset.textures.write(bmaya.core.asset.textures.get_path(folder), texture_map)
         files.refresh()

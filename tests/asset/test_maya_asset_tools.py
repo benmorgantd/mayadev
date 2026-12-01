@@ -1788,7 +1788,7 @@ class AssetTools(unittest.TestCase):
 
     def textured_material(self, mesh, files, name="box_mat", namespace=""):
         """Assigns a standardSurface to the mesh with a file node per slot of files (slot -> path), wired as an artist
-        wires them: colour straight in, roughness by alpha, the normal map through a bump2d."""
+        wires them: colour straight in, roughness from the red channel, the normal map through a bump2d."""
         cmds = self.cmds
         prefix = f":{namespace}:" if namespace else ""
         shader = cmds.shadingNode("standardSurface", asShader=True, name=prefix + name)
@@ -1800,7 +1800,7 @@ class AssetTools(unittest.TestCase):
             if slot == "baseColor":
                 cmds.connectAttr(node + ".outColor", shader + ".baseColor")
             elif slot == "roughness":
-                cmds.connectAttr(node + ".outAlpha", shader + ".specularRoughness")
+                cmds.connectAttr(node + ".outColorR", shader + ".specularRoughness")
             elif slot == "normal":
                 bump = cmds.shadingNode("bump2d", asUtility=True, name=f"{prefix}{name}_bump")
                 cmds.connectAttr(node + ".outAlpha", bump + ".bumpValue")
@@ -1836,9 +1836,13 @@ class AssetTools(unittest.TestCase):
         rig_root, folder = self.built_textured_rig()
         mesh_id = cmds.getAttr("hero_game:box_geo.meshId")
         self.assertEqual(self.read_json(os.path.join(folder, "textures.json")), {
-            "formatVersion": 1,
-            "materials": {"box_mat": {"shader": "standardSurface", "slots": {
-                "baseColor": "box_albedo.png", "normal": "box_normal.png", "roughness": "box_rough.png"}}},
+            "formatVersion": 2,
+            "materials": {"box_mat": {"shader": "standardSurface", "images": {
+                "baseColor": {"file": "box_albedo.png", "colorSpace": "sRGB"},
+                "normal": {"file": "box_normal.png", "colorSpace": "Raw"},
+                "roughness": {"file": "box_rough.png", "colorSpace": "Raw"}}, "slots": {
+                "baseColor": {"image": "baseColor"}, "normal": {"image": "normal"},
+                "roughness": {"image": "roughness", "channel": "r"}}}},
             "meshes": {mesh_id: {"meshName": "box_geo", "material": "box_mat"}}})
 
     def test_a_look_builds_its_shading_from_the_textures_file(self):
@@ -1863,7 +1867,134 @@ class AssetTools(unittest.TestCase):
         self.assertEqual(cmds.getAttr(cmds.listConnections(shader + ".normalCamera")[0] + ".bumpInterp"), 1)
         rough = image(shader + ".specularRoughness")
         self.assertEqual(rough[2], "Raw")
-        self.assertTrue(cmds.getAttr(rough[0] + ".alphaIsLuminance"))
+        self.assertEqual(cmds.listConnections(shader + ".specularRoughness", plugs=True, source=True, destination=False),
+                         [rough[0] + ".outColorR"], "the red channel straight in, with no node between")
+        self.assertFalse(cmds.getAttr(rough[0] + ".alphaIsLuminance"))
+
+    # ---- packed channels, adjustments and occlusion ----
+
+    PACKED = {"albedo": {"file": "box_albedo.png", "colorSpace": "sRGB"},
+              "packed": {"file": "box_packed.png", "colorSpace": "Raw"}}
+
+    def packed_textures(self, slots, images=None):
+        """A rig whose textures file is written by hand, with the images it names, and its shading built from it.
+        Returns the rig root and the shader."""
+        cmds = self.cmds
+        self.make_buildable_asset()
+        self.make_look()
+        folder = self.make_textures("box_albedo.png", "box_packed.png")
+        rig_root = self.tools.build_rig(HERO, "game")
+        mesh_id = cmds.getAttr("hero_game:box_geo.meshId")
+        data = {"formatVersion": 2,
+                "materials": {"box_mat": {"shader": "standardSurface", "images": images or self.PACKED, "slots": slots}},
+                "meshes": {mesh_id: {"meshName": "box_geo", "material": "box_mat"}}}
+        with open(os.path.join(folder, "textures.json"), "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        self.tools.load_textures(rig_root)
+        return rig_root, "hero_game:box_mat"
+
+    def source(self, plug):
+        found = self.cmds.listConnections(plug, plugs=True, source=True, destination=False) or [None]
+        return found[0]
+
+    def test_packed_channels_share_one_file_node_and_each_slot_reads_its_own_channel(self):
+        cmds = self.cmds
+        _, shader = self.packed_textures({"baseColor": {"image": "albedo"},
+                                          "roughness": {"image": "packed", "channel": "g"},
+                                          "metalness": {"image": "packed", "channel": "b"}})
+        self.assertEqual(len(cmds.ls("hero_game:*", type="file")), 2, "one node per image, not per slot")
+        self.assertEqual(self.source(shader + ".specularRoughness"), "hero_game:box_mat_packed.outColorG")
+        self.assertEqual(self.source(shader + ".metalness"), "hero_game:box_mat_packed.outColorB")
+        self.assertEqual(cmds.getAttr("hero_game:box_mat_packed.colorSpace"), "Raw")
+        self.assertFalse(cmds.getAttr("hero_game:box_mat_packed.alphaIsLuminance"))
+
+    def test_opacity_reads_the_alpha_of_the_albedo_into_all_three_channels(self):
+        _, shader = self.packed_textures({"baseColor": {"image": "albedo"},
+                                          "opacity": {"image": "albedo", "channel": "a"}})
+        for axis in "RGB":
+            self.assertEqual(self.source(f"{shader}.opacity{axis}"), "hero_game:box_mat_albedo.outAlpha")
+
+    def test_an_adjusted_slot_goes_through_a_remap_value_and_a_plain_one_does_not(self):
+        cmds = self.cmds
+        _, shader = self.packed_textures({
+            "baseColor": {"image": "albedo"},
+            "roughness": {"image": "packed", "channel": "g", "invert": True, "scale": 0.5, "offset": 0.25},
+            "metalness": {"image": "packed", "channel": "b", "offset": 0.1}})
+        rough = self.source(shader + ".specularRoughness").split(".")[0]
+        self.assertEqual(cmds.nodeType(rough), "remapValue")
+        self.assertEqual(self.source(rough + ".inputValue"), "hero_game:box_mat_packed.outColorG")
+        # (1 - in) * 0.5 + 0.25 runs from 0.75 at in=0 down to 0.25 at in=1
+        self.assertEqual((cmds.getAttr(rough + ".outputMin"), cmds.getAttr(rough + ".outputMax")), (0.75, 0.25))
+        metal = self.source(shader + ".metalness").split(".")[0]
+        self.assertAlmostEqual(cmds.getAttr(metal + ".outputMin"), 0.1, places=5)
+        self.assertAlmostEqual(cmds.getAttr(metal + ".outputMax"), 1.1, places=5)
+
+    def test_a_remap_value_is_the_straight_line_it_is_taken_to_be(self):
+        cmds = self.cmds
+        _, shader = self.packed_textures({"baseColor": {"image": "albedo"},
+                                          "roughness": {"image": "packed", "channel": "g", "invert": True}})
+        rough = self.source(shader + ".specularRoughness").split(".")[0]
+        cmds.disconnectAttr(self.source(rough + ".inputValue"), rough + ".inputValue")
+        for value, expected in ((0.0, 1.0), (0.25, 0.75), (1.0, 0.0)):
+            cmds.setAttr(rough + ".inputValue", value)
+            self.assertAlmostEqual(cmds.getAttr(rough + ".outValue"), expected, places=5)
+
+    def test_occlusion_is_multiplied_into_the_base_colour(self):
+        cmds = self.cmds
+        _, shader = self.packed_textures({"baseColor": {"image": "albedo"},
+                                          "occlusion": {"image": "packed", "channel": "r"}})
+        multiply = self.source(shader + ".baseColor").split(".")[0]
+        self.assertEqual(cmds.nodeType(multiply), "multiplyDivide")
+        self.assertEqual(cmds.getAttr(multiply + ".operation"), 1)
+        self.assertEqual(self.source(multiply + ".input1"), "hero_game:box_mat_albedo.outColor")
+        for axis in "XYZ":
+            self.assertEqual(self.source(f"{multiply}.input2{axis}"), "hero_game:box_mat_packed.outColorR")
+
+    def test_a_scene_built_from_a_packed_file_saves_back_to_the_same_file(self):
+        rig_root, _ = self.packed_textures({
+            "baseColor": {"image": "albedo"}, "opacity": {"image": "albedo", "channel": "a"},
+            "occlusion": {"image": "packed", "channel": "r"},
+            "roughness": {"image": "packed", "channel": "g", "invert": True, "scale": 0.5, "offset": 0.25},
+            "metalness": {"image": "packed", "channel": "b"}})
+        path = os.path.join(self.hero.path("textures", "default"), "textures.json")
+        before = self.read_json(path)
+        self.tools.save_textures(rig_root)
+        self.assertEqual(self.read_json(path), before)
+
+    def test_loading_twice_leaves_one_set_of_adjustment_nodes(self):
+        cmds = self.cmds
+        rig_root, _ = self.packed_textures({"baseColor": {"image": "albedo"},
+                                            "occlusion": {"image": "packed", "channel": "r"},
+                                            "roughness": {"image": "packed", "channel": "g", "invert": True}})
+        self.tools.load_textures(rig_root)
+        self.assertEqual(len(cmds.ls("hero_game:*", type="remapValue")), 1)
+        self.assertEqual(len(cmds.ls("hero_game:*", type="multiplyDivide")), 1)
+        self.assertEqual(len(cmds.ls("hero_game:*", type="file")), 2)
+
+    def test_a_network_that_is_not_one_of_the_built_shapes_is_left_out_of_the_save(self):
+        cmds = self.cmds
+        self.make_buildable_asset()
+        self.make_look()
+        folder = self.make_textures("box_albedo.png", "box_packed.png")
+        rig_root = self.tools.build_rig(HERO, "game")
+        shader = self.textured_material("hero_game:box_geo", {"baseColor": os.path.join(folder, "box_albedo.png")},
+                                        namespace="hero_game")
+        ramp = cmds.shadingNode("ramp", asTexture=True, name="hero_game:box_ramp")
+        cmds.connectAttr(ramp + ".outAlpha", shader + ".metalness")
+        with mock.patch("bmaya.core.log.warning") as warning:
+            self.tools.save_textures(rig_root)
+        self.assertTrue(any("metalness" in call.args[0] and "ramp" in call.args[0] for call in warning.call_args_list))
+        slots = self.read_json(os.path.join(folder, "textures.json"))["materials"]["box_mat"]["slots"]
+        self.assertEqual(slots, {"baseColor": {"image": "baseColor"}})
+
+    def test_a_packed_import_builds_the_orm_channels(self):
+        rig_root = self.built_rig()
+        self.tools.import_textures(rig_root, "body", self.scans(albedo="a.png", packed="orm.png"), packing="orm")
+        shader = "hero_game:hero_default_body"
+        self.assertEqual(self.source(shader + ".specularRoughness"), "hero_game:hero_default_body_packed.outColorG")
+        self.assertEqual(self.source(shader + ".metalness"), "hero_game:hero_default_body_packed.outColorB")
+        multiply = self.source(shader + ".baseColor").split(".")[0]
+        self.assertEqual(self.source(multiply + ".input2X"), "hero_game:hero_default_body_packed.outColorR")
 
     def test_load_textures_replaces_what_the_scene_has_with_what_the_file_says(self):
         cmds = self.cmds
@@ -1911,8 +2042,8 @@ class AssetTools(unittest.TestCase):
         self.tools.save_textures(rig_root, copy_in=True)
         folder = self.hero.path("textures", "default")
         self.assertTrue(os.path.isfile(os.path.join(folder, "skin.png")))
-        self.assertEqual(self.read_json(os.path.join(folder, "textures.json"))["materials"]["box_mat"]["slots"],
-                         {"baseColor": "skin.png"})
+        self.assertEqual(self.read_json(os.path.join(folder, "textures.json"))["materials"]["box_mat"]["images"],
+                         {"baseColor": {"file": "skin.png", "colorSpace": "sRGB"}})
 
     def test_save_textures_keeps_the_old_file_as_a_local_version(self):
         import bmaya.core.asset.versions
@@ -1974,10 +2105,13 @@ class AssetTools(unittest.TestCase):
                                                       "hero_default_body_rough.png", "textures.json"])
         mesh_id = cmds.getAttr("hero_game:box_geo.meshId")
         self.assertEqual(self.read_json(os.path.join(folder, "textures.json")), {
-            "formatVersion": 1,
-            "materials": {"hero_default_body": {"shader": "standardSurface", "slots": {
-                "baseColor": "hero_default_body_albedo.png", "normal": "hero_default_body_normal.png",
-                "roughness": "hero_default_body_rough.png"}}},
+            "formatVersion": 2,
+            "materials": {"hero_default_body": {"shader": "standardSurface", "images": {
+                "albedo": {"file": "hero_default_body_albedo.png", "colorSpace": "sRGB"},
+                "normal": {"file": "hero_default_body_normal.png", "colorSpace": "Raw"},
+                "rough": {"file": "hero_default_body_rough.png", "colorSpace": "Raw"}}, "slots": {
+                "baseColor": {"image": "albedo"}, "normal": {"image": "normal"},
+                "roughness": {"image": "rough", "channel": "r"}}}},
             "meshes": {mesh_id: {"meshName": "box_geo", "material": "hero_default_body"}}})
         self.assertEqual([cmds.ls(mesh)[0] for mesh in report.applied], ["hero_game:box_geo"])
         self.assertEqual(cmds.listConnections("hero_game:box_geoShape", type="shadingEngine"), ["hero_game:hero_default_bodySG"])
@@ -2015,12 +2149,17 @@ class AssetTools(unittest.TestCase):
             cmds.setRigMeshId(cmds.polyCube(name="hero_game:" + name, constructionHistory=False)[0])
         return rig_root
 
-    def import_form(self, rig_root, material, selection, **files):
+    def import_form(self, rig_root, material, selection, **fields):
+        """Fills in Import Textures: the image kinds in fields are file names (made in the scans folder), the rest
+        (packing, roughness_from, ...) are the form's other settings."""
+        import bmaya.core.asset.textures
         cmds = self.cmds
-        paths = self.scans(**files)
+        kinds = {*bmaya.core.asset.textures.FILE_SLOTS, "packed"}
+        paths = self.scans(**{key: value for key, value in fields.items() if key in kinds})
+        settings = {key: value for key, value in fields.items() if key not in kinds}
         cmds.select([f"hero_game:{name}" for name in selection], replace=True)
         return self.tools.ask_and_import_textures(rig_root, prompter=self.answers(
-            self.tools.TextureFiles(material=material, **paths)))
+            self.tools.TextureFiles(material=material, **paths, **settings)))
 
     def test_the_head_and_the_body_with_its_prop_are_imported_one_after_the_other(self):
         cmds = self.cmds
@@ -2048,13 +2187,62 @@ class AssetTools(unittest.TestCase):
             "hero_default_body_albedo.png", "hero_default_body_normal.png", "hero_default_head_albedo.png",
             "hero_default_head_normal.png", "textures.json"])
 
+    def slots_of(self, material="hero_default_body"):
+        data = self.read_json(os.path.join(self.hero.path("textures", "default"), "textures.json"))
+        return data["materials"][material]["slots"]
+
+    def test_the_form_aims_each_slot_at_a_channel_of_the_packed_image(self):
+        cmds = self.cmds
+        rig_root = self.three_meshes()
+        self.import_form(rig_root, "body", ["box_geo"], albedo="a.png", packed="p.png",
+                         occlusion_from="packed.b", roughness_from="packed.g", roughness_invert="yes",
+                         metalness_from="packed.r", metalness_scale="0.5", metalness_offset="0.1",
+                         opacity_from="albedo.a")
+        self.assertEqual(self.slots_of(), {
+            "baseColor": {"image": "albedo"}, "opacity": {"image": "albedo", "channel": "a"},
+            "occlusion": {"image": "packed", "channel": "b"},
+            "roughness": {"image": "packed", "channel": "g", "invert": True},
+            "metalness": {"image": "packed", "channel": "r", "scale": 0.5, "offset": 0.1}})
+        shader = "hero_game:hero_default_body"
+        self.assertEqual(self.source(shader + ".metalness").split(".")[0].rsplit("_", 1)[-1], "adjust")
+        multiply = self.source(shader + ".baseColor").split(".")[0]
+        self.assertEqual(self.source(multiply + ".input2X"), "hero_game:hero_default_body_packed.outColorB")
+        self.assertEqual(self.source(shader + ".opacityR"), "hero_game:hero_default_body_albedo.outAlpha")
+
+    def test_the_form_overrides_a_packing_slot_by_slot(self):
+        rig_root = self.three_meshes()
+        self.import_form(rig_root, "body", ["box_geo"], albedo="a.png", packed="p.png", packing="orm",
+                         roughness_from="packed.a")
+        slots = self.slots_of()
+        self.assertEqual((slots["roughness"]["channel"], slots["metalness"]["channel"], slots["occlusion"]["channel"]),
+                         ("a", "b", "r"))
+
+    def test_the_form_can_adjust_an_existing_slot_without_an_image(self):
+        rig_root = self.three_meshes()
+        self.import_form(rig_root, "body", ["box_geo"], albedo="a.png", packed="p.png", packing="gltf")
+        self.import_form(rig_root, "body", ["box_geo"], roughness_invert="yes", roughness_offset="0.2")
+        self.assertEqual(self.slots_of()["roughness"],
+                         {"image": "packed", "channel": "g", "invert": True, "offset": 0.2})
+        self.import_form(rig_root, "body", ["box_geo"], roughness_invert="no", roughness_offset="0")
+        self.assertEqual(self.slots_of()["roughness"], {"image": "packed", "channel": "g"}, "defaults are not written")
+
+    def test_a_bad_number_or_a_slot_with_no_image_changes_nothing(self):
+        rig_root = self.three_meshes()
+        for settings, message in (({"roughness_scale": "big"}, "use a number"),
+                                  ({"roughness_invert": "yes"}, "no roughness slot"),
+                                  ({"roughness_from": "packed.g"}, "image 'packed'")):
+            with self.assertRaisesRegex(RuntimeError, message):
+                self.import_form(rig_root, "body", ["box_geo"], albedo="a.png", **settings)
+        self.assertFalse(os.path.exists(self.hero.path("textures", "default")))
+
     def test_a_later_import_adds_a_kind_to_a_material_and_keeps_the_rest(self):
         cmds = self.cmds
         rig_root = self.three_meshes()
         self.import_form(rig_root, "body", ["box_geo"], albedo="body_a.png")
         self.import_form(rig_root, "body", ["box_geo"], rough="body_r.png")
-        slots = self.read_json(os.path.join(self.hero.path("textures", "default"), "textures.json"))["materials"]["hero_default_body"]["slots"]
-        self.assertEqual(slots, {"baseColor": "hero_default_body_albedo.png", "roughness": "hero_default_body_rough.png"})
+        images = self.read_json(os.path.join(self.hero.path("textures", "default"), "textures.json"))["materials"]["hero_default_body"]["images"]
+        self.assertEqual({key: image["file"] for key, image in images.items()},
+                         {"albedo": "hero_default_body_albedo.png", "rough": "hero_default_body_rough.png"})
 
     def test_a_mesh_moves_to_the_material_it_is_imported_into(self):
         cmds = self.cmds

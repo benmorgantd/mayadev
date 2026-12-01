@@ -5,8 +5,12 @@ A look's model file holds meshes only. The textures sidecar says which image goe
 every time a look is put on a rig, so a mesh never wears a shader the file doesn't describe. The shaders it builds are
 tagged, and the next apply removes them first.
 
-Only standardSurface is built and read. A slot reads one image file straight into its plug, through a bump2d for the
-normal map. A network with anything else in it (a colour correct, a ramp) is reported and left out, not guessed at.
+Only standardSurface is built and read. Each image of a material is one file node, however many slots read it. A colour
+reads its outColor. A single value (roughness, metalness, opacity, occlusion) reads one channel of the image
+(outColorR, outColorG, outColorB or outAlpha), through a remapValue when the slot inverts, scales or offsets it. A
+normal map goes through a bump2d. Occlusion has no shader input: a multiplyDivide multiplies it into the base colour,
+so it shows in the viewport. A network that is none of these (a colour correct, a ramp) is reported and left out, not
+guessed at.
 """
 
 from __future__ import annotations
@@ -23,23 +27,28 @@ import bmaya.core.asset.textures
 import bmaya.core.asset.versions
 import bmaya.core.log
 
-from bmaya.core.asset.textures import Material, MeshEntry, TextureMap, TexturesError
+from bmaya.core.asset.textures import Image, Material, MeshEntry, Slot, TextureMap, TexturesError
 
 MATERIAL_TAG = "bmayaTextureMaterial"   # on every shading engine this module builds
-BUILT_TYPES = ("standardSurface", "file", "place2dTexture", "bump2d")
+BUILT_TYPES = ("standardSurface", "file", "place2dTexture", "bump2d", "remapValue", "multiplyDivide")
 
-# slot -> (the shader plug it feeds, the file node's output that goes in)
-PLUGS = {
-    "baseColor": ("baseColor", "outColor"),
-    "emission": ("emissionColor", "outColor"),
-    "opacity": ("opacity", "outColor"),
-    "roughness": ("specularRoughness", "outAlpha"),
-    "metalness": ("metalness", "outAlpha"),
-    "normal": ("normalCamera", "outAlpha"),   # through a bump2d in tangent space mode
+# slot -> the shader plug it feeds. Occlusion has none: it is multiplied into baseColor.
+SHADER_PLUGS = {
+    "baseColor": "baseColor",
+    "emission": "emissionColor",
+    "opacity": "opacity",
+    "roughness": "specularRoughness",
+    "metalness": "metalness",
+    "normal": "normalCamera",   # through a bump2d in tangent space mode
 }
+# A slot's channel -> the file node output that carries it, and the names Maya may report an output by -> channel.
+CHANNEL_PLUGS = {"r": "outColorR", "g": "outColorG", "b": "outColorB", "a": "outAlpha"}
+PLUG_CHANNELS = {"outColorR": "r", "ocr": "r", "outColorG": "g", "ocg": "g", "outColorB": "b", "ocb": "b",
+                 "outAlpha": "a", "oa": "a"}
 PLACE_2D_PLUGS = ("coverage", "translateFrame", "rotateFrame", "mirrorU", "mirrorV", "stagger", "wrapU", "wrapV",
                   "repeatUV", "offset", "rotateUV", "noiseUV", "vertexUvOne", "vertexUvTwo", "vertexUvThree",
                   "vertexCameraOne")
+EPSILON = 1e-6
 
 
 @dataclasses.dataclass
@@ -68,19 +77,14 @@ def read_scene(meshes: dict[str, str], textures_folder: str, copy_in: bool = Fal
         shader = _shader_of(mesh)
         if shader is None:
             continue
-        slots = {}
-        for slot, (plug, _) in PLUGS.items():
-            file_node = _file_node_on(shader, plug, slot, mesh)
-            if file_node is not None:
-                slots[slot] = _folder_relative(file_node, textures_folder, outside)
-        if not slots:
+        material = _read_shader(shader, mesh, textures_folder, outside)
+        if not material.slots:
             continue
         name = _short_name(shader)
         if name in by_shader and by_shader[name] != shader:
             raise TexturesError(f"Two different shaders are both called {name!r}: {by_shader[name]} and {shader}. "
                                 f"Rename one, because a material is found by name.")
         by_shader[name] = shader
-        material = Material(bmaya.core.asset.textures.DEFAULT_SHADER, slots)
         if texture_map.materials.setdefault(name, material) != material:
             raise TexturesError(f"The meshes that wear {shader} don't agree on its textures.")
         texture_map.meshes[mesh_id] = MeshEntry(_short_name(mesh), name)
@@ -118,19 +122,128 @@ def _shader_of(mesh: str) -> str | None:
     return shaders[0]
 
 
-def _file_node_on(shader: str, plug: str, slot: str, mesh: str) -> str | None:
-    """The file node that feeds a slot, straight in or through the normal map's bump2d. None when the slot has no
-    texture, with a warning when it has a network that isn't one image."""
-    source = (cmds.listConnections(f"{shader}.{plug}", source=True, destination=False) or [None])[0]
-    if source is not None and cmds.nodeType(source) == "bump2d" and slot == "normal":
-        source = (cmds.listConnections(f"{source}.bumpValue", source=True, destination=False) or [None])[0]
-    if source is None:
+def _read_shader(shader: str, mesh: str, textures_folder: str, outside: dict[str, str]) -> Material:
+    """The images and slots of a standardSurface, in the shapes apply builds. Each file node is one image, however
+    many slots read it."""
+    reader = _SceneReader(shader, mesh)
+    for slot in bmaya.core.asset.textures.SHADERS[bmaya.core.asset.textures.DEFAULT_SHADER]:
+        reader.read(slot)
+    images = {}
+    for key, file_node in reader.nodes.items():
+        spaces = reader.spaces.get(key) or ["sRGB"]
+        images[key] = Image(_folder_relative(file_node, textures_folder, outside), spaces[0])
+    return Material(bmaya.core.asset.textures.DEFAULT_SHADER, images, reader.slots)
+
+
+class _SceneReader:
+    """Reads the slots of one shader. nodes maps an image key to its file node, and spaces the colour space each
+    image's slots need (the first of them is the image's)."""
+
+    def __init__(self, shader: str, mesh: str):
+        self.shader, self.mesh = shader, mesh
+        self.slots: dict[str, Slot] = {}
+        self.nodes: dict[str, str] = {}
+        self.spaces: dict[str, list[str]] = {}
+
+    def read(self, slot: str) -> None:
+        if slot == "occlusion":
+            return   # read with the base colour it is multiplied into
+        kind = bmaya.core.asset.textures.SLOT_KINDS[slot]
+        plug = f"{self.shader}.{SHADER_PLUGS[slot]}"
+        source = self._source(plug + "R" if slot == "opacity" else plug)
+        if source is None:
+            return
+        if kind == "color":
+            if slot == "baseColor" and cmds.nodeType(source[0]) == "multiplyDivide":
+                self._read_occlusion(source[0])
+            else:
+                self._color(slot, source)
+        elif kind == "normal":
+            self._normal(slot, source[0])
+        else:
+            self._scalar(slot, source)
+
+    def _source(self, plug: str) -> tuple[str, str] | None:
+        found = cmds.listConnections(plug, source=True, destination=False, plugs=True) or []
+        return tuple(found[0].split(".", 1)) if found else None
+
+    def _warn(self, slot: str, source: str) -> None:
+        bmaya.core.log.warning(f"The {slot} of {self.shader} on {self.mesh} comes from {source} "
+                               f"({cmds.nodeType(source)}), which is not one of the shapes a textures file builds, so "
+                               f"it is not recorded.")
+
+    def _image(self, slot: str, file_node: str, channel: str) -> str:
+        """The key of the image a file node is, adding it the first time. A key is the node's name without the
+        material's, or the slot's word when the node was named by hand."""
+        key = next((key for key, node in self.nodes.items() if node == file_node), None)
+        if key is None:
+            prefix = _short_name(self.shader) + "_"
+            key = _short_name(file_node)
+            if not (key.startswith(prefix) and len(key) > len(prefix)):
+                key = {value: word for word, value in bmaya.core.asset.textures.FILE_SLOTS.items()}[slot]
+            else:
+                key = key[len(prefix):]
+            while key in self.nodes:
+                key += "_"
+            self.nodes[key] = file_node
+        if channel != "a":   # alpha is never colour converted
+            self.spaces.setdefault(key, []).append(bmaya.core.asset.textures.SHADERS["standardSurface"][slot])
+        return key
+
+    def _color(self, slot: str, source: tuple[str, str]) -> None:
+        if cmds.nodeType(source[0]) != "file":
+            return self._warn(slot, source[0])
+        self.slots[slot] = Slot(self._image(slot, source[0], bmaya.core.asset.textures.RGB))
+
+    def _normal(self, slot: str, bump: str) -> None:
+        if cmds.nodeType(bump) != "bump2d":
+            return self._warn(slot, bump)
+        source = self._source(bump + ".bumpValue")
+        if source is None or cmds.nodeType(source[0]) != "file":
+            return self._warn(slot, source[0] if source else bump)
+        self.slots[slot] = Slot(self._image(slot, source[0], bmaya.core.asset.textures.RGB))
+
+    def _scalar(self, slot: str, source: tuple[str, str]) -> None:
+        """A single value: a channel of a file node, straight or through the remapValue apply builds for an
+        adjustment."""
+        node, attribute = source
+        invert, scale, offset = False, 1.0, 0.0
+        if cmds.nodeType(node) == "remapValue":
+            adjustment = _read_remap(node)
+            inner = self._source(node + ".inputValue")
+            if adjustment is None or inner is None:
+                return self._warn(slot, node)
+            (invert, scale, offset), (node, attribute) = adjustment, inner
+        if cmds.nodeType(node) != "file" or attribute not in PLUG_CHANNELS:
+            return self._warn(slot, node)
+        channel = PLUG_CHANNELS[attribute]
+        self.slots[slot] = Slot(self._image(slot, node, channel), channel, invert, scale, offset)
+
+    def _read_occlusion(self, multiply: str) -> None:
+        """The base colour is the multiplyDivide apply builds for occlusion: the colour image in input1, the
+        occlusion channel in input2."""
+        colour = self._source(multiply + ".input1")
+        occlusion = self._source(multiply + ".input2X")
+        if (cmds.getAttr(multiply + ".operation") != 1 or colour is None or occlusion is None
+                or cmds.nodeType(colour[0]) != "file"
+                or any(self._source(f"{multiply}.input2{axis}") != occlusion for axis in "YZ")):
+            return self._warn("baseColor", multiply)
+        self._color("baseColor", colour)
+        self._scalar("occlusion", occlusion)
+
+
+def _read_remap(node: str) -> tuple[bool, float, float] | None:
+    """invert, scale and offset of a remapValue that is the straight 0 to 1 line apply builds, or None for any other.
+    A range that falls is an inverted one."""
+    if (abs(cmds.getAttr(node + ".inputMin")) > EPSILON or abs(cmds.getAttr(node + ".inputMax") - 1) > EPSILON
+            or len(cmds.getAttr(node + ".value", multiIndices=True) or []) != 2
+            or cmds.getAttr(node + ".value[0].value_Position") != 0 or cmds.getAttr(node + ".value[0].value_FloatValue") != 0
+            or cmds.getAttr(node + ".value[1].value_Position") != 1 or cmds.getAttr(node + ".value[1].value_FloatValue") != 1):
         return None
-    if cmds.nodeType(source) != "file":
-        bmaya.core.log.warning(f"The {slot} of {shader} on {mesh} comes from {source} ({cmds.nodeType(source)}), "
-                               f"not one image file, so it is not recorded.")
+    low, high = cmds.getAttr(node + ".outputMin"), cmds.getAttr(node + ".outputMax")
+    if abs(high - low) < EPSILON:
         return None
-    return source
+    return (True, low - high, high) if low > high else (False, high - low, low)
 
 
 def _folder_relative(file_node: str, textures_folder: str, outside: dict[str, str]) -> str:
@@ -203,8 +316,8 @@ def apply(texture_map: TextureMap, meshes: dict[str, str], textures_folder: str,
 
 def remove_materials(namespace: str = "") -> list[str]:
     """Deletes the materials apply built in the namespace: each tagged shading engine with its shader and the file,
-    place2dTexture and bump2d nodes feeding it. A mesh on one falls back to the default shading group. Returns the
-    shading engines removed."""
+    place2dTexture, bump2d, remapValue and multiplyDivide nodes feeding it. A mesh on one falls back to the default
+    shading group. Returns the shading engines removed."""
     pattern = f"{namespace.strip(':')}:*" if namespace else "*"
     engines = [engine for engine in cmds.ls(pattern, type="shadingEngine") or [] if cmds.attributeQuery(MATERIAL_TAG, node=engine, exists=True)]
     for engine in engines:
@@ -241,29 +354,71 @@ def release_meshes(meshes: list[str]) -> list[str]:
 
 
 def _build_material(name: str, material: Material, textures_folder: str) -> str:
-    """One standardSurface and its shading engine, with a file node per slot. Returns the shading engine."""
+    """One standardSurface and its shading engine, with a file node per image and the nodes each slot needs. Returns
+    the shading engine."""
     shader = cmds.shadingNode(material.shader, asShader=True, name=name)
     engine = cmds.sets(renderable=True, noSurfaceShader=True, empty=True, name=name + "SG")
     cmds.addAttr(engine, longName=MATERIAL_TAG, attributeType="bool")
     cmds.connectAttr(shader + ".outColor", engine + ".surfaceShader")
-    spaces = bmaya.core.asset.textures.SHADERS[material.shader]
-    for slot, file in material.slots.items():
-        plug, output = PLUGS[slot]
-        file_node = _build_file(f"{name}_{slot}", os.path.join(textures_folder, *file.split("/")), spaces[slot],
-                                single_channel=output == "outAlpha")
-        if slot == "normal":
+    normal_image = material.slots["normal"].image if "normal" in material.slots else None
+    files = {key: _build_file(f"{name}_{key}", os.path.join(textures_folder, *image.file.split("/")),
+                              image.color_space, normal=key == normal_image)
+             for key, image in material.images.items()}
+    for slot, value in material.slots.items():
+        if slot == "occlusion":
+            continue   # multiplied into the base colour
+        file_node = files[value.image]
+        kind = bmaya.core.asset.textures.SLOT_KINDS[slot]
+        if kind == "normal":
             bump = cmds.shadingNode("bump2d", asUtility=True, name=f"{name}_normalBump")
             cmds.setAttr(bump + ".bumpInterp", 1)   # tangent space normals
-            cmds.connectAttr(f"{file_node}.{output}", bump + ".bumpValue")
-            cmds.connectAttr(bump + ".outNormal", f"{shader}.{plug}")
+            cmds.connectAttr(f"{file_node}.outAlpha", bump + ".bumpValue")
+            cmds.connectAttr(bump + ".outNormal", f"{shader}.{SHADER_PLUGS[slot]}")
+        elif kind == "color":
+            colour = f"{file_node}.outColor"
+            if slot == "baseColor" and "occlusion" in material.slots:
+                colour = _build_occlusion(name, material.slots["occlusion"], colour, files)
+            cmds.connectAttr(colour, f"{shader}.{SHADER_PLUGS[slot]}")
         else:
-            cmds.connectAttr(f"{file_node}.{output}", f"{shader}.{plug}")
+            value_plug = _scalar_plug(name, slot, value, files)
+            if slot == "opacity":   # a colour on the shader: the value goes in all three channels
+                for axis in "RGB":
+                    cmds.connectAttr(value_plug, f"{shader}.opacity{axis}")
+            else:
+                cmds.connectAttr(value_plug, f"{shader}.{SHADER_PLUGS[slot]}")
     if "emission" in material.slots:
         cmds.setAttr(shader + ".emission", 1)   # the emission colour does nothing at weight 0
     return engine
 
 
-def _build_file(name: str, path: str, color_space: str, single_channel: bool) -> str:
+def _scalar_plug(name: str, slot: str, value: Slot, files: dict[str, str]) -> str:
+    """The plug that carries a single value: the channel of its image, through a remapValue when it is adjusted
+    (out = in * scale + offset, or (1 - in) * scale + offset when inverted)."""
+    plug = f"{files[value.image]}.{CHANNEL_PLUGS[value.channel]}"
+    if not value.adjusted:
+        return plug
+    remap = cmds.shadingNode("remapValue", asUtility=True, name=f"{name}_{slot}_adjust")
+    low, high = value.offset, value.offset + value.scale
+    cmds.setAttr(remap + ".outputMin", high if value.invert else low)
+    cmds.setAttr(remap + ".outputMax", low if value.invert else high)
+    cmds.connectAttr(plug, remap + ".inputValue")
+    return remap + ".outValue"
+
+
+def _build_occlusion(name: str, value: Slot, colour_plug: str, files: dict[str, str]) -> str:
+    """The base colour times the occlusion in every channel. Occlusion has no shader input, so this is how it shows."""
+    multiply = cmds.shadingNode("multiplyDivide", asUtility=True, name=f"{name}_occlusion")
+    cmds.setAttr(multiply + ".operation", 1)
+    cmds.connectAttr(colour_plug, multiply + ".input1")
+    plug = _scalar_plug(name, "occlusion", value, files)
+    for axis in "XYZ":
+        cmds.connectAttr(plug, f"{multiply}.input2{axis}")
+    return multiply + ".output"
+
+
+def _build_file(name: str, path: str, color_space: str, normal: bool = False) -> str:
+    """A file node and its place2dTexture. A normal map takes its alpha as luminance, which is what the bump2d reads;
+    every other image's alpha is its own."""
     file_node = cmds.shadingNode("file", asTexture=True, name=name)
     place = cmds.shadingNode("place2dTexture", asUtility=True, name=name + "_place")
     for plug in PLACE_2D_PLUGS:
@@ -272,8 +427,7 @@ def _build_file(name: str, path: str, color_space: str, single_channel: bool) ->
     cmds.connectAttr(place + ".outUvFilterSize", file_node + ".uvFilterSize")
     cmds.setAttr(file_node + ".fileTextureName", path.replace("\\", "/"), type="string")
     cmds.setAttr(file_node + ".colorSpace", color_space, type="string")
-    if single_channel:
-        cmds.setAttr(file_node + ".alphaIsLuminance", True)
+    cmds.setAttr(file_node + ".alphaIsLuminance", normal)
     return file_node
 
 

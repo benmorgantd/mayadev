@@ -392,35 +392,56 @@ The attachment builds into `{asset name}_{rig}` as ever, with `parentRig` set. R
 A model file holds meshes and no shading, so the images a look uses are described by a sidecar in its textures folder, as the weight files describe the skinning: `looks/{look}/textures/textures.json` (`bmaya.core.asset.textures`). It is keyed by `meshId`, so a renamed mesh keeps its textures.
 
 ```json
-{ "formatVersion": 1,
+{ "formatVersion": 2,
   "materials": { "gun_mat": { "shader": "standardSurface",
-      "slots": { "baseColor": "gun_albedo.png", "normal": "gun_normal.png", "roughness": "gun_rough.png" } } },
+      "images": { "albedo": { "file": "gun_albedo.png", "colorSpace": "sRGB" },
+                  "packed": { "file": "gun_packed.png", "colorSpace": "Raw" } },
+      "slots": { "baseColor": { "image": "albedo" },
+                 "opacity": { "image": "albedo", "channel": "a" },
+                 "occlusion": { "image": "packed", "channel": "r" },
+                 "roughness": { "image": "packed", "channel": "g", "invert": true },
+                 "metalness": { "image": "packed", "channel": "b" } } } },
   "meshes": { "3f2a...": { "meshName": "gun_geo", "material": "gun_mat" } } }
 ```
 
 | Key | Meaning |
 |---|---|
 | `materials` | Shaders by name. Several meshes can name one |
-| `shader` | `standardSurface`, the only one built. Its slots are `baseColor`, `emission` (read as sRGB), `normal`, `roughness`, `metalness` and `opacity` (read as raw values) |
-| `slots` | Slot to image file, a path relative to the textures folder written with `/`. A normal map is built through a `bump2d` in tangent space |
+| `shader` | `standardSurface`, the only one built |
+| `images` | The material's images by name: a `file`, a path relative to the textures folder written with `/`, and the `colorSpace` it is read in (`sRGB` or `Raw`). One image is one file node in Maya, however many slots read it |
+| `slots` | What each shader input reads: an `image` of the material, a `channel` and an optional adjustment |
 | `meshes` | `meshId` to the mesh's name (for people reading the file) and its material |
 
-`assettools.save_textures(rig_root, look=None, copy_in=False)` records the shading of every marked mesh in the rig's namespace: the standardSurface it wears and the image file on each slot. A slot with anything but one image file in it is warned about and left out, and a mesh with no textured slot gets no entry. It refuses an image outside the textures folder, naming it, unless `copy_in=True` copies it in (an existing file of that name is never overwritten). The old file is kept as a local version.
+The slots are `baseColor` and `emission` (colours, read as `sRGB`), `normal` (read as `Raw`), and the single values `roughness`, `metalness`, `opacity` and `occlusion` (read as `Raw`). A colour or a normal map reads the whole image (`channel` is `rgb`, the default, and it takes no adjustment). A single value reads one channel of its image, `r`, `g`, `b` or `a`, so a packed image can feed several slots and the channel says where each value sits. The alpha channel is never colour converted, so opacity can read the alpha of an `sRGB` albedo. A single value can also be adjusted, which is how a map that means the opposite (glossiness for roughness) or has another zero is brought to what Maya expects: `invert` first (`1 - value`), then `scale` (above 0, default 1) and `offset` (default 0), so the result is `value * scale + offset`. The adjustments that aren't the default are the only ones written.
+
+`occlusion` has no shader input. It is multiplied into `baseColor` so it shows in the viewport, and only there: the slot stays in the file for export. It needs a `baseColor` slot. A normal map's image can't feed another slot.
+
+In Maya, a colour goes straight from its file node into the shader, a normal map through a `bump2d` in tangent space, and a single value from the file node's channel output (`outColorR`, `outColorG`, `outColorB` or `outAlpha`), through a `remapValue` only when it is adjusted. Occlusion is a `multiplyDivide` of the base colour image and the occlusion channel. Format 1 files (one image file per slot) are still read, each file becoming an image named for its slot (`albedo`, `rough`, ...) with single values read from the red channel, and the next save writes format 2.
+
+`assettools.save_textures(rig_root, look=None, copy_in=False)` records the shading of every marked mesh in the rig's namespace: the standardSurface it wears and the image, channel and adjustment on each slot, for the shapes `load_textures` builds. A slot with any other network in it (a ramp, a colour correct, a remap that isn't the straight line the build makes) is warned about and left out, and a mesh with no textured slot gets no entry. It refuses an image outside the textures folder, naming it, unless `copy_in=True` copies it in (an existing file of that name is never overwritten). The old file is kept as a local version.
 
 `assettools.load_textures(rig_root, look=None)` builds the shading from the file, and `apply_look` does the same after the meshes are in, so a look is always shaded by what the file says. It removes the shaders it built before and the material a mesh in the file currently wears (an engine another mesh still wears is kept), then builds each material and assigns it by `meshId`. A mesh with no entry keeps what it has, and the log lists it, the entries with no mesh, and image files that are not in the folder. A bad file is a warning when a look goes on, and the look is still applied. The constant colours of a shader are not recorded: only images are.
 
 ### Importing textures
 
-Writing the file from a scene's shaders means building them by hand first. **Import Textures** (the Textures row's right-click menu, or `assettools.import_textures_interactive` for the active rig) starts from the image files instead. **Select the meshes that wear the material first** (the head, say, or the body and a prop that shares its shader). A form asks for the material's name, a plain name such as `body` or `head` (letters and digits, starting with a letter), and has a Browse button for each kind of image: `albedo`, `normal`, `rough`, `metal`, `emission` and `opacity` (the slots `baseColor`, `normal`, `roughness`, `metalness`, `emission` and `opacity`). Each image is copied into the look's textures folder under the naming convention, `<asset name>_<look>_<material>_<kind><extension>` (`hero_default_body_albedo.png`, `hero_default_head_normal.tga`), and the look's textures file gets the material `<asset name>_<look>_<material>`, worn by the selected meshes. Then the rig's shading is built from the file, as Load Textures does.
+Writing the file from a scene's shaders means building them by hand first. **Import Textures** (the Textures row's right-click menu, or `assettools.import_textures_interactive` for the active rig) starts from the image files instead. **Select the meshes that wear the material first** (the head, say, or the body and a prop that shares its shader). A form asks for the material's name, a plain name such as `body` or `head` (letters and digits, starting with a letter), and has a Browse button for each kind of image: `albedo`, `normal`, `rough`, `metal`, `ao`, `emission` and `opacity` (the slots `baseColor`, `normal`, `roughness`, `metalness`, `occlusion`, `emission` and `opacity`, each read from the image's red channel when it is a single value), and `packed` with a `packing` that says where its values are. The packings are `orm` (occlusion R, roughness G, metalness B), `gltf` (roughness G, metalness B) and `metalSmooth` (metalness R, roughness from A, inverted). Sources vary, so the form also sets each single value by hand, and a hand setting wins over the packing:
+
+| Form field | Meaning |
+|---|---|
+| `occlusion_from`, `roughness_from`, `metalness_from`, `opacity_from` | The channel the slot reads: `packed.r`, `packed.g`, `packed.b`, `packed.a`, or `albedo.a` (the alpha of the albedo, for opacity). Blank leaves the slot as it is |
+| `<slot>_invert` | `yes` or `no`. Blank leaves it |
+| `<slot>_scale`, `<slot>_offset` | A number, applied as `value * scale + offset` after the invert. Blank leaves it; type `1` or `0` to put it back |
+
+The channel and adjustment fields work on the material's existing images, so a later import with no files can re-point roughness at another channel or invert it, as the same form does for a map whose zero means the other thing. A slot that has no image yet can't be adjusted, and a channel of an image the material doesn't have is refused, before anything is copied. Each image is copied into the look's textures folder under the naming convention, `<asset name>_<look>_<material>_<kind><extension>` (`hero_default_body_albedo.png`, `hero_default_head_normal.tga`), and the look's textures file gets the material `<asset name>_<look>_<material>`, worn by the selected meshes. Then the rig's shading is built from the file, as Load Textures does.
 
 A look has one material for each import, so the head and the body are two imports, each with its own meshes selected. An import changes only its own material:
 
 - The other materials, their images and the meshes that wear them are left as they are.
 - A mesh you select moves to this material if it wore another. A material that no mesh wears any more is dropped from the file, and its image files stay in the folder.
-- Importing the same material again adds to it: slots you leave empty keep their images, so a roughness map can be added later. Your original files are never moved, renamed or deleted: every image is copied, even one that is already in the textures folder, which then holds the original and the renamed copy.
+- Importing the same material again adds to it: slots you leave empty keep their images, so a roughness map can be added later. An image takes over the slots it feeds, and a slot that read an image this import replaces. A packed image replaced by a single `rough` image keeps the rest of its packing. An image no slot reads any more is dropped from the material (its file stays). Your original files are never moved, renamed or deleted: every image is copied, even one that is already in the textures folder, which then holds the original and the renamed copy.
 - A file the new name replaces is kept as a local version, and so is the old file of the same kind with another extension, which is removed.
 
-Everything is checked before a file is touched: a material name that isn't plain, an unknown kind, a file that isn't there or isn't an image type, a textures file that isn't valid, or no mesh selected changes nothing. `assettools.import_textures(rig_root, material, sources, look=None, meshes=None)` is the plain function (`sources` maps a kind to a file, `meshes` is every marked mesh of the rig when left out), and `bmaya.core.asset.textures.import_images` does the file work without Maya.
+Everything is checked before a file is touched: a material name that isn't plain, an unknown kind, a file that isn't there or isn't an image type, a textures file that isn't valid, or no mesh selected changes nothing. `assettools.import_textures(rig_root, material, sources, look=None, meshes=None, packing=None, adjust=None)` is the plain function (`sources` maps a kind to a file, `packing` is a packing name or a dict of slot to `Slot` (an empty image is the packed one), `adjust` maps a slot to the `invert`, `scale` or `offset` to change, `meshes` is every marked mesh of the rig when left out), and `bmaya.core.asset.textures.import_images` does the file work without Maya.
 
 ### Putting a rig in a look
 
