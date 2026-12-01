@@ -40,7 +40,9 @@ import bmaya.core.asset.context
 import bmaya.core.asset.handlers
 import bmaya.core.asset.library
 import bmaya.core.asset.lookstatus
+import bmaya.core.asset.publishes
 import bmaya.core.asset.publishing
+import bmaya.core.asset.sources
 import bmaya.core.asset.textures
 import bmaya.core.log
 import bmaya.core.prompts
@@ -48,6 +50,7 @@ from bmaya.core.prompts import ImagePath
 import bmaya.maya.activerig
 import bmaya.maya.assethandlers
 import bmaya.maya.assettextures
+import bmaya.maya.devreload
 import bmaya.maya.eventsregistry
 import bmaya.maya.posetools
 import bmaya.maya.skinbrush
@@ -204,7 +207,7 @@ def save_model(asset_id: str, look: str, meshes: list[str] | None = None) -> str
 
 
 def build_rig(asset_id: str, rig: str, look: str | None = None, namespace: str | None = None,
-              parent_rig_root: str | None = None) -> str:
+              parent_rig_root: str | None = None, publish: str | None = None, look_publish: str | None = None) -> str:
     """Builds a rig of the asset in the open scene: creates its skeleton's joints from the skeleton file (the
     skeleton may be another asset's), builds the rig's template on them with the asset's markers file
     (markers/markers.json) when it has one, and loads the rig's shape file. Then it puts
@@ -216,29 +219,47 @@ def build_rig(asset_id: str, rig: str, look: str | None = None, namespace: str |
     A rig whose rig.json has a parent is an attachment (RigModules D55) and follows that rig. parent_rig_root is the
     parent's rig root. Left out, the parent is found in the scene by its asset id and rig name: one is used, none is
     built first with its own default look (and its own parent before it), and several raise an error that names them.
-    The parent stays in the scene when the attachment fails to build. Returns the rig root."""
-    rig_root = _build_rig(asset_id, rig, look, namespace, parent_rig_root, ())
+    The parent stays in the scene when the attachment fails to build.
+
+    publish builds from a rig publish and not from the working files (RigModules D81): a publish id or "latest". It
+    is never assumed, so a build with no publish reads the working files as always. The rig is built from the publish's
+    copies of its skeleton, template, rig.json, shape file and markers, runs through the update tables when the open
+    plugin is newer than the one that made the publish, and has the publish id stamped on its rig root as
+    publishVersion. An attachment's parent is then built from its latest publish. look_publish does the same for the
+    look, and needs look. A rig publish never implies a look publish, because they are published separately.
+    Returns the rig root."""
+    rig_root = _build_rig(asset_id, rig, look, namespace, parent_rig_root, (), publish, look_publish)
     # Posted once for the whole build, a built parent included, so a listener (the Asset Editor) reads the scene once.
     bmaya.maya.eventsregistry.post_user_event(bmaya.maya.eventsregistry.RIG_BUILT_EVENT)
     return rig_root
 
 
 def _build_rig(asset_id: str, rig: str, look: str | None, namespace: str | None, parent_rig_root: str | None,
-               chain: tuple[tuple[str, str], ...]) -> str:
+               chain: tuple[tuple[str, str], ...], publish: str | None = None, look_publish: str | None = None) -> str:
     asset = require_asset(asset_id)
     if (asset.id, rig) in chain:
         raise bmaya.core.asset.AssetError(
             "The rigs attach to each other in a loop: " + " -> ".join(f"{a}:{r}" for a, r in chain + ((asset.id, rig),)))
+    if look_publish is not None and look is None:
+        raise bmaya.core.asset.AssetError("look_publish names a look publish, so pass the look it is a publish of.")
+    if look is None and DEFAULT_NAME in asset.looks:
+        look = DEFAULT_NAME
+    # Resolves "latest" and checks both ids before anything is created.
+    sources = bmaya.core.asset.sources.Sources.of(asset, rig, publish, look, look_publish)
+    _check_plugin_version(asset, sources)
     bmaya.maya.assethandlers.register()
-    template = bmaya.core.asset.handlers.load(asset, "template", rig)
-    skeleton_asset, skeleton = asset.skeleton_of(rig)
-    if not skeleton_asset.exists() or skeleton not in skeleton_asset.skeletons:
+    template = bmaya.core.asset.handlers.load(asset, "template", rig, path=sources.path("template", rig))
+    skeleton_asset, skeleton = sources.skeleton_of()
+    if sources.rig_publish is not None:
+        if not sources.file_exists("skeleton", skeleton):
+            raise bmaya.core.asset.AssetError(
+                f"The publish {sources.rig_publish} of the rig {rig!r} of {asset.id} has no skeleton file: "
+                f"{sources.path('skeleton', skeleton)}.")
+    elif not skeleton_asset.exists() or skeleton not in skeleton_asset.skeletons:
         raise bmaya.core.asset.AssetError(
             f"The rig {rig!r} of {asset.id} is built on the skeleton {skeleton!r} of {skeleton_asset.id}, which has no "
             f"skeleton file. Save it with Save Skeleton first.")
-    if look is None and DEFAULT_NAME in asset.looks:
-        look = DEFAULT_NAME
-    if look is not None and not asset.look_fits(look, rig):   # raises for a look the asset doesn't have
+    if look is not None and not sources.look_fits():   # raises for a look the asset doesn't have
         raise bmaya.core.asset.AssetError(
             f"The look {look!r} of {asset.id} is not for the skeleton {skeleton!r} that the rig {rig!r} is built on.")
     # The skeleton goes into the namespace before the build, so the namespace is decided here. The rig's name is
@@ -249,7 +270,8 @@ def _build_rig(asset_id: str, rig: str, look: str | None, namespace: str | None,
     if rigmodules.query.get_rigs(namespace):
         raise RuntimeError(f"Namespace {namespace!r} already holds a rig. Build into a new scene or another namespace.")
 
-    parent = asset.parent_of(rig)
+    parent_ref = sources.rig_record().parent
+    parent = None if parent_ref is None else asset.resolve_rig(parent_ref)
     if parent is None:
         if parent_rig_root is not None:
             raise bmaya.core.asset.AssetError(
@@ -257,9 +279,11 @@ def _build_rig(asset_id: str, rig: str, look: str | None, namespace: str | None,
                 f"in {asset.path('riginfo', rig)}.")
         parent_root = None
     else:
-        parent_root = _find_or_build_parent(parent[0], parent[1], parent_rig_root, chain + ((asset.id, rig),))
+        # A parent that has to be built comes from its latest publish when this rig was built from one (RigModules D81).
+        parent_root = _find_or_build_parent(parent[0], parent[1], parent_rig_root, chain + ((asset.id, rig),),
+                                            bmaya.core.asset.publishes.LATEST if publish is not None else None)
     try:
-        rig_root = _build_rig_nodes(asset, rig, look, namespace, template, skeleton_asset, skeleton, parent_root)
+        rig_root = _build_rig_nodes(sources, look, namespace, template, skeleton_asset, skeleton, parent_root)
     except Exception as error:
         if parent_root is None:
             raise
@@ -273,12 +297,41 @@ def _build_rig(asset_id: str, rig: str, look: str | None, namespace: str | None,
         tracker.set_rig_root(rig_root)
     wearing = f" wearing the look {look!r}" if look is not None else " with no look"
     following = f", following {parent_root!r}" if parent_root is not None else ""
-    bmaya.core.log.info(f"Built the rig {rig!r} of {asset.id} into namespace {namespace!r},{wearing}{following}.")
+    published = f" from the publish {sources.rig_publish}" if sources.rig_publish else ""
+    bmaya.core.log.info(f"Built the rig {rig!r} of {asset.id}{published} into namespace {namespace!r},{wearing}{following}.")
     return rig_root
 
 
+def _open_plugin_version() -> str | None:
+    """The version of the loaded RigModules plugin, None when it is not loaded."""
+    if not cmds.pluginInfo(bmaya.maya.devreload.PLUGIN_FILE, query=True, loaded=True):
+        return None
+    return cmds.pluginInfo(bmaya.maya.devreload.PLUGIN_FILE, query=True, version=True)
+
+
+def _check_plugin_version(asset: bmaya.core.asset.Asset, sources: bmaya.core.asset.sources.Sources) -> None:
+    """Fails a build from a publish made with a newer plugin than the open one, before anything is created: its
+    template or files may use what this plugin does not know. A newer open plugin builds it through the update tables
+    (RigModules D33), which the build does not need to announce. A publish that records no version builds."""
+    for kind, name, publish_id in ((bmaya.core.asset.publishes.RIG, sources.rig, sources.rig_publish),
+                                   (bmaya.core.asset.publishes.LOOK, sources.look, sources.look_publish)):
+        if publish_id is None:
+            continue
+        made_with = bmaya.core.asset.publishes.info(asset, kind, name, publish_id).get("pluginVersion")
+        have = _open_plugin_version()
+        if made_with and have:
+            try:
+                too_old = bmaya.core.asset.publishes.parse_version(have) < bmaya.core.asset.publishes.parse_version(made_with)
+            except ValueError:
+                continue
+            if too_old:
+                raise bmaya.core.asset.AssetError(
+                    f"The publish {publish_id} of the {kind} {name!r} of {asset.id} was made with RigModules {made_with}, "
+                    f"and the open plugin is {have}. Load a plugin of {made_with} or newer.")
+
+
 def _find_or_build_parent(parent_asset: bmaya.core.asset.Asset, parent_rig: str, parent_rig_root: str | None,
-                          chain: tuple[tuple[str, str], ...]) -> str:
+                          chain: tuple[tuple[str, str], ...], publish: str | None = None) -> str:
     """The rig root of the rig an attachment follows (RigModules D55): the one given, else the scene's one rig of that
     asset id and rig name, else a new build of it. Several in the scene are an error, since the choice is the author's."""
     if parent_rig_root is not None:
@@ -298,31 +351,39 @@ def _find_or_build_parent(parent_asset: bmaya.core.asset.Asset, parent_rig: str,
             f"{', '.join(candidates)}. Pass parent_rig_root to say which one to follow.")
     if candidates:
         return candidates[0]
-    return _build_rig(parent_asset.id, parent_rig, None, None, None, chain)
+    return _build_rig(parent_asset.id, parent_rig, None, None, None, chain, publish)
 
 
-def _build_rig_nodes(asset: bmaya.core.asset.Asset, rig: str, look: str | None, namespace: str, template: str,
+def _build_rig_nodes(sources: bmaya.core.asset.sources.Sources, look: str | None, namespace: str, template: str,
                      skeleton_asset: bmaya.core.asset.Asset, skeleton: str, parent_root: str | None) -> str:
     """The build proper: the skeleton's joints, the rig on them (following parent_root when it is given), the shape
-    file and the look. Returns the rig root."""
-    joints = bmaya.core.asset.handlers.load(skeleton_asset, "skeleton", skeleton, namespace=namespace)
+    file and the look, each read from sources: the working files or a publish. Returns the rig root."""
+    asset, rig = sources.asset, sources.rig
+    joints = bmaya.core.asset.handlers.load(skeleton_asset, "skeleton", skeleton, namespace=namespace,
+                                            path=sources.path("skeleton", skeleton))
     if not joints:
         raise RuntimeError(f"The skeleton {skeleton!r} of {skeleton_asset.id} has no joints.")
     flags = {"parentRig": parent_root} if parent_root is not None else {}
-    if asset.file_exists("markers"):
-        flags["markers"] = asset.path("markers").replace("\\", "/")
+    if sources.file_exists("markers"):
+        flags["markers"] = sources.path("markers").replace("\\", "/")
+    elif sources.rig_publish is not None:
+        # A publish made before markers were copied into it. The working file is not used: it may have moved since.
+        bmaya.core.log.warning(f"The publish {sources.rig_publish} of the rig {rig!r} of {asset.id} has no markers, so "
+                               f"the rig is built with none. Publish the rig again to keep its markers.")
     cmds.createRigFromTemplate(*joints, template=template.replace("\\", "/"), asset=asset.id, namespace=namespace, **flags)
 
     (rig_info,) = rigmodules.query.get_rigs(namespace)
     rig_root = rig_info.rig_root
-    if asset.file_exists("shapes", rig):
-        bmaya.core.asset.handlers.load(asset, "shapes", rig, rig_root=rig_root)
-    if look is not None and asset.file_exists("model", look):
-        apply_look(rig_root, look)   # records the look on the rig when it has a marked mesh
+    if sources.rig_publish is not None:
+        cmds.setAttr(rig_root + ".publishVersion", sources.rig_publish, type="string")
+    if sources.file_exists("shapes", rig):
+        bmaya.core.asset.handlers.load(asset, "shapes", rig, rig_root=rig_root, path=sources.path("shapes", rig))
+    if look is not None and sources.file_exists("model", look):
+        apply_look(rig_root, look, sources.look_publish)   # records the look on the rig when it has a marked mesh
     return rig_root
 
 
-def apply_look(node: str, look: str) -> str | None:
+def apply_look(node: str, look: str, publish: str | None = None) -> str | None:
     """Puts the rig that node belongs to in a look of its asset (RigModules D54): imports the look's model into the
     rig's namespace, then cmds.setRigLook loads the look's weight files onto the rig's joints, deletes the previous
     look's meshes and records the look on the rig's lookRoot. The new meshes join the rig's mesh layer and group. The
@@ -351,20 +412,29 @@ def apply_look(node: str, look: str) -> str | None:
     rig's), and only the marked meshes those files are for: the rest of the imported model's marked meshes are
     deleted, because they may be the other rig's and there is no telling which rig to bind them to. A file with no hash
     can't be placed on such a look, so it is an error.
+
+    publish applies the look from a look publish and not from the working files (RigModules D81): a publish id or
+    "latest". The look's model, weights, textures and look.json are then read from the publish folder, and its id is
+    recorded as the look's publishVersion on the rig. The rig's own files are the publish it was built from when it has
+    a publishVersion, so a look publish is checked against the rig publish and not the working rig.json.
     Returns the lookRoot node, or None when no look was recorded."""
     info = rigmodules.query.get_rig_info(node)
     asset = require_asset(info.asset_id)
-    if look in {entry.name for entry in asset.all_looks() if not entry.local}:
+    if publish is None and look in {entry.name for entry in asset.all_looks() if not entry.local}:
         asset.sync_look(look)   # before the scene is touched: a failed sync changes nothing
-    asset.look(look)   # raises for a look the asset doesn't have
-    if info.rig_name in asset.rigs and not asset.look_fits(look, info.rig_name):
+    rig = info.rig_name if info.rig_name in asset.rigs else None
+    rig_publish = (info.publish_version if info.publish_version in bmaya.core.asset.publishes.list_ids(
+        asset, bmaya.core.asset.publishes.RIG, rig) else None) if rig else None
+    sources = bmaya.core.asset.sources.Sources.of(asset, rig, rig_publish, look, publish)
+    sources.look_record()   # raises for a look the asset doesn't have
+    if rig and not sources.look_fits():
         raise bmaya.core.asset.AssetError(
             f"The look {look!r} of {asset.id} is not for the skeleton that the rig {info.rig_name!r} is built on.")
-    if not asset.file_exists("model", look):
+    if not sources.file_exists("model", look):
         raise bmaya.core.asset.AssetError(f"The look {look!r} of {asset.id} has no model file. Save it first.")
-    files = (bmaya.maya.assethandlers.RigSkinWeightsHandler.files(asset.path("weights", look))
-             if asset.file_exists("weights", look) else [])
-    spans = len(asset.look(look).skeletons) > 1
+    files = (bmaya.maya.assethandlers.RigSkinWeightsHandler.files(sources.path("weights", look))
+             if sources.file_exists("weights", look) else [])
+    spans = len(sources.look_record().skeletons) > 1
     if spans and files:
         files = _weight_files_of_rig(asset, look, info, files)
     file_ids = {rigmodules.skinweights.read_file_mesh_id(path): path for path in files}
@@ -372,7 +442,8 @@ def apply_look(node: str, look: str) -> str | None:
     bmaya.maya.assethandlers.register()
     cmds.undoInfo(openChunk=True, chunkName="Apply Look")
     try:
-        model_nodes = bmaya.core.asset.handlers.load(asset, "model", look, namespace=info.namespace)
+        model_nodes = bmaya.core.asset.handlers.load(asset, "model", look, namespace=info.namespace,
+                                                     path=sources.path("model", look))
         try:
             mesh_nodes = [model_node for model_node in model_nodes if cmds.nodeType(model_node) == "transform"
                           and cmds.listRelatives(model_node, shapes=True, type="mesh", noIntermediate=True)]
@@ -415,7 +486,7 @@ def apply_look(node: str, look: str) -> str | None:
                     flags["mesh"] = [marked[mesh_id] for mesh_id in weighted]
                     flags["file"] = [file_ids[mesh_id].replace("\\", "/") for mesh_id in weighted]
                 status = bmaya.core.asset.lookstatus.LookStatus.parse(
-                    cmds.setRigLook(info.rig_root, asset=asset.id, look=look, **flags))
+                    cmds.setRigLook(info.rig_root, asset=asset.id, look=look, publishVersion=sources.look_publish or "", **flags))
                 look_root = status.look_root
                 _remember_look_status(info.rig_root, status)
                 _log_look_status(look, info, status)
@@ -435,7 +506,7 @@ def apply_look(node: str, look: str) -> str | None:
         new_meshes += unmarked + bare
         rigmodules.displaylayers.add_meshes(info.rig_root, new_meshes)
         rigmodules.groups.parent_meshes(info.rig_root, new_meshes)
-        _apply_textures(asset, look, info.namespace)
+        _apply_textures(look, sources.path("textures", look), info.namespace)
         cmds.select(clear=True)   # inside the chunk, so an undo takes the whole apply and not just the selection
     finally:
         cmds.undoInfo(closeChunk=True)
@@ -444,10 +515,9 @@ def apply_look(node: str, look: str) -> str | None:
     return look_root
 
 
-def _apply_textures(asset: bmaya.core.asset.Asset, look: str, namespace: str) -> None:
-    """Builds the look's shading from its textures.json, when it has one (bmaya.maya.assettextures). A problem with
-    the file is a warning: the look still goes on, with the meshes unshaded."""
-    folder = asset.path("textures", look)
+def _apply_textures(look: str, folder: str, namespace: str) -> None:
+    """Builds the look's shading from the textures.json in its textures folder, when it has one
+    (bmaya.maya.assettextures). A problem with the file is a warning: the look still goes on, with the meshes unshaded."""
     path = bmaya.core.asset.textures.get_path(folder)
     if not os.path.isfile(path):
         return
@@ -829,7 +899,8 @@ def publish_rig(asset_id: str, rig: str, prompter: bmaya.core.prompts.Prompter |
             + "\n".join(changes), accept="Publish Anyway"):
         return None
     scene_rig = next((info for info in rigmodules.query.get_rigs() if info.asset_id == asset.id and info.rig_name == rig), None)
-    data = {"pluginVersion": scene_rig.plugin_version, "rigVersion": scene_rig.rig_version} if scene_rig else {}
+    data = ({"pluginVersion": scene_rig.plugin_version, "rigVersion": scene_rig.rig_version,
+             "skeletonHash": scene_rig.skeleton_hash, "markersHash": scene_rig.markers_hash} if scene_rig else {})
     folder = bmaya.core.asset.publishing.publish_rig(asset, rig, acknowledged=True, data=data)
     bmaya.core.log.info(f"Published the rig {rig!r} of {asset.id}: {folder}")
     return folder

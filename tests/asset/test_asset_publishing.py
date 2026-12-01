@@ -163,5 +163,118 @@ class LookPublish(TempRoot):
         self.assertEqual(publishes.latest(self.asset, "look", "winter"), os.path.basename(folder))
 
 
+class PublishRecord(TempRoot):
+    """What a publish records and copies so it can be built back (RigModules D81)."""
+
+    def setUp(self):
+        super().setUp()
+        self.asset = self.create(skeletons=["default"], rigs=["body"])
+        self.write(self.asset.path("skeleton", "default"), json.dumps(dict(BASE, formatVersion=2)))
+        self.write(self.asset.path("markers"), json.dumps({"formatVersion": 1, "markers": []}))
+
+    def test_the_markers_are_copied_and_the_format_versions_recorded(self):
+        folder = publishing.publish_rig(self.asset, "body", user="bmorgan")
+        self.assertTrue(os.path.isfile(os.path.join(folder, "markers.json")))
+        record = publishes.info(self.asset, "rig", "body", os.path.basename(folder))
+        self.assertIn("markers.json", record["inputs"])
+        self.assertEqual(record["formatVersions"]["skeleton.json"], 2)
+        self.assertEqual(record["formatVersions"]["markers.json"], 1)
+
+    def test_an_asset_with_no_markers_publishes_without_them(self):
+        os.remove(self.asset.path("markers"))
+        folder = publishing.publish_rig(self.asset, "body", user="bmorgan")
+        self.assertFalse(os.path.exists(os.path.join(folder, "markers.json")))
+
+    def test_resolve_takes_latest_or_an_id_and_refuses_the_rest(self):
+        with self.assertRaisesRegex(AssetError, "has no publish"):
+            publishes.resolve(self.asset, "rig", "body", "latest")
+        first = os.path.basename(publishing.publish_rig(self.asset, "body", user="a"))
+        second = os.path.basename(publishing.publish_rig(self.asset, "body", user="b"))
+        self.assertEqual(publishes.resolve(self.asset, "rig", "body", "latest"), max(first, second))
+        self.assertEqual(publishes.resolve(self.asset, "rig", "body", first), first)
+        with self.assertRaisesRegex(AssetError, "has no publish '20200101T000000Z_x'"):
+            publishes.resolve(self.asset, "rig", "body", "20200101T000000Z_x")
+
+    def test_the_ordinal_is_counted_from_the_ids_on_disk(self):
+        ids = sorted(os.path.basename(publishing.publish_rig(self.asset, "body", user=user)) for user in ("a", "b", "c"))
+        self.assertEqual([publishes.ordinal(self.asset, "rig", "body", publish_id) for publish_id in ids], [1, 2, 3])
+
+    def test_describe_shows_the_ordinal_label_and_whether_the_plugin_can_build_it(self):
+        folder = publishing.publish_rig(self.asset, "body", data={"pluginVersion": "0.12", "label": "pre-playtest"}, user="a")
+        publish_id = os.path.basename(folder)
+        shown = publishes.describe(self.asset, "rig", "body", publish_id, plugin_version="0.9")
+        self.assertEqual((shown["display"], shown["user"], shown["pluginVersion"]), ("v1 pre-playtest", "a", "0.12"))
+        self.assertFalse(shown["canBuild"], "0.9 is older than 0.12: compared as numbers, not text")
+        self.assertTrue(publishes.describe(self.asset, "rig", "body", publish_id, plugin_version="0.12")["canBuild"])
+        self.assertIsNone(publishes.describe(self.asset, "rig", "body", publish_id)["canBuild"])
+
+
+class BuildSources(TempRoot):
+    """Where a build reads its files: the working files or a publish folder (RigModules D81)."""
+
+    def setUp(self):
+        super().setUp()
+        self.asset = self.create(skeletons=["default"], rigs=["body"], looks=["winter"])
+        self.write(self.asset.path("skeleton", "default"), json.dumps(BASE))
+        self.write(self.asset.path("template", "body"), json.dumps({"rigName": "body", "marker": "published"}))
+        self.write(self.asset.path("markers"), json.dumps({"formatVersion": 1, "markers": []}))
+        self.write(self.asset.path("model", "winter"), "model")
+        self.write(os.path.join(self.asset.path("weights", "winter"), "body_geo.json"), "{}")
+        self.rig_folder = publishing.publish_rig(self.asset, "body", user="a")
+        self.look_folder = publishing.publish_look(self.asset, "winter", user="a")
+        self.rig_id, self.look_id = os.path.basename(self.rig_folder), os.path.basename(self.look_folder)
+
+    def sources(self, **kwargs):
+        from bmaya.core.asset.sources import Sources
+        return Sources.of(self.asset, "body", look="winter", **kwargs)
+
+    def test_without_a_publish_every_path_is_the_working_file(self):
+        sources = self.sources()
+        for file_type, owner in (("template", "body"), ("skeleton", "default"), ("markers", None), ("model", "winter"),
+                                 ("weights", "winter")):
+            self.assertEqual(sources.path(file_type, owner), self.asset.path(file_type, owner))
+
+    def test_a_publish_reads_its_own_copies_and_a_look_publish_is_separate(self):
+        sources = self.sources(publish="latest")
+        self.assertEqual(sources.rig_publish, self.rig_id)
+        self.assertEqual(sources.path("template", "body"), os.path.join(self.rig_folder, "template.json"))
+        self.assertEqual(sources.path("skeleton", "default"), os.path.join(self.rig_folder, "skeleton.json"))
+        self.assertEqual(sources.path("markers"), os.path.join(self.rig_folder, "markers.json"))
+        self.assertEqual(sources.path("weights", "winter"), self.asset.path("weights", "winter"),
+                         "a rig publish does not imply a look publish")
+        both = self.sources(publish=self.rig_id, look_publish="latest")
+        self.assertEqual(both.path("weights", "winter"), os.path.join(self.look_folder, "weights"))
+        self.assertEqual(both.path("model", "winter"),
+                         os.path.join(self.look_folder, "model", os.path.basename(self.asset.path("model", "winter"))))
+        self.assertTrue(both.file_exists("model", "winter"))
+
+    def test_the_working_files_changing_after_a_publish_does_not_change_what_it_reads(self):
+        self.write(self.asset.path("template", "body"), json.dumps({"rigName": "body", "marker": "edited"}))
+        os.remove(self.asset.path("markers"))
+        sources = self.sources(publish="latest")
+        with open(sources.path("template", "body"), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["marker"], "published")
+        self.assertTrue(sources.file_exists("markers"))
+
+    def test_a_publish_without_markers_does_not_fall_back_to_the_working_file(self):
+        os.remove(os.path.join(self.rig_folder, "markers.json"))
+        self.assertFalse(self.sources(publish="latest").file_exists("markers"))
+
+    def test_the_records_come_from_the_publish(self):
+        self.write(self.asset.path("riginfo", "body"), json.dumps({"formatVersion": 1, "skeleton": "other"}))
+        sources = self.sources(publish="latest")
+        self.assertEqual(sources.skeleton_of()[1], "default")
+        self.assertEqual(self.sources().skeleton_of()[1], "other")
+        self.assertTrue(sources.look_fits())
+        self.assertFalse(self.sources().look_fits(), "the working rig is now on another skeleton than the look")
+
+    def test_a_publish_with_nothing_to_apply_it_to_is_an_error(self):
+        from bmaya.core.asset.sources import Sources
+        with self.assertRaisesRegex(AssetError, "without a look"):
+            Sources.of(self.asset, "body", look_publish="latest")
+        with self.assertRaisesRegex(AssetError, "no publish"):
+            Sources.of(self.asset, "body", publish="20200101T000000Z_x")
+
+
 if __name__ == "__main__":
     unittest.main()

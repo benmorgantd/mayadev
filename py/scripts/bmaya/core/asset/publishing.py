@@ -26,6 +26,7 @@ from .lookstatus import LOADED, LookStatus
 from .project import read_json
 
 SKELETON_FILE = "skeleton.json"
+MARKERS_FILE = "markers.json"   # the asset's markers, copied so a rebuild of the publish uses its own (RigModules D81)
 REST_GRID = 1e-4   # RigModules' skeleton hash rounds a rest to this step, so a moved-back joint is the same
 
 
@@ -87,8 +88,21 @@ def rig_inputs(asset: Asset, rig: str) -> dict[str, str]:
     skeleton_asset, skeleton = asset.skeleton_of(rig)
     candidates = {SKELETON_FILE: skeleton_asset.path("skeleton", skeleton),
                   "template.json": asset.path("template", rig), "rig.json": asset.path("riginfo", rig),
-                  "shapes.json": asset.path("shapes", rig), "postops.py": asset.path("postops", rig)}
+                  "shapes.json": asset.path("shapes", rig), "postops.py": asset.path("postops", rig),
+                  MARKERS_FILE: asset.path("markers")}
     return {name: path for name, path in candidates.items() if os.path.isfile(path)}
+
+
+def format_versions(inputs: dict[str, str]) -> dict[str, int]:
+    """The formatVersion of each JSON input that has one, by its name in the publish. It says which update steps a
+    rebuild of the publish will run (RigModules D33, D81)."""
+    found = {}
+    for name, path in inputs.items():
+        if name.endswith(".json"):
+            version = read_json(path).get("formatVersion")
+            if isinstance(version, int):
+                found[name] = version
+    return found
 
 
 def rig_breaking_changes(asset: Asset, rig: str) -> list[str]:
@@ -132,6 +146,7 @@ def publish_rig(asset: Asset, rig: str, acknowledged: bool = False, data: dict |
                          + ". Publish again acknowledging it.")
     record = dict(data or {})
     record["inputs"] = sorted(inputs)
+    record["formatVersions"] = format_versions(inputs)
     if changes:
         record["breakingChanges"] = changes
     folder = publishes.create(asset, publishes.RIG, rig, record, user)

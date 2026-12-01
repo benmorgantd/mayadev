@@ -1108,6 +1108,109 @@ class AssetTools(unittest.TestCase):
         record = bmaya.core.asset.publishes.info(self.hero, "look", "winter", os.path.basename(folder))
         self.assertEqual(record["rig"], "game")
 
+    def rig_names(self, namespace):
+        return sorted(node for node in self.cmds.ls(f"{namespace}:*", type="transform") if node.endswith("_CTRL"))
+
+    def test_a_rig_builds_back_from_its_publish_with_the_same_controls_and_hashes(self):
+        # RigModules D81: publish= builds from the publish folder and stamps its id on the rig root.
+        import os
+        import rigmodules.query
+        cmds = self.cmds
+        self.make_buildable_asset()
+        working = rigmodules.query.get_rig_info(self.tools.build_rig(HERO, "game"))
+        controls = self.rig_names("hero_game")
+        folder = self.tools.publish_rig(HERO, "game")
+        cmds.file(new=True, force=True)
+
+        info = rigmodules.query.get_rig_info(self.tools.build_rig(HERO, "game", publish="latest"))
+        self.assertEqual(info.publish_version, os.path.basename(folder))
+        self.assertEqual(self.rig_names("hero_game"), controls)
+        self.assertEqual((info.skeleton_hash, info.markers_hash), (working.skeleton_hash, working.markers_hash))
+        self.assertEqual(working.publish_version, "", "a build with no publish is as before")
+
+    def test_a_publish_builds_with_its_own_markers_after_the_working_ones_change(self):
+        import os
+        import rigmodules.query
+        cmds = self.cmds
+        self.make_buildable_asset()
+        joints = self.make_skeleton()
+        locator = cmds.createNode("transform", name="heel_00_M_MRK")
+        cmds.rigMarkerMarkup(locator, usage="heel", side="Center", joint=joints[0], export=False)
+        path = os.path.join(self.hero.folder, "markers", "markers.json")
+        os.makedirs(os.path.dirname(path))
+        cmds.saveRigMarkers(locator, file=path.replace("\\", "/"))
+        published_hash = self.read_json(path)["markersHash"]
+        cmds.file(new=True, force=True)
+        folder = self.tools.publish_rig(HERO, "game")
+        self.assertTrue(os.path.isfile(os.path.join(folder, "markers.json")))
+        os.remove(path)
+
+        info = rigmodules.query.get_rig_info(self.tools.build_rig(HERO, "game", publish="latest"))
+        self.assertEqual(info.markers_hash, published_hash, "the publish's markers, not the (now missing) working file")
+
+    def test_a_publish_made_without_markers_builds_with_none_and_warns(self):
+        import os
+        import rigmodules.query
+        self.make_buildable_asset()
+        self.tools.publish_rig(HERO, "game")
+        os.makedirs(os.path.join(self.hero.folder, "markers"))
+        with open(os.path.join(self.hero.folder, "markers", "markers.json"), "w", encoding="utf-8") as handle:
+            handle.write("{}")   # a working file the publish never had: it is not used
+        with self.assertLogs("bmaya", level="WARNING") as logs:
+            info = rigmodules.query.get_rig_info(self.tools.build_rig(HERO, "game", publish="latest"))
+        self.assertEqual(info.markers_hash, "")
+        self.assertRegex("\n".join(logs.output), "has no markers")
+
+    def test_a_look_publish_is_built_and_recorded_separately(self):
+        import os
+        import rigmodules.query
+        cmds = self.cmds
+        self.make_two_looks()
+        rig_root = self.tools.build_rig(HERO, "game", "winter")
+        look_folder = self.tools.publish_look(rig_root)
+        self.tools.publish_rig(HERO, "game")
+        cmds.file(new=True, force=True)
+
+        info = rigmodules.query.get_rig_info(
+            self.tools.build_rig(HERO, "game", "winter", publish="latest", look_publish="latest"))
+        self.assertEqual((info.look.name, info.look.publish_version), ("winter", os.path.basename(look_folder)))
+        self.assertTrue(cmds.ls(cmds.listHistory("hero_game:ball_geo"), type="skinCluster"))
+
+        cmds.file(new=True, force=True)
+        info = rigmodules.query.get_rig_info(self.tools.build_rig(HERO, "game", "winter", publish="latest"))
+        self.assertEqual(info.look.publish_version, "", "a rig publish does not imply a look publish")
+
+    def test_a_publish_that_cannot_be_built_creates_nothing(self):
+        import bmaya.core.asset
+        cmds = self.cmds
+        self.make_two_looks()
+        with self.assertRaisesRegex(bmaya.core.asset.AssetError, "has no publish"):
+            self.tools.build_rig(HERO, "game", publish="latest")
+        self.tools.publish_rig(HERO, "game")
+        with self.assertRaisesRegex(bmaya.core.asset.AssetError, "has no publish '20200101T000000Z_x'"):
+            self.tools.build_rig(HERO, "game", publish="20200101T000000Z_x")
+        with self.assertRaisesRegex(bmaya.core.asset.AssetError, "look_publish names a look publish"):
+            self.tools.build_rig(HERO, "game", look_publish="latest")
+        with self.assertRaisesRegex(bmaya.core.asset.AssetError, "winter.*has no publish"):
+            self.tools.build_rig(HERO, "game", "winter", publish="latest", look_publish="latest")
+        self.assertEqual(cmds.ls("hero_game:*"), [], "the checks come before the first node")
+
+    def test_a_publish_made_by_a_newer_plugin_is_refused_before_the_build(self):
+        import json
+        import os
+        import bmaya.core.asset
+        cmds = self.cmds
+        self.make_buildable_asset()
+        folder = self.tools.publish_rig(HERO, "game")
+        path = os.path.join(folder, "publish.json")
+        record = self.read_json(path)
+        record["pluginVersion"] = "999.0"
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(record, handle)
+        with self.assertRaisesRegex(bmaya.core.asset.AssetError, "made with RigModules 999.0"):
+            self.tools.build_rig(HERO, "game", publish="latest")
+        self.assertEqual(cmds.ls("hero_game:*"), [])
+
     def test_a_look_cannot_be_published_from_a_rig_that_wears_another(self):
         import bmaya.core.asset
         self.make_two_looks()

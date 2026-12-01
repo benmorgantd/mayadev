@@ -337,6 +337,8 @@ face_root = bmaya.maya.assettools.build_rig("shooter\\main\\characters\\hero", "
 bmaya.maya.assettools.save_control_shapes(rig_root)                                  # rigs/body/shapes.json
 bmaya.maya.assettools.save_skin_weights(rig_root, "default")                         # looks/default/weights/*.json
 bmaya.maya.assettools.apply_look(rig_root, "winter")                                 # swaps the rig's look: no controls or animation change
+bmaya.maya.assettools.publish_rig("shooter\\main\\characters\\hero", "body")          # rigs/body/publish/<id>/ with copies of its inputs
+bmaya.maya.assettools.build_rig("shooter\\main\\characters\\hero", "body", publish="latest")   # built from that publish, not the working files
 bmaya.maya.assettools.save_rig(rig_root)                                             # rigs/body/hero_body_rig.ma
 ```
 

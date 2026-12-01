@@ -226,10 +226,13 @@ A rig and a look are published separately, each in a new folder under its own `p
 | `create(asset, kind, name, data=None, user=None)` | Makes the folder and `publish.json`, tells source control to add the file, returns the folder. `kind` is `"rig"` or `"look"`, and the asset must have it. Raises `AssetError` if the id is taken |
 | `list_ids(asset, kind, name)`, `latest(asset, kind, name)` | Publish ids oldest first, and the last |
 | `info(asset, kind, name, id)` | The parsed `publish.json` |
+| `resolve(asset, kind, name, publish)` | The id that `publish` names: `"latest"` or an id. Raises `AssetError` for none or an id the rig or look doesn't have |
+| `folder_of(asset, kind, name, id)`, `ordinal(asset, kind, name, id)` | The publish folder, and the display number (1 is the oldest), counted from the ids on disk and never stored |
+| `describe(asset, kind, name, id, plugin_version=None)` | What a listing shows: id, `display` (`v3`, plus the `label` from `publish.json` when it has one), user, time, `pluginVersion`, `rigVersion`, `formatVersions`, and `canBuild`: whether the open plugin is as new as the one that made the publish (`None` when either is unknown) |
 
 ### The publish step and its gates
 
-`bmaya.core.asset.publishing` (plain Python) and `assettools.publish_rig` / `assettools.publish_look` (RigModules D70) make a publish: a new folder with `publish.json` and **copies of the inputs**. A rig's are `skeleton.json`, `template.json`, `rig.json`, `shapes.json` and `postops.py`, as far as they exist, and a look's are `look.json`, the model, `weights`, `textures` and `shaders`. The built rig scene is not written by this step yet. Strictness lives here and not in the build:
+`bmaya.core.asset.publishing` (plain Python) and `assettools.publish_rig` / `assettools.publish_look` (RigModules D70) make a publish: a new folder with `publish.json` and **copies of the inputs**. A rig's are `skeleton.json`, `template.json`, `rig.json`, `shapes.json`, `postops.py` and the asset's `markers.json` (RigModules D73, D81), as far as they exist, and a look's are `look.json`, the model, `weights`, `textures` and `shaders`. The copies are the source of truth: a publish is built back from them (see [Building from a publish](#building-from-a-publish)), and a built rig scene is never written (RigModules D81). `publish.json` also records `formatVersions` (the `formatVersion` of each JSON input, which says what update steps a rebuild runs) and, from `publish_rig` when the rig is in the scene, `pluginVersion`, `rigVersion`, `skeletonHash` and `markersHash`. Strictness lives here and not in the build:
 
 | Gate | When | What it does |
 |---|---|---|
@@ -349,7 +352,7 @@ library.filter_entries(entries, library.parse_query("tag:fist hand"))
 
 ## Building a rig from an asset
 
-`bmaya.maya.assettools.build_rig(asset_id, rig, look=None, namespace=None, parent_rig_root=None)` is the one place the asset model and RigModules meet. It:
+`bmaya.maya.assettools.build_rig(asset_id, rig, look=None, namespace=None, parent_rig_root=None, publish=None, look_publish=None)` is the one place the asset model and RigModules meet. It:
 
 1. Loads the rig's template path through the `template` handler, and finds the skeleton the rig is built on (`Asset.skeleton_of`, which may be another asset). A missing skeleton file fails here: "Save it with Save Skeleton first".
 2. Picks the look: `look`, else the asset's `default` look when it has one, else none. A look the asset doesn't have, or whose `look.json` doesn't name the rig's skeleton, fails now, before anything is created.
@@ -361,6 +364,18 @@ library.filter_entries(entries, library.parse_query("tag:fist hand"))
 8. Clears the selection and returns the rig root.
 
 A built rig carries its own asset id and rig name (the rig root's `assetId` and `rigName`) and the look it wears (`RigInfo.look`, from its `lookRoot`), which the other tools read through `rigmodules.query`. Nothing parses node names. `save_skin_weights` and `load_skin_weights` use the look the rig wears, and `look` overrides it. For a rig that wears none they use the one look it can wear, and raise when there are several.
+
+### Building from a publish
+
+`build_rig(..., publish=...)` and `apply_look(node, look, publish=...)` read a publish folder instead of the working files (RigModules D81). `publish` is an id or `"latest"`, and it is never assumed: with none, a build reads the working files exactly as above.
+
+- `bmaya.core.asset.sources.Sources` is what the build asks for each path. `Sources.of(asset, rig, publish, look, look_publish)` resolves the ids (an unknown one raises before anything is created) and its `path(file_type, owner)` and `file_exists` answer from the publish folder for the rig's skeleton, template, `rig.json`, shape file, postops and markers, and the look's `look.json`, model, weights, textures and shaders. A rig publish never implies a look publish: each is taken from a publish or from the working files on its own. The skeleton comes from the rig publish even when the rig is on another asset's skeleton.
+- The rig root's `publishVersion` is the rig publish id, and `setRigLook` records `look_publish` as the look's `publishVersion`. `apply_look` on a rig with a `publishVersion` checks the look against that publish's `rig.json`.
+- `look_publish` needs `look`, and the default look is only picked from the working files.
+- A publish made by a newer plugin than the open one fails first (`AssetError` naming both versions). A newer plugin builds an older publish through the RigModules update tables (D33), so an old publish keeps building and its controls and channels keep their names.
+- A publish with no `markers.json` (made before markers were copied) builds with none and warns. The working markers are not used: they may have moved since.
+- An attachment's parent that has to be built comes from its latest publish when `publish` was given.
+- Not recorded yet: per-module `moduleVersions` (RigModules has no query for them).
 
 ### Building an attachment
 

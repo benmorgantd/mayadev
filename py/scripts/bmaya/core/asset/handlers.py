@@ -87,10 +87,11 @@ def restore(asset: Asset, file_type: str, owner: str | None, number: int) -> str
     return path
 
 
-def load(asset: Asset, file_type: str, owner: str | None = None, **context) -> object:
-    """Loads a file type through its handler and returns what the handler returns."""
+def load(asset: Asset, file_type: str, owner: str | None = None, path: str | None = None, **context) -> object:
+    """Loads a file type through its handler and returns what the handler returns. path is the file to load when it is
+    not the asset's working file: a build from a publish passes the copy in the publish folder (RigModules D81)."""
     handler = handler_for(file_type)
-    path = asset.path(file_type, owner)
+    path = path or asset.path(file_type, owner)
     if not os.path.exists(path):
         raise FileNotFoundError(f"{asset.id} has no {file_type} file at {path}.")
     loaded = handler.load(asset, path, owner=owner, **context)
