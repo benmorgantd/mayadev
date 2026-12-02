@@ -70,7 +70,7 @@ class MenuLayout(unittest.TestCase):
     def test_every_tool_is_in_the_menu_once(self):
         ids = [item.tool for item in _layout().tool_items()]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 55)
+        self.assertEqual(len(ids), 56)
 
     def test_the_markers_submenu(self):
         # RigModules D73: make a foot's six markers, mirror them, and save and load the asset's markers file.
@@ -84,7 +84,7 @@ class MenuLayout(unittest.TestCase):
         asset = next(item for item in _layout().items if item.label == "asset")
         self.assertEqual([item.tool.split(".")[-1] for item in asset.items if hasattr(item, "tool")],
                          ["new_project", "new_asset", "new_rig", "new_look", "save_skeleton", "load_skeleton", "save_model",
-                          "build_rig", "save_rig"])
+                          "build_rig", "load_published", "save_rig"])
 
     def test_the_dev_tools_are_in_the_bmaya_menu(self):
         ids = [item.tool for item in _layout("bmaya_menu.json").tool_items()]

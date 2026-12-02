@@ -54,6 +54,8 @@ class FakeSession:
         self.watching = []
         self.rigs = rigs
         self.rig = rigs[active] if rigs else None
+        import bmaya.maya.publishedload
+        self.published = bmaya.maya.publishedload.PublishedLoadModel()   # the real model, with no target
         self.groups = [
             bmaya.maya.rigpanel.ControlGroup("hero:spine", "FkChain", "Center", ("hero:spine1_ctrl_c", "hero:spine2_ctrl_c")),
             bmaya.maya.rigpanel.ControlGroup("hero:arm_l", "FkChain", "Left", ("hero:arm_ctrl_l",)),
@@ -99,6 +101,42 @@ class RigPanelView(unittest.TestCase):
         from PySide6 import QtCore, QtTest
         QtTest.QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton,
                                 modifiers or QtCore.Qt.KeyboardModifier.NoModifier)
+
+    def test_the_rig_section_says_working_or_published_and_holds_the_loader(self):
+        import bmaya.maya.publishedload as publishedload
+        session = FakeSession([make_rig("hero:rigRoot", "hero")])
+        panel = self.panel(session)
+        self.assertEqual(panel.provenance_label.text(), "Working rig, no look")
+        self.assertFalse(panel.loader.load_button.isEnabled(), "no target: the model says why")
+        session.published.rig_publishes = [publishedload.PublishChoice("20261108T142012Z_bmorgan", "v1  (bmorgan)", True)]
+        session.published.rig_publish = "20261108T142012Z_bmorgan"
+        session.published.looks = [publishedload.LookChoice("", "", "No look", True),
+                                   publishedload.LookChoice("default", "20261109T090000Z_bmorgan", "default  v1", True)]
+        session.published.look_choice = session.published.looks[1]
+        session.published.message = ""
+        session.published.changed.emit()
+        combo = panel.loader.rig_combo
+        self.assertEqual([combo.itemData(i) for i in range(combo.count())], ["20261108T142012Z_bmorgan"])
+        self.assertEqual(panel.loader.look_combo.currentText(), "default  v1")
+        panel.loader.look_combo.setCurrentIndex(0)
+        panel.loader._on_look_picked(0)   # what picking from the list does
+        self.assertEqual(session.published.look_choice.look, "")
+        self.assertTrue(panel.loader.load_button.isEnabled())
+        with mock.patch.object(session.published, "load", return_value="hero:rigRoot") as load:
+            self.click(panel.loader.load_button)
+        load.assert_called_once_with()
+
+    def test_a_failed_load_goes_to_the_status_line_and_never_reaches_qt(self):
+        import bmaya.maya.publishedload as publishedload
+        session = FakeSession([make_rig("hero:rigRoot", "hero")])
+        panel = self.panel(session)
+        session.published.rig_publishes = [publishedload.PublishChoice("p", "v1", True)]
+        session.published.rig_publish = "p"
+        session.published.changed.emit()
+        with mock.patch.object(session.published, "load", side_effect=RuntimeError("Namespace taken")):
+            with self.assertLogs("bmaya", level="ERROR"):
+                self.click(panel.loader.load_button)
+        self.assertEqual(panel.loader.message_label.text(), "Namespace taken")
 
     def test_there_are_three_labelled_folding_sections_and_no_control_tree(self):
         from PySide6 import QtWidgets

@@ -69,6 +69,11 @@
                 },
                 {
                     "type": "tool",
+                    "tool": "rigmodules.asset.load_published",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
                     "tool": "rigmodules.asset.save_rig",
                     "enabled": true
                 }

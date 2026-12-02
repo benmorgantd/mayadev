@@ -101,7 +101,7 @@ class RepoFiles(TempDirTest):
         rig = tr.read_layout(os.path.join(TOOLS, "rigmodules_menu.json"), registry.tools)
         self.assertEqual([i.label for i in rig.items],
                          ["panels", "asset", "mesh", "joints", "markers", "weights", "shapes", "control", "pose", "clip"])
-        self.assertEqual(len(list(rig.tool_items())), 54)
+        self.assertEqual(len(list(rig.tool_items())), 56)
         bmaya = tr.read_layout(os.path.join(TOOLS, "bmaya_menu.json"), registry.tools)
         dev = [i for i in bmaya.items if isinstance(i, tr.Submenu) and i.label == "dev"][0]
         self.assertEqual([i.tool for i in dev.items], ["bmaya.dev.reload_rigmodules", "bmaya.dev.unload_rigmodules", "bmaya.dev.reload_menu"])

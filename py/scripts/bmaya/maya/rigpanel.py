@@ -20,6 +20,7 @@ import bmaya.core.observable
 import bmaya.maya.activerig
 import bmaya.maya.eventsregistry
 import bmaya.maya.posetools
+import bmaya.maya.publishedload
 
 SELECTION_CALLBACK = "rig_panel_selection_changed"
 MAX_LIMB_SELECTION = 6   # a TwoBoneIk limb has six controls
@@ -66,6 +67,19 @@ class LimbState:
         return "FK" if self.blend <= 0.0 else "Blend"
 
 
+def provenance(rig: rigmodules.query.RigInfo | None) -> str:
+    """Where the active rig came from: "Working rig, Look: working" for one built from the asset's working files,
+    "Published rig 20261108T142012Z_bmorgan, Look: default 20261109T090000Z_bmorgan" for one built from publishes.
+    A rig that wears no look says so. "" for no rig."""
+    if rig is None:
+        return ""
+    rig_text = f"Published rig {rig.publish_version}" if rig.publish_version else "Working rig"
+    if rig.look is None:
+        return f"{rig_text}, no look"
+    look_text = f"{rig.look.name} {rig.look.publish_version}" if rig.look.publish_version else f"{rig.look.name} (working)"
+    return f"{rig_text}, look: {look_text}"
+
+
 def group_controls(controls: list[rigmodules.query.RigControl]) -> list[ControlGroup]:
     """Groups controls by (module, side), in the order each group first appears."""
     members: dict[tuple[str, str], list[rigmodules.query.RigControl]] = {}
@@ -93,6 +107,7 @@ class RigPanelSession:
         self.rigs: list[rigmodules.query.RigInfo] = []
         self.rig: rigmodules.query.RigInfo | None = None
         self.groups: list[ControlGroup] = []
+        self.published = bmaya.maya.publishedload.PublishedLoadModel()   # follows the active rig's asset, rig and look
         bmaya.maya.activerig.ActiveRigTracker()   # the singleton: starts the callbacks when none runs
         bmaya.maya.activerig.ActiveRigTracker.changed.connect(self._on_active_rig_changed)
         self.refresh()
@@ -210,6 +225,9 @@ class RigPanelSession:
         except RuntimeError as error:
             bmaya.core.log.error(f"The rig panel could not read the rig: {error}")
             self.rigs, self.rig, self.groups = [], None, []
+        rig = self.rig
+        self.published.set_target(rig.asset_id if rig else None, rig.rig_name if rig else None,
+                                  rig.look.name if rig and rig.look else None, force=True)
         self.changed.emit()
         self.refresh_space()   # the selected control may belong to another rig now
         self.refresh_limb()

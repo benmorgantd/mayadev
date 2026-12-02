@@ -129,6 +129,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya/markupmodel.py` | `MarkupModel`, the Asset Editor's Markup tab view-model with no Qt: the selected joints' markup as mixed fields, edits across all of them (set, add, remove, one undo step each, side and usage kept unique per skeleton), and the selected rig controls' markup, read only |
 | `maya/namingmodel.py` | `NamingModel`, the Asset Editor's Naming tab view-model with no Qt: the selection's name root, side and start number (filled from its first node that is in the convention), renaming it in selection order (joints, controls, modules, constraints and meshes) and mirroring Left and Right names, all through RigModules' `renameRigNodes` |
 | `maya/assetfiles.py` | `AssetFilesModel`, `FileRow`, `RowTool` and the `FileAction` table: one row per file of the chosen asset, with its status, Save, Load, its scene tools (the Markers row's Add Foot Markers) and Build Rig |
+| `maya/publishedload.py` | `PublishedLoadModel` (the publishes of a rig and the looks it can wear, and the build from them) and `LoadPublishedSession` (an asset and rig for the Load Published Rig window), no Qt |
 | `maya/rigpanel.py` | `RigPanelSession`, `ControlGroup`, `SpaceState` and `LimbState`: the active rig panel's view-model, no Qt |
 | `maya/devreload.py` | Reload and unload RigModules, and the reload hooks slot |
 | `maya/eventsregistry.py` | `EventsRegistry`, `EventType`, `pause_callbacks` |
@@ -137,6 +138,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya_ui/startup.py` | `register()`: the UI layer's registration pass |
 | `maya_ui/prompter.py` | `QtPrompter`, `FormDialog` |
 | `maya_ui/host.py` | Maya as the host of a window: `parent_window`, `show` (one window per object name, optionally docked), `dock_control_name`, `defer`. With `menus.py`, the only file in `maya_ui` that imports Maya |
+| `maya_ui/publishedload.py` | `PublishedLoader` (rig and look publish drop-downs and Load), `LoadPublishedWindow` and `show_window` |
 | `maya_ui/rigpanel.py` | `RigPanel`, the active rig panel's window over a `RigPanelSession`, and `show_window` (docked) |
 | `maya_ui/asseteditor.py` | `AssetEditor`, the Asset Editor's window over an `AssetEditorSession`, and `show_window` (docked) |
 | `maya_ui/assetwidgets.py` | `AssetPicker`, `OwnerCombo`, `FileStatusTable` and `MixedFieldForm`: the Asset Editor's reusable widgets, over plain lists and `FieldSpec`s |

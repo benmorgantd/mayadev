@@ -1544,5 +1544,126 @@ class Naming(EditorBase):
         self.assertEqual(session.naming.base, "arm")
 
 
+class PublishedLoad(EditorBase):
+    """Loading a published rig and look from the Asset Editor, the rig panel and the Load Published Rig window
+    (RigModules D81)."""
+
+    def model(self):
+        import bmaya.maya.publishedload
+        return bmaya.maya.publishedload.PublishedLoadModel()
+
+    def test_a_rig_with_no_publish_says_so_and_cannot_load(self):
+        self.make_buildable_hero()
+        model = self.model()
+        model.set_target(HERO, "game")
+        self.assertEqual(model.rig_publishes, [])
+        self.assertRegex(model.blocked, "has no publish")
+        with self.assertRaisesRegex(RuntimeError, "has no publish"):
+            model.load()
+
+    def test_a_published_rig_loads_with_its_id_on_the_root_and_is_selected(self):
+        import rigmodules.query
+        self.make_buildable_hero()
+        folder = self.tools.publish_rig(HERO, "game")
+        model = self.model()
+        model.set_target(HERO, "game")
+        self.assertEqual([choice.id for choice in model.rig_publishes], [os.path.basename(folder)])
+        self.assertEqual(model.rig_publish, os.path.basename(folder), "the newest is chosen")
+        self.assertEqual(model.blocked, "")
+        self.assertEqual(model.look_choice.look, "", "a rig with no look publish builds bare")
+        rig_root = model.load()
+        self.assertEqual(rigmodules.query.get_rig_info(rig_root).publish_version, os.path.basename(folder))
+        self.assertEqual(self.cmds.ls(selection=True), [rig_root])
+
+    def test_the_published_rig_builds_beside_the_working_one_in_a_numbered_namespace(self):
+        import rigmodules.query
+        self.make_buildable_hero()
+        self.tools.publish_rig(HERO, "game")
+        self.tools.build_rig(HERO, "game")   # the working rig holds hero_game
+        model = self.model()
+        model.set_target(HERO, "game")
+        self.assertEqual(model.default_namespace(), "hero_game_v1")
+        info = rigmodules.query.get_rig_info(model.load())
+        self.assertEqual(info.namespace, "hero_game_v1")
+
+    def test_a_publish_of_a_newer_plugin_is_listed_and_blocks_the_load(self):
+        self.make_buildable_hero()
+        folder = self.tools.publish_rig(HERO, "game")
+        path = os.path.join(folder, "publish.json")
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+        record["pluginVersion"] = "999.0"
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(record, handle)
+        model = self.model()
+        model.set_target(HERO, "game")
+        self.assertFalse(model.rig_publishes[0].can_build)
+        self.assertRegex(model.blocked, "999.0")
+
+    def test_choosing_an_unknown_publish_raises(self):
+        self.make_buildable_hero()
+        self.tools.publish_rig(HERO, "game")
+        model = self.model()
+        model.set_target(HERO, "game")
+        with self.assertRaises(self.asset_module.AssetError):
+            model.choose_rig_publish("20200101T000000Z_x")
+        with self.assertRaises(self.asset_module.AssetError):
+            model.choose_look("winter", "20200101T000000Z_x")
+
+    def test_a_new_publish_shows_after_a_refresh(self):
+        self.make_buildable_hero()
+        model = self.model()
+        model.set_target(HERO, "game")
+        self.assertEqual(model.rig_publishes, [])
+        self.tools.publish_rig(HERO, "game")
+        model.set_target(HERO, "game")
+        self.assertEqual(model.rig_publishes, [], "the same target reads nothing")
+        model.refresh()
+        self.assertEqual(len(model.rig_publishes), 1)
+
+    def test_the_editor_session_points_its_model_at_the_chosen_rig_and_refreshes_with_it(self):
+        self.make_buildable_hero()
+        session = self.session(HERO)
+        session.published.set_target(session.context.asset_id, session.context.rig, session.context.look)
+        self.assertEqual(session.published.rig_publishes, [])
+        self.tools.publish_rig(HERO, "game")
+        session.refresh()
+        self.assertEqual(len(session.published.rig_publishes), 1)
+
+    def test_the_rig_panel_says_where_the_active_rig_came_from(self):
+        import bmaya.maya.rigpanel
+        import rigmodules.query
+        self.make_buildable_hero()
+        folder = self.tools.publish_rig(HERO, "game")
+        self.assertEqual(bmaya.maya.rigpanel.provenance(None), "")
+        working = rigmodules.query.get_rig_info(self.tools.build_rig(HERO, "game"))
+        self.assertTrue(bmaya.maya.rigpanel.provenance(working).startswith("Working rig"))
+        self.cmds.file(new=True, force=True)
+        published = rigmodules.query.get_rig_info(self.tools.build_rig(HERO, "game", publish="latest"))
+        self.assertIn(os.path.basename(folder), bmaya.maya.rigpanel.provenance(published))
+
+    def test_the_rig_panel_model_follows_the_active_rig(self):
+        import bmaya.maya.rigpanel
+        self.make_buildable_hero()
+        self.tools.publish_rig(HERO, "game")
+        self.tools.build_rig(HERO, "game")
+        panel = bmaya.maya.rigpanel.RigPanelSession()
+        self.addCleanup(panel.close)
+        self.assertEqual((panel.published.asset_id, panel.published.rig), (HERO, "game"))
+        self.assertEqual(len(panel.published.rig_publishes), 1)
+
+    def test_the_window_session_lists_the_assets_and_their_rigs(self):
+        import bmaya.maya.publishedload
+        self.make_buildable_hero()
+        self.tools.publish_rig(HERO, "game")
+        session = bmaya.maya.publishedload.LoadPublishedSession()
+        self.assertIn(HERO, session.asset_ids)
+        session.set_asset(HERO)
+        self.assertEqual((session.rigs, session.rig), (["game"], "game"))
+        self.assertEqual(len(session.model.rig_publishes), 1)
+        with self.assertRaises(self.asset_module.AssetError):
+            session.set_rig("nope")
+
+
 if __name__ == "__main__":
     unittest.main()

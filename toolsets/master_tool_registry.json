@@ -502,6 +502,18 @@
             "enabled": true
         },
         {
+            "id": "rigmodules.asset.load_published",
+            "name": "Load Published Rig...",
+            "short_name": "Load Published",
+            "call": {
+                "module": "bmaya.maya_ui.publishedload",
+                "function": "show_window",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
             "id": "rigmodules.asset.save_rig",
             "name": "Save Rig",
             "short_name": "Save Rig",

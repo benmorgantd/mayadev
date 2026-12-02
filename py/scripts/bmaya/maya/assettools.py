@@ -302,7 +302,7 @@ def _build_rig(asset_id: str, rig: str, look: str | None, namespace: str | None,
     return rig_root
 
 
-def _open_plugin_version() -> str | None:
+def open_plugin_version() -> str | None:
     """The version of the loaded RigModules plugin, None when it is not loaded."""
     if not cmds.pluginInfo(bmaya.maya.devreload.PLUGIN_FILE, query=True, loaded=True):
         return None
@@ -318,7 +318,7 @@ def _check_plugin_version(asset: bmaya.core.asset.Asset, sources: bmaya.core.ass
         if publish_id is None:
             continue
         made_with = bmaya.core.asset.publishes.info(asset, kind, name, publish_id).get("pluginVersion")
-        have = _open_plugin_version()
+        have = open_plugin_version()
         if made_with and have:
             try:
                 too_old = bmaya.core.asset.publishes.parse_version(have) < bmaya.core.asset.publishes.parse_version(made_with)

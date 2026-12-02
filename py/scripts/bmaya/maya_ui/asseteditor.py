@@ -17,6 +17,7 @@ import bmaya.core.log
 import bmaya.maya.asseteditor
 import bmaya.maya.markupmodel
 import bmaya.maya.shapemodel
+import bmaya.maya_ui.publishedload
 from bmaya.core.fieldset import FieldState
 from bmaya.maya_ui import host, theme
 from bmaya.maya_ui.assetwidgets import ICON_SIZE, AssetPicker, FileStatusTable, MixedFieldForm, OwnerCombo
@@ -160,6 +161,12 @@ class AssetEditor(QtWidgets.QWidget):
         row.addWidget(self.publish_rig_button)
         row.addWidget(self.publish_look_button)
         layout.addLayout(row)
+        published = QtWidgets.QGroupBox("Load a published rig")
+        published_layout = QtWidgets.QVBoxLayout(published)
+        self.published_loader = bmaya.maya_ui.publishedload.PublishedLoader(self.session.published)
+        self.published_loader.loaded.connect(lambda rig_root: self.status_label.setText(f"Built {rig_root}"))
+        published_layout.addWidget(self.published_loader)
+        layout.addWidget(published)
         return tab
 
     def _build_look_status(self) -> QtWidgets.QGroupBox:
@@ -376,10 +383,13 @@ class AssetEditor(QtWidgets.QWidget):
     def _publish_rig(self) -> None:
         folder = self.session.files.publish_rig()
         if folder:
+            self.session.published.refresh()   # the new publish is the newest in the loader
             self.status_label.setText(f"Published {folder}")
 
     def _publish_look(self) -> None:
-        self.status_label.setText(f"Published {self.session.files.publish_look()}")
+        folder = self.session.files.publish_look()
+        self.session.published.refresh()
+        self.status_label.setText(f"Published {folder}")
 
     def _import(self, key: str) -> None:
         path = self.session.files.import_textures(key)
@@ -412,6 +422,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.breaking_label.setVisible(bool(breaking))
         self.publish_rig_button.setEnabled(bool(files.rows) and context.rig is not None)
         self.publish_look_button.setEnabled(bool(files.rows) and context.look is not None)
+        session.published.set_target(context.asset_id, context.rig, context.look)
         self.reload_look_status()
         self.reload_shapes()   # Save Shapes and Load Shapes follow the files
 

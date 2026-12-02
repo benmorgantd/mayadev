@@ -13,6 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.log
 import bmaya.maya.rigpanel
+import bmaya.maya_ui.publishedload
 from bmaya.maya_ui import host, theme
 from bmaya.maya_ui.widgets import CollapsibleSection
 
@@ -67,6 +68,13 @@ class RigPanel(QtWidgets.QWidget):
         self.rig_section.content_layout.addLayout(header)
         self.empty_label = QtWidgets.QLabel(EMPTY_TEXT)
         self.rig_section.content_layout.addWidget(self.empty_label)
+        self.provenance_label = QtWidgets.QLabel()
+        self.provenance_label.setWordWrap(True)
+        self.provenance_label.setToolTip("Whether the active rig was built from the asset's working files or from "
+                                         "published versions of the rig and look")
+        self.rig_section.content_layout.addWidget(self.provenance_label)
+        self.loader = bmaya.maya_ui.publishedload.PublishedLoader(session.published)
+        self.rig_section.content_layout.addWidget(self.loader)
 
         select_row = QtWidgets.QHBoxLayout()
         select_row.addWidget(self._button("select_all", "All", self.session.select_all, "Select every control of the rig"))
@@ -171,6 +179,8 @@ class RigPanel(QtWidgets.QWidget):
             self.group_buttons.append(button)
 
         has_rig = session.rig is not None
+        self.provenance_label.setText(bmaya.maya.rigpanel.provenance(session.rig))
+        self.provenance_label.setVisible(has_rig)
         self.empty_label.setVisible(not has_rig)
         self.select_section.body.setEnabled(has_rig)
         self.pose_section.body.setEnabled(has_rig)

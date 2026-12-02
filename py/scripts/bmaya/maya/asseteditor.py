@@ -31,6 +31,7 @@ import bmaya.maya.assetfiles
 import bmaya.maya.assettools
 import bmaya.maya.markupmodel
 import bmaya.maya.namingmodel
+import bmaya.maya.publishedload
 import bmaya.maya.shapemodel
 import bmaya.maya.eventsregistry
 
@@ -77,6 +78,7 @@ class AssetEditorSession:
         self.markup = bmaya.maya.markupmodel.MarkupModel(self.selection_changed)
         self.shapes = bmaya.maya.shapemodel.ShapeModel(self.selection_changed)
         self.naming = bmaya.maya.namingmodel.NamingModel(self.selection_changed)
+        self.published = bmaya.maya.publishedload.PublishedLoadModel()   # the Files tab's Load a published rig
         self.context.changed.connect(self._on_context_changed)
         bmaya.maya.activerig.ActiveRigTracker.changed.connect(self._on_active_rig_changed)
 
@@ -131,10 +133,11 @@ class AssetEditorSession:
         self.changed.emit()
 
     def refresh(self) -> None:
-        """Reads the asset list, the owners and the files again."""
+        """Reads the asset list, the owners, the files and the publishes again."""
         self.context.refresh()
         self.refresh_asset_ids()
         self.files.refresh()
+        self.published.refresh()
 
     def active_rig(self) -> rigmodules.query.RigInfo | None:
         """The active rig, which the editor shows and may switch to but never follows, or None."""

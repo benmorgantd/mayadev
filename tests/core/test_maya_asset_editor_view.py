@@ -209,6 +209,8 @@ class FakeSession:
         self.markup = FakeMarkup()
         self.shapes = FakeShapes()
         self.naming = FakeNaming()
+        import bmaya.maya.publishedload
+        self.published = bmaya.maya.publishedload.PublishedLoadModel()   # the real model: it reads only files
         self.mismatch = ""
         self.rig = object()
         self.watching = []
@@ -251,6 +253,19 @@ class EditorView(unittest.TestCase):
         patcher = mock.patch("PySide6.QtWidgets.QMessageBox.critical", side_effect=AssertionError("unexpected dialog"))
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_the_files_tab_holds_the_published_loader_and_the_load_window_lists_assets_and_rigs(self):
+        import bmaya.maya.publishedload
+        import bmaya.maya_ui.publishedload
+        window = self.window()
+        self.assertIs(window.published_loader.model, window.session.published)
+        picker = bmaya.maya_ui.publishedload.LoadPublishedWindow(bmaya.maya.publishedload.LoadPublishedSession())
+        self.addCleanup(picker.deleteLater)
+        picker.session.set_asset(HERO)
+        self.assertEqual(sorted(picker.rig_picker.itemText(i) for i in range(picker.rig_picker.count())), ["face", "game"])
+        self.assertEqual(picker.session.model.rig, picker.session.rig)
+        self.assertFalse(picker.loader.load_button.isEnabled(), "the rig has no publish")
+        self.assertRegex(picker.loader.message_label.text(), "has no publish")
 
     def window(self, session=None):
         import bmaya.maya_ui.asseteditor
