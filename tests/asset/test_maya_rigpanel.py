@@ -548,7 +548,7 @@ class SpaceSwitch(RigPanelBase):
         self.cmds.select(self.arm, replace=True)
         self.session.refresh_space()
         self.assertEqual(self.session.space, self.rigpanel.SpaceState(
-            self.arm, self.constraint.lstrip(":"), ("World", "Chest"), 0))
+            self.arm, self.constraint.lstrip(":"), ("World", "Chest"), 0, (1.0, 0.0)))
 
     def test_no_selection_a_control_without_a_switch_or_several_controls_give_none(self):
         for selection in ([], [self.spine], [self.arm, self.spine]):
@@ -572,8 +572,10 @@ class SpaceSwitch(RigPanelBase):
         self.session.refresh_space()
         before = self.cmds.xform(self.arm, query=True, worldSpace=True, matrix=True)
         self.session.set_space("Chest")
-        self.assertEqual(self.cmds.getAttr(self.arm + ".space"), 1)
+        self.assertEqual(self.cmds.getAttr(self.arm + ".space_World"), 0.0)
+        self.assertEqual(self.cmds.getAttr(self.arm + ".space_Chest"), 1.0)
         self.assertEqual(self.session.space.current, 1)
+        self.assertEqual(self.session.space.weights, (0.0, 1.0))
         for matrix_before, matrix_after in zip(before, self.cmds.xform(self.arm, query=True, worldSpace=True, matrix=True)):
             self.assertAlmostEqual(matrix_before, matrix_after, places=4)
         self.assertFalse(self.cmds.keyframe(self.arm, query=True, keyframeCount=True))
@@ -589,8 +591,8 @@ class SpaceSwitch(RigPanelBase):
         self.cmds.select(self.arm, replace=True)
         self.session.refresh_space()
         self.session.set_space("Chest", key=True)
-        self.assertEqual(self.cmds.keyframe(self.arm + ".space", query=True, timeChange=True), [9.0, 10.0])
-        self.assertEqual(self.cmds.keyframe(self.arm + ".space", query=True, valueChange=True), [0.0, 1.0])
+        self.assertEqual(self.cmds.keyframe(self.arm + ".space_Chest", query=True, timeChange=True), [9.0, 10.0])
+        self.assertEqual(self.cmds.keyframe(self.arm + ".space_Chest", query=True, valueChange=True), [0.0, 1.0])
         self.assertEqual(self.cmds.keyframe(self.arm + ".translateX", query=True, timeChange=True), [9.0, 10.0])
 
     def test_one_undo_reverts_the_switch_and_its_keys(self):
@@ -600,8 +602,32 @@ class SpaceSwitch(RigPanelBase):
         self.session.refresh_space()
         self.session.set_space("Chest", key=True)
         self.cmds.undo()
-        self.assertEqual(self.cmds.getAttr(self.arm + ".space"), 0)
+        self.assertEqual(self.cmds.getAttr(self.arm + ".space_Chest"), 0.0)
         self.assertFalse(self.cmds.keyframe(self.arm, query=True, keyframeCount=True))
+
+    def test_weights_blend_the_drivers_and_the_control_keeps_its_place(self):
+        self.cmds.select(self.arm, replace=True)
+        self.session.refresh_space()
+        before = self.cmds.xform(self.arm, query=True, worldSpace=True, matrix=True)
+        self.session.set_weights([0.4, 0.6])
+        self.assertEqual(self.session.space.weights, (0.4, 0.6))
+        self.assertEqual(self.session.space.current, -1)
+        for matrix_before, matrix_after in zip(before, self.cmds.xform(self.arm, query=True, worldSpace=True, matrix=True)):
+            self.assertAlmostEqual(matrix_before, matrix_after, places=4)
+        with self.assertRaisesRegex(RuntimeError, "2 drivers and 3 weights"):
+            self.session.set_weights([0.0, 0.0, 1.0])
+
+    def test_a_driver_is_added_and_the_last_removed(self):
+        self.cmds.select(self.arm, replace=True)
+        self.session.refresh_space()
+        candidates = [candidate.id for candidate in self.session.candidates()]
+        self.assertIn("spine_00_M_MOD.end", candidates)
+        extra = next(c for c in candidates if c not in ("layout_00_M_MOD.end", "spine_00_M_MOD.end") and "." in c)
+        self.session.add_driver(extra)
+        self.assertEqual(len(self.session.space.labels), 3)
+        self.assertEqual(self.session.space.weights[2], 0.0)
+        self.session.remove_driver()
+        self.assertEqual(self.session.space.labels, ("World", "Chest"))
 
     def test_an_unknown_label_or_no_space_is_an_error(self):
         with self.assertRaisesRegex(RuntimeError, "Select one control"):

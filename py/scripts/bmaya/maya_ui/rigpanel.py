@@ -20,12 +20,22 @@ from bmaya.maya_ui.widgets import CollapsibleSection
 OBJECT_NAME = "bmayaRigPanel"
 EMPTY_TEXT = "There is no RigModules rig in the scene."
 GROUP_COLUMNS = 3
+SLIDER_STEPS = 100   # a weight slider moves in hundredths
 ADD_MODIFIERS = QtCore.Qt.KeyboardModifier.ControlModifier | QtCore.Qt.KeyboardModifier.ShiftModifier
 
 
 def leaf_name(name: str) -> str:
     """A node name without its namespace and path."""
     return name.rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+
+
+def driver_text(space: bmaya.maya.rigpanel.SpaceState) -> str:
+    """"Current Driver: World" for one driver at full weight, or "Current Drivers: World 0.40, Chest 0.60" for a blend (the
+    drivers that weigh something)."""
+    if space.current >= 0:
+        return f"Current Driver: {space.labels[space.current]}"
+    active = [f"{label} {weight:.2f}" for label, weight in zip(space.labels, space.weights) if weight > 0.0]
+    return f"Current Drivers: {', '.join(active)}" if active else "Current Drivers: none"
 
 
 def group_labels(groups: list[bmaya.maya.rigpanel.ControlGroup]) -> list[str]:
@@ -102,10 +112,25 @@ class RigPanel(QtWidgets.QWidget):
         self.space_key = QtWidgets.QCheckBox("Key")
         self.space_key.setToolTip("Key the control on the previous frame and on this one, so the animation holds "
                                   "the old space up to the switch")
+        self.driver_label = QtWidgets.QLabel()
+        self.weight_layout = QtWidgets.QFormLayout()
+        self.add_driver_button = QtWidgets.QPushButton("Add Driver")
+        self.add_driver_button.setToolTip("Add a driver at weight 0, so nothing moves")
+        self.add_driver_button.clicked.connect(self._on_add_driver_clicked)
+        self.remove_driver_button = QtWidgets.QPushButton("Remove Last")
+        self.remove_driver_button.setToolTip("Remove the last driver. Only the last can go, and the first stays.")
+        self.remove_driver_button.clicked.connect(lambda checked=False: self.run(self.session.remove_driver))
+        driver_row = QtWidgets.QHBoxLayout()
+        driver_row.addWidget(self.add_driver_button)
+        driver_row.addWidget(self.remove_driver_button)
         self.space_section.content_layout.addWidget(self.space_label)
+        self.space_section.content_layout.addWidget(self.driver_label)
         self.space_section.content_layout.addLayout(self.space_layout)
+        self.space_section.content_layout.addLayout(self.weight_layout)
+        self.space_section.content_layout.addLayout(driver_row)
         self.space_section.content_layout.addWidget(self.space_key)
         self.space_buttons: list[QtWidgets.QPushButton] = []
+        self.weight_sliders: list[QtWidgets.QSlider] = []
 
         self.limb_label = QtWidgets.QLabel()
         self.limb_key = QtWidgets.QCheckBox("Key")
@@ -191,11 +216,29 @@ class RigPanel(QtWidgets.QWidget):
             self.space_layout.removeWidget(button)
             button.deleteLater()
         self.space_buttons = []
+        while self.weight_layout.rowCount():
+            self.weight_layout.removeRow(0)
+        self.weight_sliders = []
         space = self.session.space
         self.space_section.setVisible(space is not None)
         if space is None:
             return
         self.space_label.setText(leaf_name(space.control))
+        self.driver_label.setText(driver_text(space))
+        self.driver_label.setVisible(space.blendable)
+        self.add_driver_button.setVisible(space.blendable)
+        self.remove_driver_button.setVisible(space.blendable)
+        self.remove_driver_button.setEnabled(len(space.labels) > 1)
+        if space.blendable:
+            for label, weight in zip(space.labels, space.weights):
+                slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
+                slider.setRange(0, SLIDER_STEPS)
+                slider.setValue(round(weight * SLIDER_STEPS))
+                slider.setToolTip(f"The weight of {label}, 0 to 1")
+                slider.sliderReleased.connect(self._on_weights_changed)
+                slider.valueChanged.connect(lambda value, slider=slider: None if slider.isSliderDown() else self._on_weights_changed())
+                self.weight_layout.addRow(label, slider)
+                self.weight_sliders.append(slider)
         for index, label in enumerate(space.labels):
             button = QtWidgets.QPushButton(label)
             button.setCheckable(True)
@@ -222,6 +265,28 @@ class RigPanel(QtWidgets.QWidget):
     def _on_space_clicked(self, label: str) -> None:
         self.run(lambda: self.session.set_space(label, key=self.space_key.isChecked()))
         self.reload_space()   # a refused switch puts the checked button back on the current space
+
+    def _on_weights_changed(self) -> None:
+        weights = [slider.value() / SLIDER_STEPS for slider in self.weight_sliders]
+        self.run(lambda: self.session.set_weights(weights, key=self.space_key.isChecked()))
+        self.reload_space()   # a refused change puts the sliders back on the current weights
+
+    def add_driver_menu(self) -> QtWidgets.QMenu:
+        """A menu of the drivers the selected control may be given. Read when it opens, never on a selection change."""
+        menu = QtWidgets.QMenu(self)
+        try:
+            candidates = self.session.candidates()
+        except RuntimeError as error:
+            bmaya.core.log.error(str(error))
+            candidates = []
+        for candidate in candidates:
+            action = menu.addAction(f"{candidate.id}  ({candidate.kind})")
+            action.triggered.connect(lambda checked=False, id=candidate.id: self.run(lambda: self.session.add_driver(id)))
+        return menu
+
+    def _on_add_driver_clicked(self) -> None:
+        self.add_driver_menu().exec(self.add_driver_button.mapToGlobal(QtCore.QPoint(0, self.add_driver_button.height())))
+        self.reload_space()
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         """The session reads the selected control's space only while the panel is showing."""

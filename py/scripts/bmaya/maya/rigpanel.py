@@ -10,8 +10,10 @@ only while a view is watching (watch_selection).
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 
 import maya.cmds as cmds
+import rigmodules.constraint
 import rigmodules.pose
 import rigmodules.query
 
@@ -25,6 +27,12 @@ import bmaya.maya.publishedload
 SELECTION_CALLBACK = "rig_panel_selection_changed"
 MAX_LIMB_SELECTION = 6   # a TwoBoneIk limb has six controls
 IK_FK_BLENDS = {"IK": 1.0, "FK": 0.0}
+
+
+def sole_driver(weights: tuple[float, ...]) -> int:
+    """The index of the one driver at weight 1 with every other at 0, or -1 for any blend."""
+    ones = [index for index, weight in enumerate(weights) if weight == 1.0]
+    return ones[0] if len(ones) == 1 and sum(weights) == 1.0 else -1
 
 
 @dataclasses.dataclass(frozen=True)
@@ -41,12 +49,23 @@ class ControlGroup:
 @dataclasses.dataclass(frozen=True)
 class SpaceState:
     """The space switch of the one selected control: the control, its constraint ("" for a module-owned space such
-    as the TwoBoneIk pole's), the space labels in order, and the index of the space the control is in."""
+    as the TwoBoneIk pole's), the space labels in order, and the index of the space the control is in.
+
+    A constraint blends its drivers: weights holds each driver's weight in the order of labels, and current is the
+    index of the one driver at weight 1 with every other at 0, or -1 for a blend. A module-owned space has no weights
+    and names its module."""
 
     control: str
     constraint: str
     labels: tuple[str, ...]
     current: int
+    weights: tuple[float, ...] = ()
+    module: str = ""
+
+    @property
+    def blendable(self) -> bool:
+        """Whether the drivers have weights to set: a constraint space does, a module-owned one does not."""
+        return bool(self.constraint)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -182,7 +201,8 @@ class RigPanelSession:
                 bmaya.core.log.error(f"The rig panel could not read the space of {controls[0]}: {error}")
                 found = None
             if found is not None:
-                space = SpaceState(controls[0], found.constraint, found.labels, found.current)
+                current = sole_driver(found.weights) if found.constraint else found.current
+                space = SpaceState(controls[0], found.constraint, found.labels, current, found.weights, found.module)
         if space != self.space:
             self.space = space
             self.spaces_changed.emit()
@@ -191,18 +211,74 @@ class RigPanelSession:
         """Switches the selected control to the space labelled label. The control keeps its place in the world
         (setRigControlSpace). With key, the control's channels are keyed on the previous frame first and on the
         current frame after, so the animation holds the old space up to the cut. One undo reverts all of it."""
-        space = self.space
-        if space is None:
-            raise RuntimeError("Select one control that has a space switch.")
+        space = self._space()
         if label not in space.labels:
             raise RuntimeError(f"{space.control} has no space labelled {label!r}. It has: {', '.join(space.labels)}.")
-        if space.labels.index(label) == space.current:
+        index = space.labels.index(label)
+        if index == space.current:
             return
-        cmds.undoInfo(openChunk=True, chunkName="Switch space")
+        if space.blendable:
+            self.set_weights([1.0 if i == index else 0.0 for i in range(len(space.labels))], key=key)
+            return
+        self._switch("Switch space", space, key, lambda: cmds.setRigControlSpace(space.control, label=label))
+
+    def set_weights(self, weights: list[float], key: bool = False) -> None:
+        """Sets every driver's weight on the selected control's constraint, one per driver in the order of the labels, 0 to
+        1. The control keeps its place in the world. With key, it is keyed on the previous frame first and on the current
+        frame after. One undo reverts all of it."""
+        space = self._space()
+        if not space.blendable:
+            raise RuntimeError(f"{space.control}'s space is not a constraint: it has no weights. Switch it with set_space.")
+        if len(weights) != len(space.labels):
+            raise RuntimeError(f"{space.control} has {len(space.labels)} drivers and {len(weights)} weights were given.")
+        if tuple(weights) == space.weights:
+            return
+        self._switch("Set driver weights", space, key, lambda: rigmodules.constraint.set_weights(space.constraint, list(weights)))
+
+    def add_driver(self, driver: str, label: str | None = None) -> None:
+        """Adds a driver to the selected control's constraint at weight 0, so nothing moves. driver is an id from
+        candidates(). RuntimeError for a control with no constraint, or a driver RigModules refuses."""
+        space = self._constraint_space()
+        rigmodules.constraint.add_driver(space.control, driver, label=label)
+        self.refresh_space()
+
+    def remove_driver(self) -> None:
+        """Removes the last driver of the selected control's constraint. RuntimeError when it is the only one."""
+        space = self._constraint_space()
+        rigmodules.constraint.remove_driver(space.control)
+        self.refresh_space()
+
+    def candidates(self) -> list[rigmodules.query.ConstraintCandidate]:
+        """The drivers the selected control may be given, for an add-driver menu. Read when the menu opens."""
+        return rigmodules.query.get_constraint_candidates(self._space().control)
+
+    def create_constraint(self, drivers: list[str], constraint_type: str = "Parent", weights: list[float] | None = None) -> None:
+        """Makes a constraint on the one selected rig control from drivers (ids from candidates()), the first at weight 1 unless
+        weights says otherwise. RuntimeError when the selection is not one rig control, or RigModules refuses."""
+        controls = cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE)
+        if len(controls) != 1:
+            raise RuntimeError("Select one rig control to constrain.")
+        rigmodules.constraint.create(controls[0], drivers, weights=weights, constraint_type=constraint_type)
+        self.refresh_space()
+
+    def _space(self) -> SpaceState:
+        if self.space is None:
+            raise RuntimeError("Select one control that has a space switch.")
+        return self.space
+
+    def _constraint_space(self) -> SpaceState:
+        space = self._space()
+        if not space.blendable:
+            raise RuntimeError(f"{space.control}'s space is not a constraint, so it has no drivers to change.")
+        return space
+
+    def _switch(self, name: str, space: SpaceState, key: bool, change: Callable[[], object]) -> None:
+        """Runs change, keying the control around it when asked, as one undo chunk."""
+        cmds.undoInfo(openChunk=True, chunkName=name)
         try:
             if key:
                 rigmodules.pose.key_controls([space.control], time=cmds.currentTime(query=True) - 1)
-            cmds.setRigControlSpace(space.control, label=label)
+            change()
             if key:
                 rigmodules.pose.key_controls([space.control])
         finally:

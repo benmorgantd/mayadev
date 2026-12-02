@@ -46,7 +46,7 @@ Python `maya.cmds` calls, with the module that makes them.
 | `cmds.saveRigAnimation(*scope, file=, startFrame=, endFrame=, meta=)` | `assethandlers.ControlAnimHandler`, `AnimClipHandler` | Animations, and the ControlAnim beside a clip |
 | `cmds.loadRigAnimation(*scope, file=, offset=, mirror=)` | `assethandlers.ControlAnimHandler`, `posetools.load_animation` | Load animation, offset and optionally mirrored |
 | `cmds.zeroRigControls`, `cmds.mirrorRigPose(leftToRight=)`, `cmds.flipRigPose` | `posetools` | The pose tools |
-| `cmds.setRigControlSpace(control, label=)` | `rigpanel.RigPanelSession.set_space` | Switch the selected control's space, either kind (a constraint's or the TwoBoneIk pole's), without moving it |
+| `cmds.setRigControlSpace(control, label=)` | `rigpanel.RigPanelSession.set_space` | Switch the TwoBoneIk pole's space without moving it. A constraint's drivers are weighted instead (`constraint.set_weights`) |
 | `cmds.setRigIkFkBlend(module, blend=)` | `rigpanel.RigPanelSession.set_ik_fk` | Switch a TwoBoneIk limb to IK (1) or FK (0), matched so the limb's joints stay put |
 | `query.find_ik_fk_limb(control)` | `rigpanel.RigPanelSession.refresh_limb` | The selected limb's module, six controls, settings control and `ikFkBlend` (RigModules D52) |
 | `cmds.poseRigFromJointPose(*scope, jointPose=)` | `assettools.pose_from_joint_pose_interactive` | Restore controls from a one-pose clip |
@@ -69,7 +69,9 @@ Python `maya.cmds` calls, with the module that makes them.
 | `template.get_rig_name(path)` | `assettools.new_rig`, `RigTemplateHandler` | The `rigName` of a template file, offered as the new rig's name |
 | `pose.key_rig(rig_root)`, `pose.key_modules(rig_root, modules)` | `posetools` | Key every channel of a rig, or of chosen modules |
 | `pose.key_controls(controls, time=)` | `rigpanel.RigPanelSession.set_space` | Key the switched control (or the six controls of a switched limb) on the previous frame and the current one |
-| `query.find_control_space(control)` | `rigpanel.RigPanelSession.refresh_space` | The selected control's constraint, space labels and current space (RigModules `getRigControlSpace`, D50) |
+| `query.find_control_space(control)` | `rigpanel.RigPanelSession.refresh_space` | The selected control's constraint, driver labels and weights, or a module-owned space's current index (RigModules `getRigControlSpace`). A constraint's `current` is -1, so the panel derives it from the weights |
+| `constraint.set_weights(constraint, weights)`, `constraint.add_driver(control, driver, label=)`, `constraint.remove_driver(control)`, `constraint.create(control, drivers, weights=, constraint_type=)` | `rigpanel.RigPanelSession.set_weights`, `set_space` (a constraint), `add_driver`, `remove_driver`, `create_constraint` | Blend, add to, shorten and make a control's constraint (RigModules D90). `constraint` is the node, or the control's name for a control with no child plug |
+| `query.get_constraint_candidates(control)` | `rigpanel.RigPanelSession.candidates` | The drivers a control may be given, for the add-driver menu |
 | `query.get_rigs()`, `query.get_rig_controls(rig_root)` | `rigpanel.RigPanelSession.refresh` | The rigs in the scene and the active rig's controls, for the active rig panel |
 | `query.get_rig_controls(rig_root)`, `query.RigControl` (`node`, `module`, `module_type`, `side`, `usage`) | `librarybrowser.LibrarySession` | The rig's masks, and the controls a mask picks |
 | `library.get_data_file_info(rig_root, files)`, `library.DataFileInfo` | `librarybrowser.read_file_infos` | What each library file holds, and which of its controls the rig lacks, in one command call (`getRigDataFileInfo`, D51) |

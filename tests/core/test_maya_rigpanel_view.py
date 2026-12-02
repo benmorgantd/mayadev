@@ -70,6 +70,12 @@ class FakeSession:
 
     def watch_selection(self, watch): self.watching.append(watch)
     def set_space(self, label, key=False): self._record("set_space", label, key)
+    def set_weights(self, weights, key=False): self._record("set_weights", tuple(weights), key)
+    def add_driver(self, driver, label=None): self._record("add_driver", driver)
+    def remove_driver(self): self._record("remove_driver")
+    def candidates(self):
+        import rigmodules.query
+        return [rigmodules.query.ConstraintCandidate("spine_00_M_MOD.end", "socket"), rigmodules.query.ConstraintCandidate("rig:head_00_M_CTRL", "control")]
     def set_ik_fk(self, mode, key=False): self._record("set_ik_fk", mode, key)
     def close(self): self.calls.append(("close",))   # a destroyed panel calls it, even when commands are set to fail
     def refresh(self): self._record("refresh")
@@ -215,10 +221,35 @@ class RigPanelView(unittest.TestCase):
         two.rig_combo.setCurrentIndex(1)
         self.assertEqual(session.calls, [("set_active", "villain:rigRoot")])
 
-    def space(self, session, current=0):
+    def space(self, session, current=0, weights=None):
         import bmaya.maya.rigpanel
-        session.space = bmaya.maya.rigpanel.SpaceState("hero:arm_ctrl_l", "hero:arm_ctrl_l_space", ("World", "Chest", "Head"), current)
+        if weights is None:
+            weights = tuple(1.0 if index == current else 0.0 for index in range(3))
+        session.space = bmaya.maya.rigpanel.SpaceState("hero:arm_ctrl_l", "hero:arm_ctrl_l_space", ("World", "Chest", "Head"), current, weights)
         session.spaces_changed.emit()
+
+    def test_the_drivers_show_by_weight_and_a_slider_release_sets_the_weights(self):
+        session = FakeSession([make_rig("hero:rigRoot", "hero")])
+        panel = self.panel(session)
+        self.space(session, current=1)
+        self.assertEqual(panel.driver_label.text(), "Current Driver: Chest")
+        self.space(session, current=-1, weights=(0.4, 0.6, 0.0))
+        self.assertEqual(panel.driver_label.text(), "Current Drivers: World 0.40, Chest 0.60")
+        self.assertEqual([slider.value() for slider in panel.weight_sliders], [40, 60, 0])
+        self.assertEqual(session.calls, [])   # showing the weights sets nothing
+        panel.weight_sliders[2].setValue(50)
+        self.assertEqual(session.calls, [("set_weights", (0.4, 0.6, 0.5), False)])
+
+    def test_add_driver_lists_the_candidates_and_remove_last_needs_two_drivers(self):
+        session = FakeSession([make_rig("hero:rigRoot", "hero")])
+        panel = self.panel(session)
+        self.space(session)
+        self.assertTrue(panel.remove_driver_button.isEnabled())
+        menu = panel.add_driver_menu()
+        self.assertEqual([action.text() for action in menu.actions()], ["spine_00_M_MOD.end  (socket)", "rig:head_00_M_CTRL  (control)"])
+        menu.actions()[0].trigger()
+        self.click(panel.remove_driver_button)
+        self.assertEqual(session.calls, [("add_driver", "spine_00_M_MOD.end"), ("remove_driver",)])
 
     def test_the_space_section_shows_only_for_a_control_with_a_space_switch(self):
         session = FakeSession([make_rig("hero:rigRoot", "hero")])
