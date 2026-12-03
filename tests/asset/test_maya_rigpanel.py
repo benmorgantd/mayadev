@@ -629,6 +629,71 @@ class SpaceSwitch(RigPanelBase):
         self.session.remove_driver()
         self.assertEqual(self.session.space.labels, ("World", "Chest"))
 
+    def test_the_driver_catalog_describes_every_candidate_and_marks_the_current_drivers(self):
+        import rigmodules.query
+        catalog = self.session.driver_catalog(self.arm)
+        entries = {entry.id: entry for entry in catalog.entries}
+        self.assertEqual([entry.id for entry in catalog.entries],
+                         [candidate.id for candidate in rigmodules.query.get_constraint_candidates(self.arm)], "one entry per candidate, in order")
+        # getRigConstraints names a socket driver by its index entry (spine_00_M_MOD.index_1) and the candidates list "end" beside it,
+        # so a socket driver is marked under its index id. A control driver is marked under its own id.
+        self.assertTrue(entries["spine_00_M_MOD.index_1"].driven)
+        self.assertTrue(entries["layout_00_M_MOD.index_2"].driven)
+        extra = next(entry.id for entry in catalog.entries if not entry.driven and entry.kind == "control")
+        self.session.add_drivers(self.arm, [extra])
+        self.assertTrue({entry.id: entry for entry in self.session.driver_catalog(self.arm).entries}[extra].driven)
+        self.assertEqual(entries["spine_00_M_MOD.end"].kind, "socket")
+        self.assertEqual((entries["spine_00_M_MOD.end"].side, entries["spine_00_M_MOD.end"].module_type), ("Center", "FkChain"))
+        controls = [entry for entry in catalog.entries if entry.kind == "control"]
+        self.assertTrue(controls)
+        self.assertTrue(all(entry.node and entry.module_type in ("FkChain", "Layout") and entry.usage for entry in controls))
+        arm_right = next(entry for entry in controls if entry.id == "arm_00_R_MOD.arm_00_R")
+        self.assertEqual((arm_right.side, arm_right.module_type), ("Right", "FkChain"))
+        self.assertEqual(catalog.mirror_control, self.arm.replace("_L_", "_R_"), "the left arm's mirror is the right arm")
+        self.assertEqual(catalog.mirrored_ids, (), "the mirror has no constraint yet, so no drivers to suggest")
+        self.assertEqual({entry.rig for entry in catalog.entries}, {self.session.rig.namespace or self.session.rig.rig_name})
+
+    def test_add_drivers_adds_them_all_as_one_undo_and_a_refusal_is_an_error(self):
+        self.cmds.undoInfo(state=True, infinity=True)
+        self.cmds.select(self.arm, replace=True)
+        self.session.refresh_space()
+        catalog = self.session.driver_catalog(self.arm)
+        extras = [entry.id for entry in catalog.entries if not entry.driven and entry.kind == "control"][:2]
+        self.assertEqual(len(extras), 2)
+        self.assertEqual(self.session.add_drivers(self.arm, extras), [])
+        self.assertEqual(len(self.session.space.labels), 4)
+        self.assertEqual(self.session.space.weights, (1.0, 0.0, 0.0, 0.0), "added at weight 0: nothing moved")
+        self.cmds.undo()
+        self.session.refresh_space()
+        self.assertEqual(len(self.session.space.labels), 2, "one undo takes both back")
+        with self.assertRaises(RuntimeError):
+            self.session.add_drivers(self.arm, ["no_such_MOD.end"])
+        self.assertEqual(self.session.add_drivers(self.arm, []), [])
+
+    def test_add_drivers_with_mirror_says_what_the_mirror_step_skipped(self):
+        self.assertEqual(self.session.add_drivers(self.spine, [], mirror=True), [], "no drivers: nothing to mirror, nothing to say")
+        self.cmds.select(self.arm, replace=True)
+        self.session.refresh_space()
+        arm_right = self.arm.replace("_L_", "_R_")
+        center = "spine_00_M_MOD.spine1_00_M"
+        skipped = self.session.add_drivers(self.arm, [center], mirror=True)
+        self.assertEqual(skipped, [f"{arm_right} has no constraint, so it got no drivers."])
+        self.assertEqual(len(self.session.space.labels), 3, "the arm's own driver is added whatever the mirror did")
+        self.cmds.createRigConstraint(arm_right, driver=["layout_00_M_MOD.end"], label=["World"])
+        self.cmds.select(self.arm, replace=True)
+        self.session.refresh_space()
+        extra = next(entry.id for entry in self.session.driver_catalog(self.arm).entries
+                     if not entry.driven and entry.kind == "control" and entry.id != center and entry.side == "Center")
+        skipped = self.session.add_drivers(self.arm, [extra], mirror=True)
+        self.assertEqual(skipped, [f"{extra} has no mirror."], "a Center driver has no mirror")
+        self.assertEqual(self.session.driver_catalog(self.arm).mirrored_ids, ())
+
+    def test_selected_controls_are_the_rig_controls_in_the_viewport_selection(self):
+        self.cmds.select([self.spine, self.arm], replace=True)
+        self.assertEqual(sorted(self.session.selected_controls()), sorted([self.spine, self.arm]))
+        self.cmds.select(clear=True)
+        self.assertEqual(self.session.selected_controls(), [])
+
     def test_an_unknown_label_or_no_space_is_an_error(self):
         with self.assertRaisesRegex(RuntimeError, "Select one control"):
             self.session.set_space("World")

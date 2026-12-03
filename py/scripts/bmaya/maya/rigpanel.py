@@ -17,6 +17,7 @@ import rigmodules.constraint
 import rigmodules.pose
 import rigmodules.query
 
+import bmaya.core.driver_catalog
 import bmaya.core.log
 import bmaya.core.observable
 import bmaya.maya.activerig
@@ -66,6 +67,35 @@ class SpaceState:
     def blendable(self) -> bool:
         """Whether the drivers have weights to set: a constraint space does, a module-owned one does not."""
         return bool(self.constraint)
+
+
+@dataclasses.dataclass(frozen=True)
+class DriverCatalog:
+    """What the Add Driver picker shows for one control: every driver it may be given, the ids its mirror control's drivers
+    mirror to (a suggestion), and the mirror control ("" for a Center control or one with none)."""
+
+    control: str
+    entries: tuple[bmaya.core.driver_catalog.DriverEntry, ...]
+    mirrored_ids: tuple[str, ...]
+    mirror_control: str
+
+
+def control_color(node: str) -> tuple[float, float, float] | None:
+    """The colour of a control's first shape that has a colour override (an RGB or an index), 0 to 1, or None."""
+    try:
+        for shape in cmds.listRelatives(node, shapes=True, fullPath=True) or []:
+            if not cmds.getAttr(f"{shape}.overrideEnabled"):
+                continue
+            if cmds.getAttr(f"{shape}.overrideRGBColors"):
+                red, green, blue = cmds.getAttr(f"{shape}.overrideColorRGB")[0]
+                return red, green, blue
+            index = cmds.getAttr(f"{shape}.overrideColor")
+            if index > 0:
+                red, green, blue = cmds.colorIndex(index, query=True)
+                return red, green, blue
+    except (RuntimeError, ValueError):
+        return None
+    return None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -251,6 +281,95 @@ class RigPanelSession:
     def candidates(self) -> list[rigmodules.query.ConstraintCandidate]:
         """The drivers the selected control may be given, for an add-driver menu. Read when the menu opens."""
         return rigmodules.query.get_constraint_candidates(self._space().control)
+
+    def driver_catalog(self, control: str) -> DriverCatalog:
+        """The drivers `control` may be given, each with its rig, module, type, side and colour, read when the picker opens.
+        The picker holds `control` fixed, because the selection moves while it is open. Lists the control's own rig
+        only: RigModules lists no candidates across rigs yet. RuntimeError for a control that has no constraint candidates."""
+        candidates = rigmodules.query.get_constraint_candidates(control)
+        rig = self._rig_of(control)
+        controls = rigmodules.query.get_rig_controls(rig.rig_root)
+        constraints = rigmodules.query.get_rig_constraints(rig.rig_root)
+        by_control = {bmaya.core.driver_catalog.leaf_name(info.control): info for info in constraints}
+        own = by_control.get(bmaya.core.driver_catalog.leaf_name(control))
+        driven = [driver.source for driver in own.drivers if driver.source] if own else []
+        colors = {}
+        for info in controls:
+            color = control_color(info.node)
+            if color is not None:
+                colors[info.node] = color
+        entries = bmaya.core.driver_catalog.build_entries(rig.namespace or rig.rig_name, [c.id for c in candidates], controls, colors, driven)
+        mirror_control = self._mirror_of(control, controls)
+        mirrored: list[str] = []
+        mirror_constraint = by_control.get(bmaya.core.driver_catalog.leaf_name(mirror_control)) if mirror_control else None
+        for driver in mirror_constraint.drivers if mirror_constraint else ():
+            mirrored_id = bmaya.core.driver_catalog.mirror_driver_id(driver.source, controls) if driver.source else None
+            if mirrored_id is not None:
+                mirrored.append(mirrored_id)
+        return DriverCatalog(control, tuple(entries), tuple(mirrored), mirror_control)
+
+    def add_drivers(self, control: str, driver_ids: list[str], mirror: bool = False) -> list[str]:
+        """Adds each driver (an id from driver_catalog) to `control`'s constraint at weight 0, as one undo chunk. With mirror, the
+        mirror control gets the mirrored drivers when it has a constraint and may take them. Returns what the mirror step
+        skipped, one sentence each. RuntimeError when a driver on `control` is refused: the drivers before it stay added."""
+        if not driver_ids:
+            return []
+        skipped: list[str] = []
+        cmds.undoInfo(openChunk=True, chunkName="Add drivers")
+        try:
+            for driver in driver_ids:
+                rigmodules.constraint.add_driver(control, driver)
+            if mirror:
+                skipped = self._add_mirrored(control, driver_ids)
+        finally:
+            cmds.undoInfo(closeChunk=True)
+            self.refresh_space()
+        return skipped
+
+    def selected_controls(self) -> list[str]:
+        """The rig controls selected in the viewport, in selection order."""
+        return cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE, long=False) or []
+
+    def _rig_of(self, control: str) -> rigmodules.query.RigInfo:
+        """The rig whose namespace the control carries, else the active rig."""
+        namespace = control.rsplit("|", 1)[-1].rpartition(":")[0]
+        rig = next((rig for rig in self.rigs if rig.namespace == namespace), self.rig)
+        if rig is None:
+            raise RuntimeError(f"{control} is in no rig of the scene. Refresh the panel.")
+        return rig
+
+    def _mirror_of(self, control: str, controls: list[rigmodules.query.RigControl]) -> str:
+        """The control on the other side, or "" for a Center control or one with no mirror."""
+        leaf = bmaya.core.driver_catalog.leaf_name(control)
+        info = next((info for info in controls if bmaya.core.driver_catalog.leaf_name(info.node) == leaf), None)
+        if info is None or not info.mirror or bmaya.core.driver_catalog.leaf_name(info.mirror) == leaf:
+            return ""
+        return info.mirror
+
+    def _add_mirrored(self, control: str, driver_ids: list[str]) -> list[str]:
+        rig_root = self._rig_of(control).rig_root
+        controls = rigmodules.query.get_rig_controls(rig_root)
+        mirror_control = self._mirror_of(control, controls)
+        if not mirror_control:
+            return [f"{control} has no mirror control."]
+        mirror_leaf = bmaya.core.driver_catalog.leaf_name(mirror_control)
+        # get_rig_constraints, not find_control_space: that one reports no space for a constraint with a single driver.
+        if all(bmaya.core.driver_catalog.leaf_name(info.control) != mirror_leaf for info in rigmodules.query.get_rig_constraints(rig_root)):
+            return [f"{mirror_control} has no constraint, so it got no drivers."]
+        allowed = {candidate.id for candidate in rigmodules.query.get_constraint_candidates(mirror_control)}
+        skipped = []
+        for driver in driver_ids:
+            mirrored = bmaya.core.driver_catalog.mirror_driver_id(driver, controls)
+            if mirrored is None:
+                skipped.append(f"{driver} has no mirror.")
+            elif mirrored not in allowed:
+                skipped.append(f"{mirror_control} may not take {mirrored}.")
+            else:
+                try:
+                    rigmodules.constraint.add_driver(mirror_control, mirrored)
+                except RuntimeError as error:
+                    skipped.append(f"{mirror_control}: {error}")
+        return skipped
 
     def create_constraint(self, drivers: list[str], constraint_type: str = "Parent", weights: list[float] | None = None) -> None:
         """Makes a constraint on the one selected rig control from drivers (ids from candidates()), the first at weight 1 unless

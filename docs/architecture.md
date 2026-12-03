@@ -89,6 +89,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 
 | Path under `py/scripts/bmaya` | Contents |
 |---|---|
+| `core/driver_catalog.py` | The Add Driver picker's rules, Maya-free: `DriverEntry`, `Query`, `build_entries`, `matches`, `group_entries`, `mirror_driver_id`, `suggest`, `ids_for_nodes` |
 | `core/asset/__init__.py` | Exports `Asset`, `AssetError`, `AssetIdError`, `Project`, `ProjectError`, `Registry`, `projects_root` |
 | `core/asset/assetid.py` | Id rules: `is_valid`, `check`, `tokens`, `name`, `key`, `equals`, `to_relative_path`, `from_relative_path`, `SEPARATOR` |
 | `core/asset/project.py` | `Project`, `FileType`, `DEFAULT_PROJECT`, `projects_root`, `read_json`, `write_json` |
@@ -130,7 +131,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya/namingmodel.py` | `NamingModel`, the Asset Editor's Naming tab view-model with no Qt: the selection's name root, side and start number (filled from its first node that is in the convention), renaming it in selection order (joints, controls, modules, constraints and meshes) and mirroring Left and Right names, all through RigModules' `renameRigNodes` |
 | `maya/assetfiles.py` | `AssetFilesModel`, `FileRow`, `RowTool` and the `FileAction` table: one row per file of the chosen asset, with its status, Save, Load, its scene tools (the Markers row's Add Foot Markers) and Build Rig |
 | `maya/publishedload.py` | `PublishedLoadModel` (the publishes of a rig and the looks it can wear, and the build from them) and `LoadPublishedSession` (an asset and rig for the Load Published Rig window), no Qt |
-| `maya/rigpanel.py` | `RigPanelSession`, `ControlGroup`, `SpaceState` and `LimbState`: the active rig panel's view-model, no Qt |
+| `maya/rigpanel.py` | `RigPanelSession`, `ControlGroup`, `SpaceState`, `LimbState` and `DriverCatalog`: the active rig panel's view-model, no Qt. `driver_catalog` and `add_drivers` serve the Add Driver picker |
 | `maya/devreload.py` | Reload and unload RigModules, and the reload hooks slot |
 | `maya/eventsregistry.py` | `EventsRegistry`, `EventType`, `pause_callbacks` |
 | `maya/batch/` | `MayaBatchEnvironment`, `MayaStandaloneBatchPackage`, `run_batch_test` |
@@ -140,6 +141,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya_ui/host.py` | Maya as the host of a window: `parent_window`, `show` (one window per object name, optionally docked), `dock_control_name`, `defer`. With `menus.py`, the only file in `maya_ui` that imports Maya |
 | `maya_ui/publishedload.py` | `PublishedLoader` (rig and look publish drop-downs and Load), `LoadPublishedWindow` and `show_window` |
 | `maya_ui/rigpanel.py` | `RigPanel`, the active rig panel's window over a `RigPanelSession`, and `show_window` (docked) |
+| `maya_ui/driver_picker.py` | `DriverPicker`, the Add Driver dialog: a section per rig, a tree per side, one search, suggestions, add from selection, add to mirror |
 | `maya_ui/asseteditor.py` | `AssetEditor`, the Asset Editor's window over an `AssetEditorSession`, and `show_window` (docked) |
 | `maya_ui/assetwidgets.py` | `AssetPicker`, `OwnerCombo`, `FileStatusTable` and `MixedFieldForm`: the Asset Editor's reusable widgets, over plain lists and `FieldSpec`s |
 | `maya_ui/librarybrowser.py` | `LibraryBrowser`, the library browser's window over a `LibrarySession` (one `QTableView` as List or Details, search, filter menu, scope and apply, save, context menu), `EditMetaDialog`, and `show_window` (docked) |

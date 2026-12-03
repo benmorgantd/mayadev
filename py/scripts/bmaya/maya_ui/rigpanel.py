@@ -13,6 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.log
 import bmaya.maya.rigpanel
+import bmaya.maya_ui.driver_picker
 import bmaya.maya_ui.publishedload
 from bmaya.maya_ui import host, theme
 from bmaya.maya_ui.widgets import CollapsibleSection
@@ -57,6 +58,7 @@ class RigPanel(QtWidgets.QWidget):
         self.destroyed.connect(session.close)
         self.buttons: dict[str, QtWidgets.QPushButton] = {}
         self.group_buttons: list[QtWidgets.QPushButton] = []
+        self.driver_picker: bmaya.maya_ui.driver_picker.DriverPicker | None = None
 
         # The sections scroll, so a dock shorter than they are keeps every control at its natural height instead of squeezing them.
         outer = QtWidgets.QVBoxLayout(self)
@@ -292,22 +294,29 @@ class RigPanel(QtWidgets.QWidget):
         self.run(lambda: self.session.set_weights(weights, key=self.space_key.isChecked()))
         self.queue_reload_space()   # a refused change puts the sliders back on the current weights
 
-    def add_driver_menu(self) -> QtWidgets.QMenu:
-        """A menu of the drivers the selected control may be given. Read when it opens, never on a selection change."""
-        menu = QtWidgets.QMenu(self)
-        try:
-            candidates = self.session.candidates()
-        except RuntimeError as error:
-            bmaya.core.log.error(str(error))
-            candidates = []
-        for candidate in candidates:
-            action = menu.addAction(candidate.id)
-            action.triggered.connect(lambda checked=False, id=candidate.id: self.run(lambda: self.session.add_driver(id)))
-        return menu
+    def open_driver_picker(self, settings: QtCore.QSettings | None = None) -> bmaya.maya_ui.driver_picker.DriverPicker | None:
+        """Opens the Add Driver picker for the selected control, or raises the one that is open. The picker holds its control
+        while the selection moves, and reads the drivers once, when it opens. None when no control is selected."""
+        space = self.session.space
+        if space is None:
+            return None
+        picker = self.driver_picker
+        if picker is not None and picker.control == space.control:
+            picker.raise_()
+            picker.activateWindow()
+            return picker
+        picker = bmaya.maya_ui.driver_picker.DriverPicker(self.session, space.control, parent=self, settings=settings)
+        picker.destroyed.connect(self._on_picker_destroyed)
+        self.driver_picker = picker
+        picker.show()
+        return picker
+
+    def _on_picker_destroyed(self, *args) -> None:
+        self.driver_picker = None
+        self.queue_reload_space()   # the picker added drivers: the sliders show them
 
     def _on_add_driver_clicked(self) -> None:
-        self.add_driver_menu().exec(self.add_driver_button.mapToGlobal(QtCore.QPoint(0, self.add_driver_button.height())))
-        self.queue_reload_space()
+        self.open_driver_picker()
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         """The session reads the selected control's space only while the panel is showing."""

@@ -40,6 +40,21 @@ def make_rig(rig_root, namespace, rig_name="main"):
                                     plugin_version="0.1", publish_version="")
 
 
+def picker_controls():
+    import rigmodules.query
+    return [
+        rigmodules.query.RigControl("hero:spine_00_M_CTRL", "hero:spine_00_M_MOD", "Ribbon", "Center", "spine", "hero:spine_00_M_CTRL"),
+        rigmodules.query.RigControl("hero:head_00_M_CTRL", "hero:spine_00_M_MOD", "Ribbon", "Center", "head", "hero:head_00_M_CTRL"),
+        rigmodules.query.RigControl("hero:wrist_00_L_CTRL", "hero:arm_00_L_MOD", "TwoBoneIk", "Left", "wrist", "hero:wrist_00_R_CTRL"),
+        rigmodules.query.RigControl("hero:wrist_00_R_CTRL", "hero:arm_00_R_MOD", "TwoBoneIk", "Right", "wrist", "hero:wrist_00_L_CTRL"),
+    ]
+
+
+PICKER_IDS = ["spine_00_M_MOD.spine_00_M", "spine_00_M_MOD.head_00_M", "spine_00_M_MOD.end", "spine_00_M_MOD.index_0",
+              "arm_00_L_MOD.wrist_00_L", "arm_00_L_MOD.end", "arm_00_R_MOD.wrist_00_R"]
+
+
+
 class FakeSession:
     """The RigPanelSession surface the view reads and calls. Every command is recorded."""
 
@@ -62,6 +77,9 @@ class FakeSession:
         ] if self.rig else []
         self.calls = []
         self.error = None
+        self.skipped = []                          # what add_drivers says the mirror step skipped
+        self.selected = []                         # the rig controls selected in the viewport
+        self.mirror_control = "hero:wrist_00_R_CTRL"
 
     def _record(self, *call):
         if self.error:
@@ -76,6 +94,16 @@ class FakeSession:
     def candidates(self):
         import rigmodules.query
         return [rigmodules.query.ConstraintCandidate("spine_00_M_MOD.end"), rigmodules.query.ConstraintCandidate("spine_00_M_MOD.head_00_M")]
+    def driver_catalog(self, control):
+        import bmaya.core.driver_catalog
+        import bmaya.maya.rigpanel
+        entries = (bmaya.core.driver_catalog.build_entries("hero", PICKER_IDS, picker_controls(), {"hero:wrist_00_L_CTRL": (0.1, 0.2, 1.0)})
+                   + bmaya.core.driver_catalog.build_entries("sword", ["blade_00_M_MOD.end"], []))
+        return bmaya.maya.rigpanel.DriverCatalog(control, tuple(entries), ("arm_00_R_MOD.wrist_00_R",), self.mirror_control)
+    def add_drivers(self, control, driver_ids, mirror=False):
+        self._record("add_drivers", control, tuple(driver_ids), mirror)
+        return self.skipped
+    def selected_controls(self): return self.selected
     def set_ik_fk(self, mode, key=False): self._record("set_ik_fk", mode, key)
     def close(self): self.calls.append(("close",))   # a destroyed panel calls it, even when commands are set to fail
     def refresh(self): self._record("refresh")
@@ -246,16 +274,13 @@ class RigPanelView(unittest.TestCase):
         panel.weight_sliders[2].setValue(50)
         self.assertEqual(session.calls, [("set_weights", (0.4, 0.6, 0.5), False)])
 
-    def test_add_driver_lists_the_candidates_and_remove_last_needs_two_drivers(self):
+    def test_remove_last_needs_two_drivers(self):
         session = FakeSession([make_rig("hero:rigRoot", "hero")])
         panel = self.panel(session)
         self.space(session)
         self.assertTrue(panel.remove_driver_button.isEnabled())
-        menu = panel.add_driver_menu()
-        self.assertEqual([action.text() for action in menu.actions()], ["spine_00_M_MOD.end", "spine_00_M_MOD.head_00_M"])
-        menu.actions()[0].trigger()
         self.click(panel.remove_driver_button)
-        self.assertEqual(session.calls, [("add_driver", "spine_00_M_MOD.end"), ("remove_driver",)])
+        self.assertEqual(session.calls, [("remove_driver",)])
 
     def test_the_space_section_shows_only_for_a_control_with_a_space_switch(self):
         session = FakeSession([make_rig("hero:rigRoot", "hero")])
@@ -424,6 +449,236 @@ class PanelOverARealRig(unittest.TestCase):
 
         panel.group_buttons[0].click()                                         # a click selects in Maya
         self.assertEqual(cmds.ls(selection=True), list(session.groups[0].controls))
+
+
+class DriverPickerView(unittest.TestCase):
+    """The Add Driver picker over a fake session: the trees, the search, and what an add calls."""
+
+    def setUp(self):
+        import tempfile
+        from PySide6 import QtCore
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.settings = QtCore.QSettings(os.path.join(self.folder.name, "picker.ini"), QtCore.QSettings.Format.IniFormat)
+        self.session = FakeSession([make_rig("hero:rigRoot", "hero")])
+
+    def picker(self, **session_attributes):
+        import bmaya.maya_ui.driver_picker
+        for name, value in session_attributes.items():
+            setattr(self.session, name, value)
+        picker = bmaya.maya_ui.driver_picker.DriverPicker(self.session, "hero:wrist_00_L_CTRL", settings=self.settings)
+        self.addCleanup(picker.deleteLater)
+        picker.show()
+        return picker
+
+    def settle(self):
+        from PySide6 import QtWidgets
+        QtWidgets.QApplication.processEvents()
+
+    def search(self, picker, text):
+        picker.search.setText(text)
+        picker.rebuild()   # the search waits SEARCH_DELAY_MS: a test does not
+
+    def names(self, picker, rig, side):
+        tree = picker.trees[(rig, side)]
+        return [[top.text(0)] + [top.child(i).text(0) for i in range(top.childCount())] for top in
+                (tree.topLevelItem(i) for i in range(tree.topLevelItemCount()))]
+
+    def leaf(self, picker, rig, side, name):
+        tree = picker.trees[(rig, side)]
+        for index in range(tree.topLevelItemCount()):
+            top = tree.topLevelItem(index)
+            for child_index in range(top.childCount()):
+                if top.child(child_index).text(0).startswith(name):
+                    return top.child(child_index)
+        raise AssertionError(f"no {name} in {rig} {side}")
+
+    def test_one_section_per_rig_and_a_tree_per_side_with_the_counts(self):
+        picker = self.picker()
+        self.assertEqual(list(picker.sections), ["hero", "sword"])
+        self.assertEqual(picker.sections["hero"].header.text().split(), ["hero", "6", "of", "7"])   # index_0 is hidden
+        self.assertEqual(self.names(picker, "hero", "Left"), [["arm_00_L   TwoBoneIk", "wrist_00_L", "end"]])
+        self.assertEqual(self.names(picker, "hero", "Center"), [["spine_00_M   Ribbon", "spine_00_M", "head_00_M", "end"]])
+        self.assertEqual(self.names(picker, "hero", "Right"), [["arm_00_R   TwoBoneIk", "wrist_00_R"]])
+        self.assertTrue(picker.columns[("hero", "Left")].isVisibleTo(picker))
+        self.assertFalse(picker.columns[("sword", "Left")].isVisibleTo(picker), "a side with no entries has no column")
+
+    def test_controls_show_their_colour_and_sockets_are_dimmed(self):
+        picker = self.picker()
+        wrist = self.leaf(picker, "hero", "Left", "wrist_00_L")
+        for found, expected in zip(wrist.icon(0).pixmap(12, 12).toImage().pixelColor(6, 6).getRgbF()[:3], (0.1, 0.2, 1.0)):
+            self.assertAlmostEqual(found, expected, delta=0.01)   # an 8-bit pixel
+        end = self.leaf(picker, "hero", "Left", "end")
+        self.assertNotEqual(end.foreground(0).color().name(), wrist.foreground(0).color().name())
+        self.assertIn("arm_00_L_MOD.end", end.toolTip(0))
+
+    def test_the_search_filters_every_rig_and_a_rig_with_no_match_folds_then_reopens(self):
+        picker = self.picker()
+        self.search(picker, "end")
+        self.assertEqual([self.names(picker, "sword", "Center")], [[["blade_00_M", "end"]]])
+        self.assertTrue(picker.sections["sword"].is_expanded)
+        self.search(picker, "wrist")
+        self.assertFalse(picker.sections["sword"].is_expanded, "no match in the rig: it folds")
+        self.assertEqual(picker.sections["sword"].header.text().split(), ["sword", "0", "of", "1"])
+        self.assertEqual(picker.visible_ids, ["arm_00_R_MOD.wrist_00_R", "arm_00_L_MOD.wrist_00_L"], "the columns' order: Right, Center, Left")
+        self.search(picker, "")
+        self.assertTrue(picker.sections["sword"].is_expanded)
+
+    def test_a_side_button_hides_its_column_and_a_type_filters(self):
+        picker = self.picker()
+        picker.side_buttons["Left"].setChecked(False)
+        picker.rebuild()
+        self.assertFalse(picker.columns[("hero", "Left")].isVisibleTo(picker))
+        self.assertTrue(picker.columns[("hero", "Right")].isVisibleTo(picker))
+        picker.side_buttons["Left"].setChecked(True)
+        picker.type_actions["Ribbon"].setChecked(True)
+        picker.rebuild()
+        self.assertEqual(picker.visible_ids, ["spine_00_M_MOD.spine_00_M", "spine_00_M_MOD.head_00_M", "spine_00_M_MOD.end"])
+        self.assertEqual(picker.type_button.text(), "Type (1)")
+
+    def test_the_noise_and_socket_boxes(self):
+        picker = self.picker()
+        self.assertNotIn("spine_00_M_MOD.index_0", picker.visible_ids)
+        picker.noise_box.setChecked(False)
+        picker.rebuild()
+        self.assertIn("spine_00_M_MOD.index_0", picker.visible_ids)
+        picker.sockets_box.setChecked(False)
+        picker.rebuild()
+        self.assertNotIn("spine_00_M_MOD.end", picker.visible_ids)
+        self.assertIn("spine_00_M_MOD.head_00_M", picker.visible_ids, "controls stay")
+
+    def test_modules_start_folded_a_search_opens_them_and_a_fold_is_remembered(self):
+        picker = self.picker()
+        self.assertFalse(picker.trees[("hero", "Left")].topLevelItem(0).isExpanded())
+        picker.trees[("hero", "Left")].topLevelItem(0).setExpanded(True)
+        self.search(picker, "")
+        self.assertTrue(picker.trees[("hero", "Left")].topLevelItem(0).isExpanded(), "the open module stays open")
+        self.assertFalse(picker.trees[("hero", "Right")].topLevelItem(0).isExpanded())
+        self.search(picker, "wrist")
+        self.assertTrue(picker.trees[("hero", "Right")].topLevelItem(0).isExpanded(), "searching opens the matches")
+        self.search(picker, "")
+        self.assertFalse(picker.trees[("hero", "Right")].topLevelItem(0).isExpanded(), "and clearing puts them back")
+
+    def test_a_tree_is_as_tall_as_its_visible_rows(self):
+        picker = self.picker()
+        tree = picker.trees[("hero", "Center")]
+        folded = tree.height()
+        tree.topLevelItem(0).setExpanded(True)
+        self.assertGreater(tree.height(), folded)
+
+    def test_the_add_button_adds_the_selected_entries_from_every_tree_and_marks_them(self):
+        picker = self.picker()
+        self.assertFalse(picker.add_button.isEnabled())
+        picker.search.setText("")
+        self.search(picker, "wrist")
+        self.leaf(picker, "hero", "Left", "wrist_00_L").setSelected(True)
+        self.leaf(picker, "hero", "Right", "wrist_00_R").setSelected(True)
+        self.assertEqual(picker.add_button.text(), "Add 2")
+        picker.add_button.click()
+        self.settle()
+        self.assertEqual(self.session.calls, [("add_drivers", "hero:wrist_00_L_CTRL", ("arm_00_R_MOD.wrist_00_R", "arm_00_L_MOD.wrist_00_L"), False)])
+        self.assertTrue(self.leaf(picker, "hero", "Left", "wrist_00_L").text(0).endswith("✓"), "a driver shows a tick")
+        from PySide6 import QtCore
+        self.assertFalse(self.leaf(picker, "hero", "Left", "wrist_00_L").flags() & QtCore.Qt.ItemFlag.ItemIsSelectable)
+        self.assertEqual(picker.visible_ids, [], "and cannot be picked again")
+        self.assertIn("Added 2 drivers", picker.status_label.text())
+
+    def test_activating_a_row_adds_it_and_activating_a_module_row_toggles_it(self):
+        picker = self.picker()
+        module = picker.trees[("hero", "Center")].topLevelItem(0)
+        picker._on_item_activated(module)
+        self.assertTrue(module.isExpanded())
+        self.assertEqual(self.session.calls, [])
+        picker._on_item_activated(self.leaf(picker, "hero", "Center", "head_00_M"))
+        self.assertEqual(self.session.calls, [("add_drivers", "hero:wrist_00_L_CTRL", ("spine_00_M_MOD.head_00_M",), False)])
+
+    def test_enter_in_the_search_adds_the_one_entry_left_and_nothing_when_there_are_several(self):
+        picker = self.picker()
+        self.search(picker, "head")
+        picker.search.returnPressed.emit()
+        self.assertEqual(self.session.calls, [("add_drivers", "hero:wrist_00_L_CTRL", ("spine_00_M_MOD.head_00_M",), False)])
+        self.session.calls.clear()
+        self.search(picker, "wrist")
+        picker.search.returnPressed.emit()
+        self.assertEqual(self.session.calls, [])
+
+    def test_suggestions_lead_with_the_mirrors_drivers_and_a_click_adds_one(self):
+        picker = self.picker()
+        self.assertEqual([button.text() for button in picker.suggested_buttons], ["wrist_00_R", "head_00_M"])
+        picker.suggested_buttons[0].click()
+        self.assertEqual(self.session.calls, [("add_drivers", "hero:wrist_00_L_CTRL", ("arm_00_R_MOD.wrist_00_R",), False)])
+        self.settle()
+        self.assertEqual([button.text() for button in picker.suggested_buttons], ["head_00_M"], "a driver is no longer suggested")
+
+    def test_add_from_selection_takes_the_selected_candidates(self):
+        picker = self.picker(selected=["hero:head_00_M_CTRL", "hero:not_a_candidate_CTRL"])
+        picker.selection_button.click()
+        self.assertEqual(self.session.calls, [("add_drivers", "hero:wrist_00_L_CTRL", ("spine_00_M_MOD.head_00_M",), False)])
+        self.session.calls.clear()
+        self.session.selected = ["hero:not_a_candidate_CTRL"]
+        picker.selection_button.click()
+        self.assertEqual(self.session.calls, [])
+        self.assertIn("None of the selected", picker.status_label.text())
+
+    def test_the_mirror_box_passes_mirror_and_reports_what_was_skipped(self):
+        picker = self.picker(skipped=["arm_00_L_MOD.end has no mirror."])
+        self.assertTrue(picker.mirror_box.isEnabled())
+        picker.mirror_box.setChecked(True)
+        picker.add_ids(["arm_00_L_MOD.end"])
+        self.assertEqual(self.session.calls[0][3], True)
+        self.assertIn("has no mirror", picker.status_label.text())
+
+    def test_the_mirror_box_is_disabled_for_a_control_with_no_mirror(self):
+        picker = self.picker(mirror_control="")
+        self.assertFalse(picker.mirror_box.isEnabled())
+        picker.mirror_box.setChecked(True)
+        picker.add_ids(["spine_00_M_MOD.end"])
+        self.assertEqual(self.session.calls[0][3], False)
+
+    def test_a_refused_add_shows_the_error_and_marks_nothing(self):
+        picker = self.picker(error="the driver would make a loop")
+        picker.add_ids(["spine_00_M_MOD.end"])
+        self.settle()
+        self.assertIn("would make a loop", picker.status_label.text())
+        self.assertEqual(picker.visible_ids.count("spine_00_M_MOD.end"), 1)
+        self.assertFalse(self.leaf(picker, "hero", "Center", "end").text(0).endswith("✓"))
+
+    def test_escape_clears_the_search_and_then_closes_and_the_state_is_kept(self):
+        from PySide6 import QtCore, QtTest
+        picker = self.picker()
+        picker.side_buttons["Right"].setChecked(False)
+        picker.add_ids(["spine_00_M_MOD.end"])
+        self.search(picker, "arm")
+        QtTest.QTest.keyClick(picker.search, QtCore.Qt.Key.Key_Escape)
+        self.assertEqual(picker.search.text(), "")
+        self.assertTrue(picker.isVisible())
+        picker.close()
+        self.assertEqual(self.settings.value("recents"), ["spine_00_M_MOD.end"])
+        reopened = self.picker()
+        self.assertFalse(reopened.side_buttons["Right"].isChecked(), "a hidden side stays hidden")
+        self.assertEqual(reopened.recents, ["spine_00_M_MOD.end"])
+
+    def test_a_control_with_no_candidates_says_so(self):
+        import bmaya.core.driver_catalog
+        import bmaya.maya.rigpanel
+        self.session.driver_catalog = lambda control: bmaya.maya.rigpanel.DriverCatalog(control, (), (), "")
+        picker = self.picker()
+        self.assertTrue(picker.empty_label.isVisibleTo(picker))
+
+    def test_the_panels_add_driver_button_opens_one_picker_for_the_selected_control(self):
+        import bmaya.maya_ui.rigpanel
+        panel = bmaya.maya_ui.rigpanel.RigPanel(self.session)
+        self.addCleanup(panel.deleteLater)
+        panel.show()
+        self.assertIsNone(panel.open_driver_picker(self.settings), "no control is selected")
+        import bmaya.maya.rigpanel
+        self.session.space = bmaya.maya.rigpanel.SpaceState("hero:arm_ctrl_l", "hero:arm_ctrl_l_space", ("World", "Chest"), 0, (1.0, 0.0))
+        self.session.spaces_changed.emit()
+        self.settle()
+        picker = panel.open_driver_picker(self.settings)
+        self.assertEqual(picker.control, "hero:arm_ctrl_l")
+        self.assertIs(panel.open_driver_picker(self.settings), picker, "a second click raises the same dialog")
+        picker.close()
 
 
 if __name__ == "__main__":
