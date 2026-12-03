@@ -58,7 +58,17 @@ class RigPanel(QtWidgets.QWidget):
         self.buttons: dict[str, QtWidgets.QPushButton] = {}
         self.group_buttons: list[QtWidgets.QPushButton] = []
 
-        layout = QtWidgets.QVBoxLayout(self)
+        # The sections scroll, so a dock shorter than they are keeps every control at its natural height instead of squeezing them.
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        contents = QtWidgets.QWidget()
+        scroll.setWidget(contents)
+        outer.addWidget(scroll)
+        layout = QtWidgets.QVBoxLayout(contents)
         self.rig_section = CollapsibleSection("Rig")
         self.select_section = CollapsibleSection("Select")
         self.pose_section = CollapsibleSection("Pose")
@@ -151,7 +161,14 @@ class RigPanel(QtWidgets.QWidget):
 
         self.rig_combo.currentIndexChanged.connect(self._on_rig_picked)
         self.session.changed.connect(self.reload)
-        self.session.spaces_changed.connect(self.reload_space)
+        # reload_space deletes the sliders, so it never runs inside one of their own signals (a release writes the weights, the session
+        # emits spaces_changed, and a rebuild there would delete the slider that is still being delivered: a crash in Qt). One
+        # zero-delay timer runs it after the signal returns.
+        self._reload_space_timer = QtCore.QTimer(self)
+        self._reload_space_timer.setSingleShot(True)
+        self._reload_space_timer.setInterval(0)
+        self._reload_space_timer.timeout.connect(self.reload_space)
+        self.session.spaces_changed.connect(self.queue_reload_space)
         self.session.limb_changed.connect(self.reload_limb)
         self.reload()
         self.reload_space()
@@ -210,6 +227,10 @@ class RigPanel(QtWidgets.QWidget):
         self.select_section.body.setEnabled(has_rig)
         self.pose_section.body.setEnabled(has_rig)
 
+    def queue_reload_space(self) -> None:
+        """Rebuilds the Space section once the signal that asked for it has returned."""
+        self._reload_space_timer.start()
+
     def reload_space(self) -> None:
         """Shows the Space section for the selected control's space switch, or hides it when there is none."""
         for button in self.space_buttons:
@@ -264,12 +285,12 @@ class RigPanel(QtWidgets.QWidget):
 
     def _on_space_clicked(self, label: str) -> None:
         self.run(lambda: self.session.set_space(label, key=self.space_key.isChecked()))
-        self.reload_space()   # a refused switch puts the checked button back on the current space
+        self.queue_reload_space()   # a refused switch puts the checked button back on the current space
 
     def _on_weights_changed(self) -> None:
         weights = [slider.value() / SLIDER_STEPS for slider in self.weight_sliders]
         self.run(lambda: self.session.set_weights(weights, key=self.space_key.isChecked()))
-        self.reload_space()   # a refused change puts the sliders back on the current weights
+        self.queue_reload_space()   # a refused change puts the sliders back on the current weights
 
     def add_driver_menu(self) -> QtWidgets.QMenu:
         """A menu of the drivers the selected control may be given. Read when it opens, never on a selection change."""
@@ -280,13 +301,13 @@ class RigPanel(QtWidgets.QWidget):
             bmaya.core.log.error(str(error))
             candidates = []
         for candidate in candidates:
-            action = menu.addAction(f"{candidate.id}  ({candidate.kind})")
+            action = menu.addAction(candidate.id)
             action.triggered.connect(lambda checked=False, id=candidate.id: self.run(lambda: self.session.add_driver(id)))
         return menu
 
     def _on_add_driver_clicked(self) -> None:
         self.add_driver_menu().exec(self.add_driver_button.mapToGlobal(QtCore.QPoint(0, self.add_driver_button.height())))
-        self.reload_space()
+        self.queue_reload_space()
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         """The session reads the selected control's space only while the panel is showing."""

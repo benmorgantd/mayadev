@@ -75,7 +75,7 @@ class FakeSession:
     def remove_driver(self): self._record("remove_driver")
     def candidates(self):
         import rigmodules.query
-        return [rigmodules.query.ConstraintCandidate("spine_00_M_MOD.end", "socket"), rigmodules.query.ConstraintCandidate("rig:head_00_M_CTRL", "control")]
+        return [rigmodules.query.ConstraintCandidate("spine_00_M_MOD.end"), rigmodules.query.ConstraintCandidate("spine_00_M_MOD.head_00_M")]
     def set_ik_fk(self, mode, key=False): self._record("set_ik_fk", mode, key)
     def close(self): self.calls.append(("close",))   # a destroyed panel calls it, even when commands are set to fail
     def refresh(self): self._record("refresh")
@@ -227,6 +227,12 @@ class RigPanelView(unittest.TestCase):
             weights = tuple(1.0 if index == current else 0.0 for index in range(3))
         session.space = bmaya.maya.rigpanel.SpaceState("hero:arm_ctrl_l", "hero:arm_ctrl_l_space", ("World", "Chest", "Head"), current, weights)
         session.spaces_changed.emit()
+        self.settle()
+
+    def settle(self):
+        """The Space section rebuilds after the signal that asked for it returns (a rebuild inside a slider's own signal crashed Qt)."""
+        from PySide6 import QtWidgets
+        QtWidgets.QApplication.processEvents()
 
     def test_the_drivers_show_by_weight_and_a_slider_release_sets_the_weights(self):
         session = FakeSession([make_rig("hero:rigRoot", "hero")])
@@ -246,7 +252,7 @@ class RigPanelView(unittest.TestCase):
         self.space(session)
         self.assertTrue(panel.remove_driver_button.isEnabled())
         menu = panel.add_driver_menu()
-        self.assertEqual([action.text() for action in menu.actions()], ["spine_00_M_MOD.end  (socket)", "rig:head_00_M_CTRL  (control)"])
+        self.assertEqual([action.text() for action in menu.actions()], ["spine_00_M_MOD.end", "spine_00_M_MOD.head_00_M"])
         menu.actions()[0].trigger()
         self.click(panel.remove_driver_button)
         self.assertEqual(session.calls, [("add_driver", "spine_00_M_MOD.end"), ("remove_driver",)])
@@ -263,6 +269,7 @@ class RigPanelView(unittest.TestCase):
         self.assertEqual(panel.space_label.text(), "arm_ctrl_l")
         session.space = None
         session.spaces_changed.emit()
+        self.settle()
         self.assertFalse(panel.space_section.isVisible())
 
     def test_a_space_button_switches_and_the_key_box_keys(self):
@@ -282,7 +289,29 @@ class RigPanelView(unittest.TestCase):
         with mock.patch("bmaya.core.log.error") as error:
             self.click(panel.space_buttons[2])
         error.assert_called_once_with("refused")
+        self.settle()
         self.assertEqual([button.isChecked() for button in panel.space_buttons], [True, False, False])
+
+    def test_releasing_a_slider_does_not_delete_it_inside_its_own_signal(self):
+        """The release writes the weights and the session emits spaces_changed: the rebuild waits until the release has returned."""
+        session = FakeSession([make_rig("hero:rigRoot", "hero")])
+        panel = self.panel(session)
+        self.space(session, current=-1, weights=(0.4, 0.6, 0.0))
+        slider = panel.weight_sliders[0]
+        released_in_signal = []
+        slider.sliderReleased.connect(lambda: released_in_signal.append(panel.weight_sliders[0] is slider))
+        slider.sliderReleased.emit()
+        self.assertEqual(released_in_signal, [True])   # still the same slider while the signal was delivered
+        self.settle()
+        self.assertIsNot(panel.weight_sliders[0], slider)   # rebuilt afterwards
+
+    def test_the_sections_are_in_a_scroll_area(self):
+        from PySide6 import QtWidgets
+        panel = self.panel(FakeSession([make_rig("hero:rigRoot", "hero")]))
+        scroll = panel.findChild(QtWidgets.QScrollArea)
+        self.assertIsNotNone(scroll)
+        self.assertTrue(scroll.widgetResizable())
+        self.assertIs(panel.rig_section.parentWidget(), scroll.widget())
 
     def limb(self, session, blend=1.0):
         import bmaya.maya.rigpanel

@@ -135,12 +135,14 @@ def steps_rest():
           "selecting a control with a space switch shows its spaces")
     panel.space_buttons[1].click()
     pump(300)
-    check(cmds.getAttr(arm + ".space") == 1 and panel.space_buttons[1].isChecked(), "pressing Chest switches the space")
+    # A constraint space is a weight per driver (RigModules D90): space_<label> channels, no enum.
+    check(cmds.getAttr(arm + ".space_Chest") == 1 and cmds.getAttr(arm + ".space_World") == 0 and panel.space_buttons[1].isChecked(),
+          "pressing Chest switches the space")
     cmds.currentTime(20)
     panel.space_key.setChecked(True)
     panel.space_buttons[0].click()
     pump(300)
-    check(cmds.keyframe(arm + ".space", query=True, timeChange=True) == [19.0, 20.0], "Key checked: keys frames 19 and 20")
+    check(cmds.keyframe(arm + ".space_World", query=True, timeChange=True) == [19.0, 20.0], "Key checked: keys frames 19 and 20")
     cmds.select(villain_ctrl, replace=True)
     pump(300)
     check(not panel.space_section.isVisible(), "selecting a control with no space switch hides the section")
