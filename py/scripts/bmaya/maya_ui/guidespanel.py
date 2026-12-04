@@ -2,7 +2,8 @@
 the selected ones, Make Skeleton with a preview first, and guide presets.
 
 Qt only, no Maya. Every button is one call on the GuidesModel, run through the editor's run(), which sends an error to
-the log and the status line. A scroll area holds everything, so a long list never squeezes the window.
+the log and the status line. A scroll area holds everything, so a window shorter than the tab never squeezes it, and a
+splitter gives the guides list the spare height: drag its handle to make the list taller or shorter.
 """
 
 from __future__ import annotations
@@ -28,6 +29,30 @@ def describe_report(report: dict) -> str:
     return "\n".join(lines) or "Nothing would change."
 
 
+def build_report_dialog(parent: QtWidgets.QWidget, title: str, text: str, accept_text: str) -> QtWidgets.QDialog:
+    """A confirm that shows a long report in a scrolling, resizable box, so its buttons are always reachable."""
+    dialog = QtWidgets.QDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.setSizeGripEnabled(True)
+    dialog.resize(560, 420)
+    layout = QtWidgets.QVBoxLayout(dialog)
+    report = QtWidgets.QPlainTextEdit(text)
+    report.setReadOnly(True)
+    layout.addWidget(report)
+    buttons = QtWidgets.QDialogButtonBox()
+    buttons.addButton(accept_text, QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+    buttons.addButton(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    return dialog
+
+
+def confirm_report(parent: QtWidgets.QWidget, title: str, text: str, accept_text: str) -> bool:
+    """Asks with the report in view. True to go ahead."""
+    return build_report_dialog(parent, title, text, accept_text).exec() == QtWidgets.QDialog.DialogCode.Accepted
+
+
 class GuidesPanel(QtWidgets.QScrollArea):
     """The tab. status is called with a line for the editor's status label."""
 
@@ -39,15 +64,26 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self._status = status
         self.setWidgetResizable(True)
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        # A scroll area paints its viewport in the lighter "base" colour, so the tab would not match the others: paint nothing.
+        self.viewport().setAutoFillBackground(False)
         content = QtWidgets.QWidget()
+        content.setAutoFillBackground(False)
         layout = QtWidgets.QVBoxLayout(content)
         self.summary = QtWidgets.QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
-        layout.addWidget(self._build_guides_box())
-        layout.addWidget(self._build_make_box())
-        layout.addWidget(self._build_presets_box())
-        layout.addStretch(1)
+        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.addWidget(self._build_guides_box())
+        lower = QtWidgets.QWidget()
+        lower_layout = QtWidgets.QVBoxLayout(lower)
+        lower_layout.setContentsMargins(0, 0, 0, 0)
+        lower_layout.addWidget(self._build_make_box())
+        lower_layout.addWidget(self._build_presets_box())
+        self.splitter.addWidget(lower)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
+        layout.addWidget(self.splitter, 1)
         self.setWidget(content)
         model.changed.connect(self.reload)
         self.reload()
@@ -82,6 +118,18 @@ class GuidesPanel(QtWidgets.QScrollArea):
         for button in (self.duplicate_button, self.mirror_on_button, self.mirror_off_button, self.fit_button):
             row.addWidget(button)
         layout.addLayout(row)
+        size_row = QtWidgets.QHBoxLayout()
+        size_row.addWidget(QtWidgets.QLabel("Display size"))
+        self.size_spin = QtWidgets.QDoubleSpinBox()
+        self.size_spin.setRange(0.01, 1000.0)
+        self.size_spin.setDecimals(2)
+        self.size_spin.setSingleStep(0.5)
+        self.size_spin.setToolTip("The size of every guide's pin spheres, axes and joint frames. Raise it for a rig built in "
+                                  "centimetres.")
+        self.size_spin.editingFinished.connect(self._on_size_edited)
+        size_row.addWidget(self.size_spin)
+        size_row.addStretch(1)
+        layout.addLayout(size_row)
         return box
 
     def _build_make_box(self) -> QtWidgets.QGroupBox:
@@ -126,6 +174,9 @@ class GuidesPanel(QtWidgets.QScrollArea):
     def reload(self) -> None:
         model = self.model
         self.summary.setText(model.summary)
+        self.size_spin.blockSignals(True)
+        self.size_spin.setValue(model.display_size)
+        self.size_spin.blockSignals(False)
         self._fill_tree()
         self._fill_presets()
         has_guides = bool(model.guides)
@@ -188,6 +239,11 @@ class GuidesPanel(QtWidgets.QScrollArea):
 
     # ---- commands --------------------------------------------------------------------------
 
+    def _on_size_edited(self) -> None:
+        size = self.size_spin.value()
+        if abs(size - self.model.display_size) > 1e-9:
+            self._run(lambda: self.model.set_display_size(size))
+
     def _on_rows_picked(self) -> None:
         names = sorted(item.text(0) for item in self.tree.selectedItems())
         self._run(lambda: self.model.select(names))
@@ -195,8 +251,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
     def _make_skeleton(self) -> None:
         remove = self.remove_unguided_check.isChecked()
         report = self.model.preview_skeleton(remove)
-        answer = QtWidgets.QMessageBox.question(self, "Make Skeleton", describe_report(report) + "\n\nMake it?")
-        if answer == QtWidgets.QMessageBox.StandardButton.Yes:
+        if confirm_report(self, "Make Skeleton", describe_report(report), "Make Skeleton"):
             joints = self.model.make_skeleton(remove)
             self._status(f"Made the skeleton: {len(joints)} joint(s)")
 

@@ -37,6 +37,7 @@ class GuidesModel:
         self.selected: list[str] = []
         self.presets: list[Preset] = []
         self.summary = ""
+        self.display_size = 2.0
         selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
@@ -59,6 +60,7 @@ class GuidesModel:
         self.selected = self._selected_guides()
         self.presets = bmaya.core.asset.guidepresets.list_presets(self.project_root())
         self.summary = self._summary()
+        self.display_size = cmds.setRigGuideDisplaySize()
         self.changed.emit()
 
     def _selected_guides(self) -> list[str]:
@@ -101,6 +103,11 @@ class GuidesModel:
             raise RuntimeError("Select the guides to change.")
         for guide in self.selected:
             cmds.setRigGuideMirror(guide, mirror=mirror)
+        self.refresh()
+
+    def set_display_size(self, size: float) -> None:
+        """Sizes every guide's pin spheres, axes and joint frames (cmds.setRigGuideDisplaySize), for a rig built at a large scale."""
+        cmds.setRigGuideDisplaySize(displaySize=size)
         self.refresh()
 
     def fit_lengths(self) -> None:

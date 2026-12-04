@@ -202,6 +202,7 @@ class FakeGuides:
         import bmaya.core.observable
         self.changed = bmaya.core.observable.Event()
         self.summary = "3 guide(s), 1 selected, 1 with warnings"
+        self.display_size = 2.0
         self.guides = [
             {"name": "arm_00_L_GDE", "kind": "limb", "side": "Left", "jointCount": 3, "parent": None, "warnings": []},
             {"name": "hand_00_L_GDE", "kind": "chain", "side": "Left", "jointCount": 2, "parent": ["arm_00_L_GDE", 2],
@@ -237,6 +238,7 @@ class FakeGuides:
     def duplicate_selected(self): return self._record("duplicate")
     def set_mirror(self, mirror): return self._record("mirror", mirror)
     def fit_lengths(self): return self._record("fit")
+    def set_display_size(self, size): return self._record("display_size", size)
     def preview_skeleton(self, remove_unguided=False):
         self._record("preview", remove_unguided)
         return self.report
@@ -818,8 +820,8 @@ class EditorView(unittest.TestCase):
         from PySide6 import QtWidgets
         session = FakeSession(self.root)
         tab = self.window(session).guides_tab
-        yes, no = QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No
-        with mock.patch.object(QtWidgets.QMessageBox, "question", return_value=no) as question:
+        import bmaya.maya_ui.guidespanel
+        with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=False) as question:
             tab.make_skeleton_button.click()
         shown = question.call_args.args[2]
         self.assertIn("Create 2: a, b", shown)
@@ -828,9 +830,39 @@ class EditorView(unittest.TestCase):
 
         tab.remove_unguided_check.setChecked(True)
         session.guides.calls.clear()
-        with mock.patch.object(QtWidgets.QMessageBox, "question", return_value=yes):
+        with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=True):
             tab.make_skeleton_button.click()
         self.assertEqual(session.guides.calls, [("preview", True), ("make_skeleton", True)])
+
+    def test_a_long_preview_sits_in_a_resizable_scrolling_dialog_with_both_buttons(self):
+        from PySide6 import QtWidgets
+        import bmaya.maya_ui.guidespanel
+        text = "\n".join("Create %d: joint_%03d_L_JNT" % (i, i) for i in range(400))
+        dialog = bmaya.maya_ui.guidespanel.build_report_dialog(None, "Make Skeleton", text, "Make Skeleton")
+        report = dialog.findChild(QtWidgets.QPlainTextEdit)
+        self.assertTrue(report.isReadOnly())
+        self.assertEqual(report.toPlainText(), text)
+        self.assertTrue(dialog.isSizeGripEnabled())
+        self.assertLess(dialog.height(), 600, "a long report scrolls instead of growing the dialog")
+        labels = sorted(button.text() for button in dialog.findChildren(QtWidgets.QPushButton))
+        self.assertEqual(labels, ["Cancel", "Make Skeleton"])
+
+    def test_the_guides_list_has_a_splitter_that_gives_it_the_spare_height(self):
+        from PySide6 import QtCore
+        tab = self.window().guides_tab
+        self.assertEqual(tab.splitter.count(), 2)
+        self.assertEqual(tab.splitter.orientation(), QtCore.Qt.Orientation.Vertical)
+        self.assertFalse(tab.splitter.childrenCollapsible())
+
+    def test_the_display_size_box_shows_the_scenes_size_and_sets_it_when_edited(self):
+        session = FakeSession(self.root)
+        session.guides.display_size = 6.0
+        tab = self.window(session).guides_tab
+        tab.reload()
+        self.assertEqual(tab.size_spin.value(), 6.0)
+        tab.size_spin.setValue(9.0)
+        tab.size_spin.editingFinished.emit()
+        self.assertEqual(session.guides.calls[-1], ("display_size", 9.0))
 
     def test_the_preview_says_when_nothing_would_change(self):
         import bmaya.maya_ui.guidespanel
