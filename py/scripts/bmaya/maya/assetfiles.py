@@ -149,6 +149,47 @@ class SkeletonAction(FileAction):
         cmds.select(joints, replace=True)
 
 
+class GuidesAction(FileAction):
+    """A skeleton's guides (RigModules D93): the placement rigs that make its joints. One file per skeleton. Save writes
+    every guide in the scene, and Load creates them. The row's menu makes the skeleton and the markers from the guides and
+    selects the guides. Loading guides beside a skeleton of another hash is never blocked: the guides are an input, and
+    the skeleton may be the one they are about to change."""
+
+    key, label, owner_kind, saves, loads = "guides", "Guides", "skeleton", True, True
+    save_hint = "Every guide in the scene, whatever is selected"
+
+    def save_blocked(self, model):
+        return "" if model.guides() else "There are no guides in the scene."
+
+    def save(self, model):
+        return bmaya.maya.assettools.save_guides(model.asset_id, model.owner(self))
+
+    def load_blocked(self, model):
+        return "" if model.file_exists(self) else "The guides are not saved yet."
+
+    def load(self, model):
+        cmds.select(bmaya.maya.assettools.load_guides(model.asset_id, model.owner(self)), replace=True)
+
+    def tools(self, model):
+        no_guides = "" if model.guides() else "There are no guides in the scene."
+        return (RowTool("make_skeleton_from_guides", "Make Skeleton from Guides",
+                        "Makes or updates the skeleton the guides describe, in place. Joints no guide makes are left.", no_guides),
+                RowTool("make_markers_from_guides", "Make Markers from Guides",
+                        "Makes the markers the guides describe, on the skeleton.", no_guides),
+                RowTool("select_guides", "Select Guides",
+                        "Selects every guide in the scene: what Save writes.", no_guides))
+
+    def run_tool(self, model, name):
+        if name == "make_skeleton_from_guides":
+            bmaya.maya.assettools.make_skeleton_from_guides()
+        elif name == "make_markers_from_guides":
+            bmaya.maya.assettools.make_markers_from_guides()
+        elif name == "select_guides":
+            cmds.select(model.guides(), replace=True)
+        else:
+            raise RuntimeError(f"The guides have no tool {name!r}.")
+
+
 class MarkersAction(FileAction):
     """The asset's markers (RigModules D73): points that follow its joints, such as a ReverseFoot's six pivots. One file
     per asset. Save writes every marker locator in the rig's namespace when the asset's rig is in the scene, else the
@@ -353,7 +394,7 @@ class TemplateAction(FileAction):
         model.opener(path)
 
 
-ACTIONS: tuple[FileAction, ...] = (SkeletonAction(), MarkersAction(), ModelAction(), WeightsAction(), TexturesAction(),
+ACTIONS: tuple[FileAction, ...] = (SkeletonAction(), GuidesAction(), MarkersAction(), ModelAction(), WeightsAction(), TexturesAction(),
                                    RigSceneAction(), ShapesAction(), TemplateAction())
 
 
@@ -400,6 +441,10 @@ class AssetFilesModel:
         """Every joint in the scene. The selection is not used: a stray selection once saved a skeleton of one joint
         over the real one."""
         return cmds.ls(type="joint", long=True) or []
+
+    def guides(self) -> list[str]:
+        """Every guide in the scene. The scene has one set of guides, so the selection is not used."""
+        return bmaya.maya.assettools.guide_names()
 
     def marker_namespace(self) -> str:
         """Where the markers row loads and looks for marker locators, as an absolute namespace: the rig's namespace

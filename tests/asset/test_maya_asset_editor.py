@@ -86,7 +86,7 @@ class EditorBase(unittest.TestCase):
         self.template = os.path.join(temp, "template.json")
         with open(self.template, "w", encoding="utf-8") as handle:
             json.dump(TEMPLATE, handle)
-        for file_type in ("skeleton", "markers", "model", "rig", "shapes", "template", "weights", "textures"):
+        for file_type in ("skeleton", "guides", "markers", "model", "rig", "shapes", "template", "weights", "textures"):
             self.addCleanup(bmaya.core.asset.handlers.unregister, file_type)
         cmds.optionVar(remove=self.editor.LAST_ASSET_OPTION)
         cmds.file(new=True, force=True)
@@ -321,7 +321,7 @@ class FileRows(EditorBase):
         self.tools.new_rig(HERO, self.template)
         files = self.session(HERO).files
         self.assertEqual([row.key for row in files.rows],
-                         ["skeleton", "markers", "model", "weights", "textures", "rig", "shapes", "template"])
+                         ["skeleton", "guides", "markers", "model", "weights", "textures", "rig", "shapes", "template"])
         skeleton = files.row("skeleton")
         self.assertEqual((skeleton.owner, skeleton.exists, skeleton.versions), ("default", False, 0))
         self.assertTrue(files.row("template").exists)
@@ -644,6 +644,134 @@ class SkeletonFiles(EditorBase):
         session.files.build_rig()
         with self.assertRaisesRegex(RuntimeError, "driven by a rig"):
             session.files.save("skeleton", self.answers(True))
+
+
+class GuideFiles(EditorBase):
+    """The Guides row (RigModules D93): one file per skeleton, skeletons/<skeleton>/guides.json, saved from the scene's guides."""
+
+    def make_guides(self):
+        self.cmds.createRigGuide(kind="chain", name="tail", side="Left", jointCount=3)
+        self.cmds.createRigGuide(kind="chain", name="horn", side="Left", jointCount=2)
+
+    def test_save_writes_the_guides_beside_the_skeleton_and_load_makes_them_again(self):
+        files = self.session(HERO).files
+        row = files.row("guides")
+        self.assertEqual((row.owner_kind, row.exists), ("skeleton", False))
+        self.assertEqual(row.save_blocked, "There are no guides in the scene.")
+        self.assertEqual(row.load_blocked, "The guides are not saved yet.")
+
+        self.make_guides()
+        files.refresh()
+        path = files.save("guides", self.answers())
+        self.assertEqual(os.path.relpath(path, self.hero.folder), os.path.join("skeletons", "default", "guides.json"))
+        self.assertTrue(files.row("guides").exists)
+
+        self.cmds.file(new=True, force=True)
+        files.refresh()
+        files.load("guides")
+        self.assertEqual(sorted(self.tools.guide_names()), ["horn_00_L_GDE", "tail_00_L_GDE"])
+
+    def test_the_row_tools_are_off_without_guides_and_select_guides_selects_them(self):
+        files = self.session(HERO).files
+        tools = {tool.name: tool for tool in files.row("guides").tools}
+        self.assertEqual(list(tools), ["make_skeleton_from_guides", "make_markers_from_guides", "select_guides"])
+        self.assertEqual(tools["select_guides"].blocked, "There are no guides in the scene.")
+        self.make_guides()
+        files.refresh()
+        files.run_tool("guides", "select_guides")
+        self.assertEqual(sorted(node.split("|")[-1] for node in self.cmds.ls(selection=True)), ["horn_00_L_GDE", "tail_00_L_GDE"])
+        with self.assertRaisesRegex(RuntimeError, "no tool 'nothing'"):
+            files.run_tool("guides", "nothing")
+
+    def test_make_skeleton_from_guides_reports_before_it_changes_anything(self):
+        self.make_guides()
+        report = self.tools.guides_report()
+        self.assertEqual(sorted(report), ["changed", "created", "moved", "unguided"])
+        self.assertTrue(report["created"])
+        self.assertEqual(self.cmds.ls(type="joint"), [], "the preview makes nothing")
+        joints = self.tools.make_skeleton_from_guides()
+        self.assertTrue(joints)
+        self.assertEqual(len(self.cmds.ls(type="joint")), len(joints))
+
+
+class GuidePresets(EditorBase):
+    """The Guides tab's model and the presets it makes: a user preset is one file in the project, saved from the selection."""
+
+    def make_guides(self):
+        self.cmds.createRigGuide(kind="chain", name="tail", side="Left", jointCount=3)
+        self.cmds.createRigGuide(kind="chain", name="horn", side="Left", jointCount=2)
+
+    def test_the_model_reads_the_guides_and_the_ones_the_selection_touches(self):
+        guides = self.session(HERO).guides
+        guides.refresh()
+        self.assertIn("no guides", guides.summary)
+        self.make_guides()
+        self.cmds.select("tail_00_L_GDE_pin2", replace=True)
+        guides.refresh()
+        self.assertEqual([guide["name"] for guide in guides.guides], ["horn_00_L_GDE", "tail_00_L_GDE"])
+        self.assertEqual(guides.selected, ["tail_00_L_GDE"])
+        self.assertIn("2 guide(s), 1 selected", guides.summary)
+
+    def test_create_preset_writes_the_selected_guides_into_the_projects_folder_and_nowhere_else(self):
+        self.make_guides()
+        guides = self.session(HERO).guides
+        self.cmds.select("horn_00_L_GDE", replace=True)
+        path = guides.create_preset("horn")
+        self.assertEqual(path, os.path.join(self.hero.project.root, "presets", "rigging", "guides", "horn.json"))
+        self.assertTrue(os.path.isfile(path))
+        with open(path, encoding="utf-8") as handle:
+            saved = json.load(handle)
+        self.assertEqual([guide["name"] for guide in saved["guides"]], ["horn_00_L_GDE"])
+        self.assertEqual([(preset.name, preset.source) for preset in guides.presets], [("horn", "user")])
+
+        with self.assertRaisesRegex(RuntimeError, "already a user preset"):
+            guides.create_preset("horn")
+
+    def test_create_preset_needs_selected_guides_and_a_good_name(self):
+        self.make_guides()
+        guides = self.session(HERO).guides
+        self.cmds.select(clear=True)
+        with self.assertRaisesRegex(RuntimeError, "Select the guides"):
+            guides.create_preset("horn")
+        self.cmds.select("horn_00_L_GDE", replace=True)
+        with self.assertRaisesRegex(RuntimeError, "not a preset name"):
+            guides.create_preset("../horn")
+
+    def test_loading_a_preset_makes_its_guides_and_selects_them(self):
+        self.make_guides()
+        guides = self.session(HERO).guides
+        self.cmds.select("horn_00_L_GDE", replace=True)
+        guides.create_preset("horn")
+        self.cmds.file(new=True, force=True)
+        guides.refresh()
+        preset = guides.presets[0]
+        self.assertEqual(guides.load_preset(preset), ["horn_00_L_GDE"])
+        self.assertEqual([guide["name"] for guide in guides.guides], ["horn_00_L_GDE"])
+        self.assertEqual([node.split("|")[-1] for node in self.cmds.ls(selection=True)], ["horn_00_L_GDE"])
+
+    def test_a_user_preset_renames_and_deletes_and_a_shipped_one_does_not(self):
+        self.make_guides()
+        guides = self.session(HERO).guides
+        self.cmds.select("horn_00_L_GDE", replace=True)
+        guides.create_preset("horn")
+        renamed = guides.rename_preset(guides.presets[0], "antler")
+        self.assertEqual([preset.name for preset in guides.presets], ["antler"])
+        guides.delete_preset(renamed)
+        self.assertEqual(guides.presets, [])
+        shipped = os.path.join(self.temp_folder(), "shipped")
+        os.makedirs(shipped)
+        with open(os.path.join(shipped, "finger.json"), "w", encoding="utf-8") as handle:
+            handle.write("{}")
+        with mock.patch.dict(os.environ, {"RIGMODULES_GUIDES": shipped}):
+            guides.refresh()
+            self.assertEqual([(preset.name, preset.source) for preset in guides.presets], [("finger", "shipped")])
+            with self.assertRaisesRegex(RuntimeError, "shipped with RigModules"):
+                guides.delete_preset(guides.presets[0])
+
+    def temp_folder(self):
+        folder = tempfile.mkdtemp(prefix="bmaya_guides_shipped_")
+        self.addCleanup(shutil.rmtree, folder, True)
+        return folder
 
 
 class MarkerFiles(EditorBase):

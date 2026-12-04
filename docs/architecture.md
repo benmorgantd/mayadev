@@ -142,6 +142,9 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya_ui/publishedload.py` | `PublishedLoader` (rig and look publish drop-downs and Load), `LoadPublishedWindow` and `show_window` |
 | `maya_ui/rigpanel.py` | `RigPanel`, the active rig panel's window over a `RigPanelSession`, and `show_window` (docked) |
 | `maya_ui/driver_picker.py` | `DriverPicker`, the Add Driver dialog: a section per rig, a tree per side, one search, suggestions, add from selection, add to mirror |
+| `maya/guidesmodel.py` | `GuidesModel`, the Asset Editor's Guides tab view-model with no Qt: the scene's guides and the ones selected, the guide presets, and the commands that make a skeleton or markers from the guides, read only while the tab shows |
+| `core/asset/guidepresets.py` | Guide presets with no Maya: the shipped folders (`RIGMODULES_GUIDES`) and the project's user folder `presets/rigging/guides`, listing, names, and rename and delete for user presets only |
+| `maya_ui/guidespanel.py` | `GuidesPanel`, the Guides tab: a scroll area with the guide tree, Make Skeleton with a preview, and the presets list |
 | `maya_ui/asseteditor.py` | `AssetEditor`, the Asset Editor's window over an `AssetEditorSession`, and `show_window` (docked) |
 | `maya_ui/assetwidgets.py` | `AssetPicker`, `OwnerCombo`, `FileStatusTable` and `MixedFieldForm`: the Asset Editor's reusable widgets, over plain lists and `FieldSpec`s |
 | `maya_ui/librarybrowser.py` | `LibraryBrowser`, the library browser's window over a `LibrarySession` (one `QTableView` as List or Details, search, filter menu, scope and apply, save, context menu), `EditMetaDialog`, and `show_window` (docked) |

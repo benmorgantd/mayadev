@@ -194,6 +194,62 @@ class FakeNaming:
     def mirror(self): return self._record("mirror")
 
 
+class FakeGuides:
+    """The GuidesModel surface the Guides tab reads and calls. Every command is recorded."""
+
+    def __init__(self):
+        import bmaya.core.asset.guidepresets
+        import bmaya.core.observable
+        self.changed = bmaya.core.observable.Event()
+        self.summary = "3 guide(s), 1 selected, 1 with warnings"
+        self.guides = [
+            {"name": "arm_00_L_GDE", "kind": "limb", "side": "Left", "jointCount": 3, "parent": None, "warnings": []},
+            {"name": "hand_00_L_GDE", "kind": "chain", "side": "Left", "jointCount": 2, "parent": ["arm_00_L_GDE", 2],
+             "warnings": ["pins 2 and 3 are in the same place"]},
+            {"name": "spine_00_M_GDE", "kind": "chain", "side": "Center", "jointCount": 4, "parent": None, "warnings": []},
+        ]
+        self.selected = ["hand_00_L_GDE"]
+        presets = bmaya.core.asset.guidepresets
+        self.presets = [presets.Preset("finger", presets.SHIPPED, "C:/shipped/finger.json"),
+                        presets.Preset("wing", presets.USER, "C:/project/presets/rigging/guides/wing.json")]
+        self.root = "C:/project"
+        self.report = {"created": ["a", "b"], "moved": [], "changed": ["c"], "unguided": ["d"]}
+        self.active = False
+        self.active_calls = []
+        self.refreshes = 0
+        self.calls = []
+        self.error = None
+
+    def _record(self, *call):
+        if self.error:
+            raise RuntimeError(self.error)
+        self.calls.append(call)
+        return []
+
+    def project_root(self): return self.root
+    def refresh(self): self.refreshes += 1
+
+    def set_active(self, active):
+        self.active = active
+        self.active_calls.append(active)
+
+    def select(self, names): self._record("select", tuple(names))
+    def duplicate_selected(self): return self._record("duplicate")
+    def set_mirror(self, mirror): return self._record("mirror", mirror)
+    def fit_lengths(self): return self._record("fit")
+    def preview_skeleton(self, remove_unguided=False):
+        self._record("preview", remove_unguided)
+        return self.report
+    def make_skeleton(self, remove_unguided=False): return self._record("make_skeleton", remove_unguided)
+    def make_markers(self): return self._record("make_markers")
+    def create_preset(self, name):
+        self._record("create_preset", name)
+        return "C:/project/presets/rigging/guides/%s.json" % name
+    def load_preset(self, preset, parent=None): return self._record("load_preset", preset.name, parent)
+    def delete_preset(self, preset): self._record("delete_preset", preset.name)
+    def rename_preset(self, preset, new_name): self._record("rename_preset", preset.name, new_name)
+
+
 class FakeSession:
     """The AssetEditorSession surface the window reads and calls. Every command is recorded."""
 
@@ -209,6 +265,7 @@ class FakeSession:
         self.markup = FakeMarkup()
         self.shapes = FakeShapes()
         self.naming = FakeNaming()
+        self.guides = FakeGuides()
         import bmaya.maya.publishedload
         self.published = bmaya.maya.publishedload.PublishedLoadModel()   # the real model: it reads only files
         self.mismatch = ""
@@ -712,10 +769,122 @@ class EditorView(unittest.TestCase):
         window.show()
         window.tabs.setCurrentWidget(window.shapes_tab)
 
-    def test_the_tabs_are_files_markup_shapes_and_naming(self):
+    def test_the_tabs_are_files_markup_shapes_naming_and_guides(self):
         window = self.window()
         self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())],
-                         ["Files", "Markup", "Shapes", "Naming"])
+                         ["Files", "Markup", "Shapes", "Naming", "Guides"])
+
+    # ---- the Guides tab ----
+
+    def test_the_guides_tab_is_a_scroll_area_and_its_model_reads_only_while_it_shows(self):
+        from PySide6 import QtWidgets
+        session = FakeSession(self.root)
+        window = self.window(session)
+        self.assertIsInstance(window.guides_tab, QtWidgets.QScrollArea)
+        window.show()
+        self.assertEqual(session.guides.active_calls[-1:], [False])
+        window.tabs.setCurrentWidget(window.guides_tab)
+        self.assertEqual(session.guides.active_calls[-1:], [True])
+        session.changed.emit()
+        self.assertEqual(session.guides.refreshes, 1, "an active tab reads again when the asset or its files change")
+        window.tabs.setCurrentIndex(0)
+        self.assertEqual(session.guides.active_calls[-1:], [False])
+        session.changed.emit()
+        self.assertEqual(session.guides.refreshes, 1, "a hidden tab does not read")
+
+    def test_the_guide_tree_nests_a_guide_under_its_parent_and_shows_the_selection_and_warnings(self):
+        tab = self.window().guides_tab
+        top = [tab.tree.topLevelItem(i).text(0) for i in range(tab.tree.topLevelItemCount())]
+        self.assertEqual(top, ["arm_00_L_GDE", "spine_00_M_GDE"])
+        hand = tab.tree.topLevelItem(0).child(0)
+        self.assertEqual((hand.text(0), hand.text(4), hand.isSelected()), ("hand_00_L_GDE", "1", True))
+        self.assertIn("pins 2 and 3", hand.toolTip(4))
+        self.assertIn("3 guide(s)", tab.summary.text())
+
+    def test_picking_rows_selects_those_guides_in_the_scene(self):
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        tab.tree.topLevelItem(1).setSelected(True)
+        self.assertEqual(session.guides.calls[-1], ("select", ("hand_00_L_GDE", "spine_00_M_GDE")))
+
+    def test_the_guide_buttons_call_the_model(self):
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        for button in (tab.duplicate_button, tab.mirror_on_button, tab.mirror_off_button, tab.fit_button, tab.make_markers_button):
+            button.click()
+        self.assertEqual(session.guides.calls, [("duplicate",), ("mirror", True), ("mirror", False), ("fit",), ("make_markers",)])
+
+    def test_make_skeleton_shows_the_preview_and_makes_it_only_on_yes(self):
+        from PySide6 import QtWidgets
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        yes, no = QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No
+        with mock.patch.object(QtWidgets.QMessageBox, "question", return_value=no) as question:
+            tab.make_skeleton_button.click()
+        shown = question.call_args.args[2]
+        self.assertIn("Create 2: a, b", shown)
+        self.assertIn("Leave (no guide makes them) 1: d", shown)
+        self.assertEqual(session.guides.calls, [("preview", False)])
+
+        tab.remove_unguided_check.setChecked(True)
+        session.guides.calls.clear()
+        with mock.patch.object(QtWidgets.QMessageBox, "question", return_value=yes):
+            tab.make_skeleton_button.click()
+        self.assertEqual(session.guides.calls, [("preview", True), ("make_skeleton", True)])
+
+    def test_the_preview_says_when_nothing_would_change(self):
+        import bmaya.maya_ui.guidespanel
+        self.assertEqual(bmaya.maya_ui.guidespanel.describe_report({"created": [], "moved": [], "changed": [], "unguided": []}),
+                         "Nothing would change.")
+
+    def test_presets_list_their_source_and_a_shipped_one_cannot_be_renamed_or_deleted(self):
+        tab = self.window().guides_tab
+        self.assertEqual([tab.presets_list.item(i).text().split("  ")[0] for i in range(2)], ["finger", "wing"])
+        self.assertIn("(shipped)", tab.presets_list.item(0).text())
+        tab.presets_list.item(0).setSelected(True)
+        self.assertEqual((tab.load_preset_button.isEnabled(), tab.rename_preset_button.isEnabled(), tab.delete_preset_button.isEnabled()),
+                         (True, False, False))
+        tab.presets_list.clearSelection()
+        tab.presets_list.item(1).setSelected(True)
+        self.assertEqual((tab.load_preset_button.isEnabled(), tab.rename_preset_button.isEnabled(), tab.delete_preset_button.isEnabled()),
+                         (True, True, True))
+
+    def test_create_preset_asks_for_a_name_and_is_off_without_a_selection_or_a_project(self):
+        from PySide6 import QtWidgets
+        session = FakeSession(self.root)
+        window = self.window(session)
+        tab = window.guides_tab
+        self.assertTrue(tab.create_preset_button.isEnabled())
+        with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=("wing", True)):
+            tab.create_preset_button.click()
+        self.assertEqual(session.guides.calls, [("create_preset", "wing")])
+        self.assertIn("wing.json", window.status_label.text())
+
+        session.guides.selected = []
+        session.guides.changed.emit()
+        self.assertFalse(tab.create_preset_button.isEnabled())
+        session.guides.selected = ["hand_00_L_GDE"]
+        session.guides.root = None
+        session.guides.changed.emit()
+        self.assertFalse(tab.create_preset_button.isEnabled())
+
+    def test_loading_a_preset_passes_the_parent_pin_or_none(self):
+        from PySide6 import QtWidgets
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        tab.presets_list.item(0).setSelected(True)
+        for answer, parent in (("arm_00_L_GDE.end", "arm_00_L_GDE.end"), ("  ", None)):
+            with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=(answer, True)):
+                tab.load_preset_button.click()
+            tab.presets_list.item(0).setSelected(True)
+        self.assertEqual(session.guides.calls, [("load_preset", "finger", "arm_00_L_GDE.end"), ("load_preset", "finger", None)])
+
+    def test_a_guides_error_goes_to_the_status_line(self):
+        session = FakeSession(self.root)
+        window = self.window(session)
+        session.guides.error = "Select the guides to duplicate."
+        window.guides_tab.duplicate_button.click()
+        self.assertEqual(window.status_label.text(), "Select the guides to duplicate.")
 
     # ---- the Naming tab ----
 

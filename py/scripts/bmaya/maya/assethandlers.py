@@ -1,6 +1,6 @@
 """Maya save and load handlers for asset file types (bmaya.core.asset.handlers).
 
-Only formats that exist get a handler: skeleton files, markers files, model files (meshes only), rig scenes, RigModules templates,
+Only formats that exist get a handler: skeleton files, guides files, markers files, model files (meshes only), rig scenes, RigModules templates,
 shape files, skin weights, texture folders, control poses and animations (ControlPose and ControlAnim files) and
 animation clips (FBX, RigModules D42). Other file types (shaders, postops) have none yet, so saving or loading them raises
 NotImplementedError until one is written.
@@ -172,6 +172,30 @@ class RigSkeletonHandler(handlers.FileHandler):
         them."""
         flags = {"namespace": namespace} if namespace is not None else {}
         return cmds.loadRigSkeleton(file=path.replace("\\", "/"), **flags) or []
+
+
+class RigGuidesHandler(handlers.FileHandler):
+    """A skeleton's guides file, guides.json (RigModules D93): the placement rigs that make its joints. One per skeleton.
+    Saving writes the scene's guides and loading creates them, through RigModules' commands."""
+
+    def save(self, asset: Asset | None, path: str, guides: list[str] | None = None, **context) -> int:
+        """Writes the scene's guides to path, or only the guides named (a guide whose parent is left out is written as a
+        root). Raises when the scene has none. Returns how many were written."""
+        if not cmds.getRigGuides():
+            raise ValueError("There are no guides in the scene to save.")
+        flags = {"guides": list(guides)} if guides else {}
+        return cmds.saveRigGuides(file=path.replace("\\", "/"), **flags)
+
+    def load(self, asset: Asset | None, path: str, guides: list[str] | None = None, parent: str | None = None,
+             **context) -> list[str]:
+        """Creates the file's guides (only the ones named when guides is given), under the guide pin parent when it is
+        given. Returns the first pin of each top guide."""
+        flags = {}
+        if guides:
+            flags["guides"] = list(guides)
+        if parent:
+            flags["parent"] = parent
+        return cmds.loadRigGuides(file=path.replace("\\", "/"), **flags) or []
 
 
 class RigMarkersHandler(handlers.FileHandler):
@@ -672,6 +696,7 @@ def _post_files_changed(file_type: str) -> None:
 def register() -> None:
     handlers.changed.connect(_post_files_changed)   # connecting twice is a no-op
     handlers.register("skeleton", RigSkeletonHandler())
+    handlers.register("guides", RigGuidesHandler())
     handlers.register("markers", RigMarkersHandler())
     handlers.register("model", ModelHandler())
     handlers.register("rig", MayaSceneHandler())
