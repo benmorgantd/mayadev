@@ -34,6 +34,7 @@ import bmaya.maya.namingmodel
 import bmaya.maya.publishedload
 import bmaya.maya.shapemodel
 import bmaya.maya.eventsregistry
+import bmaya.maya.guidesmodel
 
 LAST_ASSET_OPTION = "bmayaAssetEditorLastAsset"
 CALLBACK_PREFIX = "asset_editor"
@@ -78,6 +79,7 @@ class AssetEditorSession:
         self.markup = bmaya.maya.markupmodel.MarkupModel(self.selection_changed)
         self.shapes = bmaya.maya.shapemodel.ShapeModel(self.selection_changed)
         self.naming = bmaya.maya.namingmodel.NamingModel(self.selection_changed)
+        self.guides = bmaya.maya.guidesmodel.GuidesModel(self.context, self.selection_changed)
         self.published = bmaya.maya.publishedload.PublishedLoadModel()   # the Files tab's Load a published rig
         self.context.changed.connect(self._on_context_changed)
         bmaya.maya.activerig.ActiveRigTracker.changed.connect(self._on_active_rig_changed)

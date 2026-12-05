@@ -66,7 +66,7 @@ class MayaHandlers(unittest.TestCase):
         self.hero.add_look("default", [SkeletonRef("default")])
 
         assethandlers.register()
-        for file_type in ("skeleton", "model", "rig", "template", "weights", "shapes", "exports", "sources", "controlposes", "controlanims"):
+        for file_type in ("skeleton", "guides", "model", "rig", "template", "weights", "shapes", "exports", "sources", "controlposes", "controlanims"):
             self.addCleanup(handlers.unregister, file_type)
         cmds.file(new=True, force=True)
         cmds.currentUnit(time="ntsc")   # the clips here are 30 fps
@@ -144,6 +144,25 @@ class MayaHandlers(unittest.TestCase):
         self.handlers.save(self.hero, "skeleton", "default", joints=joints)
         from bmaya.core.asset import versions
         self.assertEqual(len(versions.list_versions(path, self.root)), 1)
+
+    def test_guides_save_as_the_skeletons_guides_file_and_load_as_guides(self):
+        cmds = self.cmds
+        cmds.createRigGuide(kind="chain", name="tail", side="Left", jointCount=3)
+        path = self.handlers.save(self.hero, "guides", "default")
+        self.assertEqual(path, os.path.join(self.hero.folder, "skeletons", "default", "guides.json"))
+        self.assertEqual([guide["name"] for guide in self.read_json(path)["guides"]], ["tail_00_L_GDE"])
+
+        cmds.file(new=True, force=True)
+        self.assertEqual(self.handlers.load(self.hero, "guides", "default"), ["tail_00_L_GDE"])
+        self.assertEqual(len(cmds.getRigGuides()), 1)
+
+    def test_guides_need_guides_in_the_scene_and_a_partial_save_writes_the_named_ones(self):
+        with self.assertRaisesRegex(ValueError, "no guides in the scene"):
+            self.handlers.save(self.hero, "guides", "default")
+        self.cmds.createRigGuide(kind="chain", name="tail", side="Left", jointCount=3)
+        self.cmds.createRigGuide(kind="chain", name="horn", side="Left", jointCount=2)
+        path = self.handlers.save(self.hero, "guides", "default", guides=["horn_00_L_GDE"])
+        self.assertEqual([guide["name"] for guide in self.read_json(path)["guides"]], ["horn_00_L_GDE"])
 
     def test_a_rig_scene_saves_and_imports_into_a_namespace(self):
         cmds = self.cmds

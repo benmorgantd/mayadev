@@ -20,6 +20,7 @@ prompter too.
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import re
 import tempfile
@@ -37,6 +38,7 @@ import rigmodules.template
 import bmaya.core.asset
 import bmaya.core.asset.animproperties
 import bmaya.core.asset.context
+import bmaya.core.asset.guidepresets
 import bmaya.core.asset.handlers
 import bmaya.core.asset.library
 import bmaya.core.asset.lookstatus
@@ -155,6 +157,72 @@ def load_skeleton(asset_id: str, skeleton: str = DEFAULT_NAME, namespace: str | 
     joints = bmaya.core.asset.handlers.load(asset, "skeleton", skeleton, namespace=namespace)
     bmaya.core.log.info(f"Loaded the skeleton {skeleton!r} of {asset.id}: {len(joints)} joint(s).")
     return joints
+
+
+def save_guides(asset_id: str, skeleton: str = DEFAULT_NAME) -> str:
+    """Saves the scene's guides as the skeleton's guides file, skeletons/<skeleton>/guides.json (RigModules D93): the
+    placement rigs that make its joints. One file per skeleton, and the scene has one set of guides. Returns the file."""
+    asset = require_asset(asset_id)
+    bmaya.maya.assethandlers.register()
+    path = bmaya.core.asset.handlers.save(asset, "guides", skeleton)
+    bmaya.core.log.info(f"Saved the guides of the skeleton {skeleton!r} of {asset.id}: {path}")
+    return path
+
+
+def load_guides(asset_id: str, skeleton: str = DEFAULT_NAME) -> list[str]:
+    """Creates the skeleton's guides in the scene, to look at or edit them. Returns the first pin of each top guide."""
+    asset = require_asset(asset_id)
+    bmaya.maya.assethandlers.register()
+    pins = bmaya.core.asset.handlers.load(asset, "guides", skeleton)
+    bmaya.core.log.info(f"Loaded the guides of the skeleton {skeleton!r} of {asset.id}.")
+    return pins
+
+
+def guide_names() -> list[str]:
+    """The names of the scene's guides (a Right follower is a guide too)."""
+    return [json.loads(entry)["name"] for entry in cmds.getRigGuides() or []]
+
+
+def guides_report(removable: bool = False) -> dict:
+    """What making the skeleton from the scene's guides would do, without doing it: the joints it would create, move and
+    change, and the unguided ones it would leave (or delete with removable). Keys: created, moved, changed, unguided."""
+    flags = {"removeUnguided": True} if removable else {}
+    return json.loads(cmds.createRigSkeletonFromGuides(query=True, **flags))
+
+
+def make_skeleton_from_guides(remove_unguided: bool = False) -> list[str]:
+    """Makes or updates the skeleton the scene's guides describe, in place. Joints no guide makes are left unless
+    remove_unguided. Returns the joints."""
+    flags = {"removeUnguided": True} if remove_unguided else {}
+    return cmds.createRigSkeletonFromGuides(**flags) or []
+
+
+def make_markers_from_guides() -> list[str]:
+    """Makes the markers the scene's marker guides describe, on the skeleton. Returns them."""
+    return cmds.createRigMarkersFromGuides() or []
+
+
+def save_guide_preset(asset_id: str, name: str, guides: list[str]) -> str:
+    """Saves the named guides as a user preset of the asset's project, <project>/presets/rigging/guides/<name>.json. A
+    guide whose parent is not among them is written as a root, so the preset loads under any guide. This is content:
+    it writes one file and touches no code repository. Raises when a preset of the name exists. Returns the file."""
+    if not guides:
+        raise RuntimeError("Select the guides to make a preset of.")
+    asset = require_asset(asset_id)
+    path = bmaya.core.asset.guidepresets.user_path(asset.project.root, name)
+    if os.path.exists(path):
+        raise bmaya.core.asset.guidepresets.PresetError(f"There is already a user preset named {name!r}.")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    cmds.saveRigGuides(file=path.replace("\\", "/"), guides=list(guides))
+    bmaya.core.log.info(f"Saved the guide preset {name!r}: {path}")
+    return path
+
+
+def load_guide_preset(preset: bmaya.core.asset.guidepresets.Preset, parent: str | None = None) -> list[str]:
+    """Creates a preset's guides in the scene, its top guide under the guide pin parent (such as 'arm_00_L_GDE.end') when
+    given, else under the set's root. Returns the first pin of each top guide."""
+    flags = {"parent": parent} if parent else {}
+    return cmds.loadRigGuides(file=preset.path.replace("\\", "/"), **flags) or []
 
 
 def save_markers(asset_id: str, markers: list[str] | None = None) -> str:

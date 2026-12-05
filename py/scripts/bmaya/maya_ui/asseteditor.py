@@ -17,6 +17,7 @@ import bmaya.core.log
 import bmaya.maya.asseteditor
 import bmaya.maya.markupmodel
 import bmaya.maya.shapemodel
+import bmaya.maya_ui.guidespanel
 import bmaya.maya_ui.publishedload
 from bmaya.core.fieldset import FieldState
 from bmaya.maya_ui import host, theme
@@ -28,6 +29,7 @@ FILES_TAB = "Files"
 MARKUP_TAB = "Markup"
 SHAPES_TAB = "Shapes"
 NAMING_TAB = "Naming"
+GUIDES_TAB = "Guides"
 CONTROL_COLUMNS = ("Control", "Module", "Side", "Usage", "Mirror")
 LOOK_COLUMNS = ("Mesh", "Result", "Why")
 
@@ -68,6 +70,8 @@ class AssetEditor(QtWidgets.QWidget):
         self.tabs.addTab(self.shapes_tab, SHAPES_TAB)
         self.naming_tab = self._build_naming_tab()
         self.tabs.addTab(self.naming_tab, NAMING_TAB)
+        self.guides_tab = bmaya.maya_ui.guidespanel.GuidesPanel(self.session.guides, self.run, self.status_label_text)
+        self.tabs.addTab(self.guides_tab, GUIDES_TAB)
         self.tabs.currentChanged.connect(lambda index: self._sync_active())
         layout.addWidget(self.tabs, 1)
         self.status_label = QtWidgets.QLabel()
@@ -366,6 +370,10 @@ class AssetEditor(QtWidgets.QWidget):
 
     # ---- reading the session ---------------------------------------------------------------
 
+    def status_label_text(self, text: str) -> None:
+        """Says a line on the status label, for a tab that is built apart from this window."""
+        self.status_label.setText(text)
+
     def run(self, command: Callable[[], object]) -> None:
         """Runs a session command. An error goes to the log and the status line, and never reaches Qt."""
         self.status_label.setText("")
@@ -425,6 +433,8 @@ class AssetEditor(QtWidgets.QWidget):
         session.published.set_target(context.asset_id, context.rig, context.look)
         self.reload_look_status()
         self.reload_shapes()   # Save Shapes and Load Shapes follow the files
+        if session.guides.active:
+            session.guides.refresh()   # the asset's project decides where user presets are
 
     def reload_look_status(self) -> None:
         """Shows what the rig's last look did with each mesh. Hidden until a look was applied in this session."""
@@ -499,6 +509,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.session.markup.set_active(showing and self.tabs.currentWidget() is self.markup_tab)
         self.session.shapes.set_active(showing and self.tabs.currentWidget() is self.shapes_tab)
         self.session.naming.set_active(showing and self.tabs.currentWidget() is self.naming_tab)
+        self.session.guides.set_active(showing and self.tabs.currentWidget() is self.guides_tab)
 
     # ---- window events ---------------------------------------------------------------------
 
@@ -516,6 +527,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.session.markup.set_active(False)
         self.session.shapes.set_active(False)
         self.session.naming.set_active(False)
+        self.session.guides.set_active(False)
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         """Closing the window ends the session: its callbacks go and the asset is cleared."""

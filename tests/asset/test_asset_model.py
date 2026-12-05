@@ -224,7 +224,7 @@ class Projects(TempRoot):
         project = Project(root)
         expected = dict(DEFAULT_PROJECT["fileTypes"], anims={"folder": True, "path": "anims"})
         saved = json.loads(self.read(os.path.join(root, "project.json")))
-        self.assertEqual(saved["formatVersion"], 4)   # step 3 then adds the markers file, which is in the defaults too
+        self.assertEqual(saved["formatVersion"], 5)   # steps 3 and 4 then add the markers and guides files, which are in the defaults too
         self.assertEqual(saved["fileTypes"], expected)
         self.assertNotIn("publish", project.file_types, "publishes are per rig and per look now")
         self.assertEqual(saved["rig"], {"regions": ["face"]})
@@ -254,10 +254,21 @@ class Projects(TempRoot):
         project = Project(root)
         self.assertEqual(project.file_type("markers").relative_path("hero"), os.path.join("markers", "markers.json"))
         self.assertIsNone(project.file_type("markers").owner, "the markers file belongs to the asset, not to a rig")
-        self.assertEqual(json.loads(self.read(os.path.join(root, "project.json")))["formatVersion"], 4)
+        self.assertEqual(json.loads(self.read(os.path.join(root, "project.json")))["formatVersion"], 5)
 
         own = Project(self.old_project({"formatVersion": 3, "assetTypes": ["Prop"], "fileTypes": {"markers": {"path": "rigging/points.json"}}}))
         self.assertEqual(own.file_type("markers").relative_path("hero"), os.path.join("rigging", "points.json"))
+
+    def test_a_version_4_project_gains_the_skeletons_guides_file(self):
+        # RigModules D93: one guides file per skeleton, skeletons/{skeleton}/guides.json. A studio's own path is kept.
+        root = self.old_project({"formatVersion": 4, "assetTypes": ["Prop"], "fileTypes": {}})
+        project = Project(root)
+        self.assertEqual(project.file_type("guides").relative_path("hero", "body"), os.path.join("skeletons", "body", "guides.json"))
+        self.assertEqual(project.file_type("guides").owner, "skeleton", "the guides belong to a skeleton, not to the asset")
+        self.assertEqual(json.loads(self.read(os.path.join(root, "project.json")))["formatVersion"], 5)
+
+        own = Project(self.old_project({"formatVersion": 4, "assetTypes": ["Prop"], "fileTypes": {"guides": {"path": "rigging/{skeleton}/g.json"}}}))
+        self.assertEqual(own.file_type("guides").relative_path("hero", "body"), os.path.join("rigging", "body", "g.json"))
 
     def test_a_current_project_is_not_rewritten(self):
         path = os.path.join(self.project.root, "project.json")
@@ -296,6 +307,7 @@ class Projects(TempRoot):
         expected = {
             ("skeleton", "default"): ("skeletons", "default", "skeleton.json"),
             ("exports", "default"): ("skeletons", "default", "exports"),
+            ("guides", "default"): ("skeletons", "default", "guides.json"),
             ("riginfo", "body"): ("rigs", "body", "rig.json"),
             ("template", "body"): ("rigs", "body", "template.json"),
             ("shapes", "body"): ("rigs", "body", "shapes.json"),
