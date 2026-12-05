@@ -441,6 +441,11 @@ QGroupBox::title
     color: $text_muted;
 }
 
+QScrollArea#transparentScroll, QWidget#transparentScrollViewport, QWidget#transparentScrollContents
+{
+    background: transparent;
+}
+
 QTabWidget::pane
 {
     border: 1px solid $border;
