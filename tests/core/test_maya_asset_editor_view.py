@@ -794,6 +794,25 @@ class EditorView(unittest.TestCase):
         session.changed.emit()
         self.assertEqual(session.guides.refreshes, 1, "a hidden tab does not read")
 
+    def test_the_guides_tab_background_is_the_same_as_the_other_tabs(self):
+        from PySide6 import QtCore
+        import bmaya.maya_ui.theme
+        window = self.window()
+        bmaya.maya_ui.theme.apply(window)   # the dock host does this in Maya
+        window.resize(700, 600)
+        window.show()
+        self.addCleanup(window.close)
+        colours = {}
+        for name in ("markup_tab", "guides_tab"):
+            tab = getattr(window, name)
+            window.tabs.setCurrentWidget(tab)
+            image = window.grab().toImage()
+            # A point inside the tab's own margin, where nothing is drawn but the background.
+            point = tab.mapTo(window, tab.rect().topLeft()) + QtCore.QPoint(3, 3)
+            colours[name] = image.pixelColor(point).name()
+        self.assertEqual(colours["guides_tab"], colours["markup_tab"])
+        self.assertEqual(colours["guides_tab"], bmaya.maya_ui.theme.DARK.raised)
+
     def test_the_guide_tree_nests_a_guide_under_its_parent_and_shows_the_selection_and_warnings(self):
         tab = self.window().guides_tab
         top = [tab.tree.topLevelItem(i).text(0) for i in range(tab.tree.topLevelItemCount())]

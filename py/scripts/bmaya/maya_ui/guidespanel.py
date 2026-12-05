@@ -64,10 +64,12 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self._status = status
         self.setWidgetResizable(True)
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        # A scroll area paints its viewport in the lighter "base" colour, so the tab would not match the others: paint nothing.
-        self.viewport().setAutoFillBackground(False)
+        # A scroll area paints its viewport in the lighter "base" colour, so the tab would not match the others: the theme
+        # paints these three transparent by name, so the tab's own background shows through.
+        self.setObjectName("transparentScroll")
+        self.viewport().setObjectName("transparentScrollViewport")
         content = QtWidgets.QWidget()
-        content.setAutoFillBackground(False)
+        content.setObjectName("transparentScrollContents")
         layout = QtWidgets.QVBoxLayout(content)
         self.summary = QtWidgets.QLabel()
         self.summary.setWordWrap(True)
