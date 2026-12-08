@@ -86,6 +86,25 @@ class GuidesModel:
         else:
             cmds.select(clear=True)
 
+    def add_guide(self, kind: str, name: str, side: str, joint_count: int | None = None, joint_names: list[str] | None = None,
+                  parent: str | None = None) -> str:
+        """Makes one guide (cmds.createRigGuide), selects it and returns its first pin.
+
+        joint_count is a chain's joint count; joint_names a limb's or an aim's joints. parent is "<guide>.<joint>" or
+        "<guide>.end", None to hang it from the set root. Every rule (a marker needs a parent, names have no underscore)
+        is RigModules'. A Right guide is made as it is: mirror a Left guide to get the Right one."""
+        flags: dict = {"kind": kind, "name": name, "side": side}
+        if kind == "chain":
+            flags["jointCount"] = joint_count
+        if kind in ("limb", "aim"):
+            flags["jointNames"] = list(joint_names or [])
+        if parent:
+            flags["parent"] = parent
+        pin = cmds.createRigGuide(**flags)
+        cmds.select(pin, replace=True)
+        self.refresh()
+        return pin
+
     def duplicate_selected(self) -> list[str]:
         """Duplicates each selected guide (cmds.duplicateRigGuide) and selects the copies. Returns their names."""
         self.refresh()
