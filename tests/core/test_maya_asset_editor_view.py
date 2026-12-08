@@ -251,6 +251,10 @@ class FakeGuides:
     def delete_preset(self, preset): self._record("delete_preset", preset.name)
     def rename_preset(self, preset, new_name): self._record("rename_preset", preset.name, new_name)
 
+    def add_guide(self, kind, name, side, joint_count=None, joint_names=None, parent=None):
+        self._record("add_guide", kind, name, side, joint_count, joint_names, parent)
+        return "%s_00_L_GDE" % name
+
 
 class FakeSession:
     """The AssetEditorSession surface the window reads and calls. Every command is recorded."""
@@ -889,6 +893,55 @@ class EditorView(unittest.TestCase):
         self.assertLess(dialog.height(), 600, "a long report scrolls instead of growing the dialog")
         labels = sorted(button.text() for button in dialog.findChildren(QtWidgets.QPushButton))
         self.assertEqual(labels, ["Cancel", "Make Skeleton"])
+
+    def test_the_add_guide_dialog_has_combos_for_type_side_and_joint_count(self):
+        from PySide6 import QtWidgets
+        import bmaya.maya_ui.guidespanel
+        session = FakeSession(self.root)
+        dialog = bmaya.maya_ui.guidespanel.AddGuideDialog(None, session.guides.guides, session.guides.selected)
+        for combo in (dialog.kind_combo, dialog.side_combo, dialog.count_combo):
+            self.assertIsInstance(combo, QtWidgets.QComboBox)
+        ok = dialog.buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+        self.assertFalse(ok.isEnabled(), "a guide needs a name")
+        dialog.name_edit.setText("tail")
+        dialog.side_combo.setCurrentText("Left")
+        dialog.count_combo.setCurrentText("8")
+        self.assertTrue(ok.isEnabled())
+        self.assertEqual(dialog.parent_combo.currentText(), "hand_00_L_GDE.end", "it defaults to the selected guide's end")
+        self.assertEqual(dialog.values(), {"kind": "chain", "name": "tail", "side": "Left", "joint_count": 8,
+                                           "joint_names": None, "parent": "hand_00_L_GDE.end"})
+
+    def test_only_a_chain_picks_its_joint_count_and_a_limb_takes_joint_names(self):
+        import bmaya.maya_ui.guidespanel
+        dialog = bmaya.maya_ui.guidespanel.AddGuideDialog(None, [], [])
+        dialog.name_edit.setText("leg")
+        dialog.kind_combo.setCurrentText("limb")
+        self.assertFalse(dialog.count_combo.isEnabled())
+        self.assertEqual(dialog.count_combo.currentText(), "3")
+        self.assertTrue(dialog.joint_names_edit.isEnabled())
+        self.assertEqual(dialog.values(), {"kind": "limb", "name": "leg", "side": "Center", "joint_count": None,
+                                           "joint_names": ["upper", "lower", "end"], "parent": None})
+        dialog.kind_combo.setCurrentText("point")
+        self.assertFalse(dialog.joint_names_edit.isEnabled())
+        self.assertEqual(dialog.count_combo.currentText(), "1")
+        self.assertIsNone(dialog.values()["joint_names"])
+        dialog.kind_combo.setCurrentText("chain")
+        self.assertTrue(dialog.count_combo.isEnabled())
+
+    def test_add_guide_asks_the_dialog_and_calls_the_model(self):
+        from unittest import mock
+        from PySide6 import QtWidgets
+        import bmaya.maya_ui.guidespanel
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        values = {"kind": "chain", "name": "tail", "side": "Left", "joint_count": 4, "joint_names": None, "parent": None}
+        with mock.patch.object(bmaya.maya_ui.guidespanel.AddGuideDialog, "exec", return_value=QtWidgets.QDialog.DialogCode.Accepted), \
+                mock.patch.object(bmaya.maya_ui.guidespanel.AddGuideDialog, "values", return_value=values):
+            tab.add_button.click()
+        self.assertEqual(session.guides.calls, [("add_guide", "chain", "tail", "Left", 4, None, None)])
+        with mock.patch.object(bmaya.maya_ui.guidespanel.AddGuideDialog, "exec", return_value=QtWidgets.QDialog.DialogCode.Rejected):
+            tab.add_button.click()
+        self.assertEqual(len(session.guides.calls), 1)
 
     def test_the_guides_list_has_a_splitter_that_gives_it_the_spare_height(self):
         from PySide6 import QtCore

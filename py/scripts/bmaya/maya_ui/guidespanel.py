@@ -53,6 +53,92 @@ def confirm_report(parent: QtWidgets.QWidget, title: str, text: str, accept_text
     return build_report_dialog(parent, title, text, accept_text).exec() == QtWidgets.QDialog.DialogCode.Accepted
 
 
+KINDS = ("point", "chain", "limb", "aim", "marker")
+SIDES = ("Center", "Left", "Right")
+NO_PARENT = "(none: the set root)"
+# A kind's fixed joint count, and the joint names a limb or an aim starts with (the author edits them).
+FIXED_JOINT_COUNTS = {"point": 1, "limb": 3, "aim": 3, "marker": 1}
+DEFAULT_JOINT_NAMES = {"limb": "upper, lower, end", "aim": "base, target, up"}
+
+
+class AddGuideDialog(QtWidgets.QDialog):
+    """Asks for a new guide: its type, side and joint count in combo boxes, its name, and what it hangs from.
+
+    The joint count is a chain's only choice: the other kinds show their fixed count, greyed. A limb and an aim take their
+    joint names from a text field. values() is what GuidesModel.add_guide takes."""
+
+    def __init__(self, parent: QtWidgets.QWidget, guides: list[dict], selected: list[str]) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Add Guide")
+        form = QtWidgets.QFormLayout(self)
+        self.kind_combo = QtWidgets.QComboBox()
+        self.kind_combo.addItems(KINDS)
+        self.kind_combo.setCurrentText("chain")
+        self.side_combo = QtWidgets.QComboBox()
+        self.side_combo.addItems(SIDES)
+        self.count_combo = QtWidgets.QComboBox()
+        self.count_combo.addItems([str(count) for count in range(2, 33)])
+        self.count_combo.setCurrentText("5")
+        self.name_edit = QtWidgets.QLineEdit()
+        self.name_edit.setPlaceholderText("camelCase, no underscore (tail, arm)")
+        self.joint_names_edit = QtWidgets.QLineEdit()
+        self.joint_names_edit.setToolTip("The joint names, separated by commas")
+        self.parent_combo = QtWidgets.QComboBox()
+        self.parent_combo.setEditable(True)
+        self.parent_combo.setToolTip("The guide joint it hangs from: <guide>.<joint number> or <guide>.end")
+        self.parent_combo.addItem(NO_PARENT)
+        for guide in guides:
+            self.parent_combo.addItem(f"{guide['name']}.end")
+        if selected and f"{selected[-1]}.end" in [self.parent_combo.itemText(i) for i in range(self.parent_combo.count())]:
+            self.parent_combo.setCurrentText(f"{selected[-1]}.end")
+        form.addRow("Type", self.kind_combo)
+        form.addRow("Side", self.side_combo)
+        form.addRow("Joint count", self.count_combo)
+        form.addRow("Name", self.name_edit)
+        form.addRow("Joint names", self.joint_names_edit)
+        form.addRow("Parent", self.parent_combo)
+        self.buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                                  | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        form.addRow(self.buttons)
+        self.kind_combo.currentTextChanged.connect(self._sync)
+        self.name_edit.textChanged.connect(self._sync)
+        self._sync()
+
+    def kind(self) -> str:
+        return self.kind_combo.currentText()
+
+    def _sync(self) -> None:
+        kind = self.kind()
+        is_chain = kind == "chain"
+        self.count_combo.setEnabled(is_chain)
+        if not is_chain:
+            # The fixed count shows in the greyed box, so the author sees what the kind makes.
+            fixed = str(FIXED_JOINT_COUNTS[kind])
+            if self.count_combo.findText(fixed) < 0:
+                self.count_combo.addItem(fixed)
+            self.count_combo.setCurrentText(fixed)
+        has_names = kind in DEFAULT_JOINT_NAMES
+        self.joint_names_edit.setEnabled(has_names)
+        if has_names:
+            if not self.joint_names_edit.text() or self.joint_names_edit.text() in DEFAULT_JOINT_NAMES.values():
+                self.joint_names_edit.setText(DEFAULT_JOINT_NAMES[kind])
+        else:
+            self.joint_names_edit.clear()
+        self.buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setEnabled(bool(self.name_edit.text().strip()))
+
+    def values(self) -> dict:
+        """The arguments of GuidesModel.add_guide."""
+        kind = self.kind()
+        parent = self.parent_combo.currentText().strip()
+        names = [name.strip() for name in self.joint_names_edit.text().split(",") if name.strip()]
+        return {"kind": kind, "name": self.name_edit.text().strip(), "side": self.side_combo.currentText(),
+                "joint_count": int(self.count_combo.currentText()) if kind == "chain" else None,
+                "joint_names": names if kind in DEFAULT_JOINT_NAMES else None,
+                "parent": None if not parent or parent == NO_PARENT else parent}
+
+
 class GuidesPanel(QtWidgets.QScrollArea):
     """The tab. status is called with a line for the editor's status label."""
 
@@ -109,6 +195,8 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.tree.itemSelectionChanged.connect(self._on_rows_picked)
         layout.addWidget(self.tree)
         row = QtWidgets.QHBoxLayout()
+        self.add_button = self._button("Add Guide...", "Make a new guide: pick its type, side and joint count",
+                                       self._add_guide)
         self.duplicate_button = self._button("Duplicate", "Duplicate each selected guide, with its children",
                                              self.model.duplicate_selected)
         self.mirror_on_button = self._button("Mirror On", "Make the Right side of each selected Left guide follow it live",
@@ -117,7 +205,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
                                               lambda: self.model.set_mirror(False))
         self.fit_button = self._button("Fit Lengths", "Set a selected curve chain's segment lengths to what its curve gives",
                                        self.model.fit_lengths)
-        for button in (self.duplicate_button, self.mirror_on_button, self.mirror_off_button, self.fit_button):
+        for button in (self.add_button, self.duplicate_button, self.mirror_on_button, self.mirror_off_button, self.fit_button):
             row.addWidget(button)
         layout.addLayout(row)
         size_row = QtWidgets.QHBoxLayout()
@@ -249,6 +337,12 @@ class GuidesPanel(QtWidgets.QScrollArea):
     def _on_rows_picked(self) -> None:
         names = sorted(item.text(0) for item in self.tree.selectedItems())
         self._run(lambda: self.model.select(names))
+
+    def _add_guide(self) -> None:
+        dialog = AddGuideDialog(self, self.model.guides, self.model.selected)
+        if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+            pin = self.model.add_guide(**dialog.values())
+            self._status(f"Added the guide {pin}")
 
     def _make_skeleton(self) -> None:
         remove = self.remove_unguided_check.isChecked()
