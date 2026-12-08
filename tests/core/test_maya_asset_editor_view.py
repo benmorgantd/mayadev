@@ -417,6 +417,30 @@ class EditorView(unittest.TestCase):
         self.assertRegex(text(0, 2), r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")   # local time, so the zone varies
         self.assertEqual([text(1, c) for c in range(4)], ["Model", "default", "Not saved", ""])
 
+    def test_a_long_warning_cannot_squeeze_the_files_table_and_the_parts_can_be_resized(self):
+        from PySide6 import QtWidgets
+        from bmaya.maya_ui import assetwidgets
+        session = FakeSession(self.root)
+        session.files.message = "A warning that goes on and on. " * 80
+        window = self.window(session)
+        window.resize(500, 450)
+        window.show()
+        _APP.processEvents()
+        table = window.files_table
+        self.assertGreaterEqual(table.height(), assetwidgets.MIN_TABLE_HEIGHT)
+        # The rest of the tab is in a scroll area under the table, with a handle between them.
+        splitter = window.files_splitter
+        self.assertEqual(splitter.count(), 2)
+        self.assertIsInstance(splitter.widget(1), QtWidgets.QScrollArea)
+        self.assertFalse(splitter.childrenCollapsible())
+        splitter.setSizes([300, 100])
+        _APP.processEvents()
+        self.assertGreater(table.height(), splitter.widget(1).height())
+        # The columns whose text gets cut can be dragged.
+        header = table.horizontalHeader()
+        for column in (assetwidgets.FILE, assetwidgets.NAME):
+            self.assertEqual(header.sectionResizeMode(column), QtWidgets.QHeaderView.ResizeMode.Interactive)
+
     def test_a_folder_row_has_an_open_folder_menu_item_and_counts_its_files(self):
         import dataclasses
         window = self.window()

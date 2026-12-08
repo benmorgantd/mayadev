@@ -16,6 +16,8 @@ from bmaya.maya_ui.widgets import ListModel, menu_action
 
 FILE, NAME, STATUS, VERSIONS, SAVE, LOAD = range(6)
 ICON_SIZE = 32   # the Save and Load buttons show only an icon, so it fills the button
+MIN_TABLE_HEIGHT = 120   # the file table never shrinks below a few rows, whatever else the tab holds
+MIN_COLUMN_WIDTH = 60
 COLUMNS = ("File", "Name", "Status", "Versions", "", "")
 
 
@@ -129,6 +131,14 @@ class FileStatusTable(QtWidgets.QTableView):
         header.setStretchLastSection(False)
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(STATUS, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        # The file and name columns are the ones whose text gets cut, so the user sets their width (sized to the text once,
+        # when the first rows arrive).
+        for column in (FILE, NAME):
+            header.setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeMode.Interactive)
+        header.setMinimumSectionSize(MIN_COLUMN_WIDTH)
+        self._columns_sized = False
+        self.setMinimumHeight(MIN_TABLE_HEIGHT)
+        self.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setShowGrid(False)
         self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
@@ -189,6 +199,10 @@ class FileStatusTable(QtWidgets.QTableView):
             self._add_button(number, row, "save", SAVE, row.saves, row.save_blocked, self.save_requested)
             self._add_button(number, row, "load", LOAD, row.loads, row.load_blocked, self.load_requested)
         self.resizeRowsToContents()
+        if rows and not self._columns_sized:
+            self._columns_sized = True
+            for column in (FILE, NAME):
+                self.resizeColumnToContents(column)
 
     def _add_button(self, number: int, row, name: str, column: int, has: bool, blocked: str,
                     signal: QtCore.SignalInstance) -> None:

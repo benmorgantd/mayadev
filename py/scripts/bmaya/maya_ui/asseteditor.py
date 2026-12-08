@@ -130,8 +130,13 @@ class AssetEditor(QtWidgets.QWidget):
         return header
 
     def _build_files_tab(self) -> QtWidgets.QWidget:
+        # The file table on top and everything else below, in a scroll area, with a handle between them: a long warning
+        # or a small window can't squeeze the table to nothing, and the table and the rest both scroll.
         tab = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(tab)
+        tab_layout = QtWidgets.QVBoxLayout(tab)
+        self.files_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        self.files_splitter.setChildrenCollapsible(False)
+        tab_layout.addWidget(self.files_splitter)
         self.files_table = FileStatusTable()
         self.files_table.save_requested.connect(lambda key: self.run(lambda: self._save(key)))
         self.files_table.load_requested.connect(lambda key: self.run(lambda: self.session.files.load(key)))
@@ -141,7 +146,17 @@ class AssetEditor(QtWidgets.QWidget):
         self.files_table.load_by_name_requested.connect(lambda key: self.run(lambda: self.session.files.load_by_name(key)))
         self.files_table.tool_requested.connect(
             lambda key, name: self.run(lambda: self.session.files.run_tool(key, name)))
-        layout.addWidget(self.files_table, 1)
+        self.files_splitter.addWidget(self.files_table)
+        lower = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(lower)
+        layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidget(lower)
+        self.files_splitter.addWidget(scroll)
+        self.files_splitter.setStretchFactor(0, 3)
+        self.files_splitter.setStretchFactor(1, 2)
         self.files_message = QtWidgets.QLabel()
         self.files_message.setWordWrap(True)
         layout.addWidget(self.files_message)
@@ -171,6 +186,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.published_loader.loaded.connect(lambda rig_root: self.status_label.setText(f"Built {rig_root}"))
         published_layout.addWidget(self.published_loader)
         layout.addWidget(published)
+        layout.addStretch(1)
         return tab
 
     def _build_look_status(self) -> QtWidgets.QGroupBox:
