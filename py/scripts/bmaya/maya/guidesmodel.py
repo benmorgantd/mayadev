@@ -87,15 +87,21 @@ class GuidesModel:
             cmds.select(clear=True)
 
     def add_guide(self, kind: str, name: str, side: str, joint_count: int | None = None, joint_names: list[str] | None = None,
-                  parent: str | None = None) -> str:
+                  parent: str | None = None, placement: str | None = None, curve_fit: str | None = None) -> str:
         """Makes one guide (cmds.createRigGuide), selects it and returns its first pin.
 
-        joint_count is a chain's joint count; joint_names a limb's or an aim's joints. parent is "<guide>.<joint>" or
+        joint_count is a chain's joint count; joint_names a limb's or an aim's joints. placement is a chain's "pins" or "curve"
+        (None leaves RigModules' default, pins), and curve_fit a curve chain's "through" or "cv" (shape pins that are control
+        vertices of a smooth curve, for a long even shape such as a tail). parent is "<guide>.<joint>" or
         "<guide>.end", None to hang it from the set root. Every rule (a marker needs a parent, names have no underscore)
         is RigModules'. A Right guide is made as it is: mirror a Left guide to get the Right one."""
         flags: dict = {"kind": kind, "name": name, "side": side}
         if kind == "chain":
             flags["jointCount"] = joint_count
+            if placement:
+                flags["placement"] = placement
+            if curve_fit:
+                flags["curveFit"] = curve_fit
         if kind in ("limb", "aim"):
             flags["jointNames"] = list(joint_names or [])
         if parent:

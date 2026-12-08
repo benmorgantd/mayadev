@@ -59,6 +59,13 @@ NO_PARENT = "(none: the set root)"
 # A kind's fixed joint count, and the joint names a limb or an aim starts with (the author edits them).
 FIXED_JOINT_COUNTS = {"point": 1, "limb": 3, "aim": 3, "marker": 1}
 DEFAULT_JOINT_NAMES = {"limb": "upper, lower, end", "aim": "base, target, up"}
+# A chain's shape: its label, and the (placement, curve fit) it passes to RigModules. A curve rides a few shape pins, so a long
+# curved chain such as a tail is shaped with them; the cv fit makes them control vertices, which the curve does not touch.
+CHAIN_SHAPES = {
+    "Pin per joint": ("pins", None),
+    "Curve through pins": ("curve", "through"),
+    "Curve with CV pins": ("curve", "cv"),
+}
 
 
 class AddGuideDialog(QtWidgets.QDialog):
@@ -79,6 +86,10 @@ class AddGuideDialog(QtWidgets.QDialog):
         self.count_combo = QtWidgets.QComboBox()
         self.count_combo.addItems([str(count) for count in range(2, 33)])
         self.count_combo.setCurrentText("5")
+        self.shape_combo = QtWidgets.QComboBox()
+        self.shape_combo.addItems(list(CHAIN_SHAPES))
+        self.shape_combo.setToolTip("How a chain's joints are placed: a pin each, or along a curve that a few shape pins shape. "
+                                    "With CV pins the curve starts and ends on the first and last pin and is pulled toward the rest.")
         self.name_edit = QtWidgets.QLineEdit()
         self.name_edit.setPlaceholderText("camelCase, no underscore (tail, arm)")
         self.joint_names_edit = QtWidgets.QLineEdit()
@@ -94,6 +105,7 @@ class AddGuideDialog(QtWidgets.QDialog):
         form.addRow("Type", self.kind_combo)
         form.addRow("Side", self.side_combo)
         form.addRow("Joint count", self.count_combo)
+        form.addRow("Shape", self.shape_combo)
         form.addRow("Name", self.name_edit)
         form.addRow("Joint names", self.joint_names_edit)
         form.addRow("Parent", self.parent_combo)
@@ -113,6 +125,7 @@ class AddGuideDialog(QtWidgets.QDialog):
         kind = self.kind()
         is_chain = kind == "chain"
         self.count_combo.setEnabled(is_chain)
+        self.shape_combo.setEnabled(is_chain)
         if not is_chain:
             # The fixed count shows in the greyed box, so the author sees what the kind makes.
             fixed = str(FIXED_JOINT_COUNTS[kind])
@@ -133,7 +146,9 @@ class AddGuideDialog(QtWidgets.QDialog):
         kind = self.kind()
         parent = self.parent_combo.currentText().strip()
         names = [name.strip() for name in self.joint_names_edit.text().split(",") if name.strip()]
-        return {"kind": kind, "name": self.name_edit.text().strip(), "side": self.side_combo.currentText(),
+        placement, curve_fit = CHAIN_SHAPES[self.shape_combo.currentText()] if kind == "chain" else (None, None)
+        return {"kind": kind, "placement": placement, "curve_fit": curve_fit,
+                "name": self.name_edit.text().strip(), "side": self.side_combo.currentText(),
                 "joint_count": int(self.count_combo.currentText()) if kind == "chain" else None,
                 "joint_names": names if kind in DEFAULT_JOINT_NAMES else None,
                 "parent": None if not parent or parent == NO_PARENT else parent}

@@ -257,8 +257,8 @@ class FakeGuides:
     def delete_preset(self, preset): self._record("delete_preset", preset.name)
     def rename_preset(self, preset, new_name): self._record("rename_preset", preset.name, new_name)
 
-    def add_guide(self, kind, name, side, joint_count=None, joint_names=None, parent=None):
-        self._record("add_guide", kind, name, side, joint_count, joint_names, parent)
+    def add_guide(self, kind, name, side, joint_count=None, joint_names=None, parent=None, placement=None, curve_fit=None):
+        self._record("add_guide", kind, name, side, joint_count, joint_names, parent, placement, curve_fit)
         return "%s_00_L_GDE" % name
 
 
@@ -943,8 +943,24 @@ class EditorView(unittest.TestCase):
         dialog.count_combo.setCurrentText("8")
         self.assertTrue(ok.isEnabled())
         self.assertEqual(dialog.parent_combo.currentText(), "hand_00_L_GDE.end", "it defaults to the selected guide's end")
-        self.assertEqual(dialog.values(), {"kind": "chain", "name": "tail", "side": "Left", "joint_count": 8,
-                                           "joint_names": None, "parent": "hand_00_L_GDE.end"})
+        self.assertEqual(dialog.values(), {"kind": "chain", "placement": "pins", "curve_fit": None, "name": "tail", "side": "Left",
+                                           "joint_count": 8, "joint_names": None, "parent": "hand_00_L_GDE.end"})
+
+    def test_a_chain_picks_its_shape_and_a_cv_curve_passes_the_curve_fit(self):
+        import bmaya.maya_ui.guidespanel
+        dialog = bmaya.maya_ui.guidespanel.AddGuideDialog(None, [], [])
+        dialog.name_edit.setText("tail")
+        self.assertEqual(dialog.shape_combo.currentText(), "Pin per joint")
+        dialog.shape_combo.setCurrentText("Curve with CV pins")
+        values = dialog.values()
+        self.assertEqual((values["placement"], values["curve_fit"]), ("curve", "cv"))
+        dialog.shape_combo.setCurrentText("Curve through pins")
+        values = dialog.values()
+        self.assertEqual((values["placement"], values["curve_fit"]), ("curve", "through"))
+        dialog.kind_combo.setCurrentText("limb")
+        self.assertFalse(dialog.shape_combo.isEnabled())
+        values = dialog.values()
+        self.assertEqual((values["placement"], values["curve_fit"]), (None, None))
 
     def test_only_a_chain_picks_its_joint_count_and_a_limb_takes_joint_names(self):
         import bmaya.maya_ui.guidespanel
@@ -954,8 +970,8 @@ class EditorView(unittest.TestCase):
         self.assertFalse(dialog.count_combo.isEnabled())
         self.assertEqual(dialog.count_combo.currentText(), "3")
         self.assertTrue(dialog.joint_names_edit.isEnabled())
-        self.assertEqual(dialog.values(), {"kind": "limb", "name": "leg", "side": "Center", "joint_count": None,
-                                           "joint_names": ["upper", "lower", "end"], "parent": None})
+        self.assertEqual(dialog.values(), {"kind": "limb", "placement": None, "curve_fit": None, "name": "leg", "side": "Center",
+                                           "joint_count": None, "joint_names": ["upper", "lower", "end"], "parent": None})
         dialog.kind_combo.setCurrentText("point")
         self.assertFalse(dialog.joint_names_edit.isEnabled())
         self.assertEqual(dialog.count_combo.currentText(), "1")
@@ -969,11 +985,12 @@ class EditorView(unittest.TestCase):
         import bmaya.maya_ui.guidespanel
         session = FakeSession(self.root)
         tab = self.window(session).guides_tab
-        values = {"kind": "chain", "name": "tail", "side": "Left", "joint_count": 4, "joint_names": None, "parent": None}
+        values = {"kind": "chain", "placement": "curve", "curve_fit": "cv", "name": "tail", "side": "Left", "joint_count": 4,
+                  "joint_names": None, "parent": None}
         with mock.patch.object(bmaya.maya_ui.guidespanel.AddGuideDialog, "exec", return_value=QtWidgets.QDialog.DialogCode.Accepted), \
                 mock.patch.object(bmaya.maya_ui.guidespanel.AddGuideDialog, "values", return_value=values):
             tab.add_button.click()
-        self.assertEqual(session.guides.calls, [("add_guide", "chain", "tail", "Left", 4, None, None)])
+        self.assertEqual(session.guides.calls, [("add_guide", "chain", "tail", "Left", 4, None, None, "curve", "cv")])
         with mock.patch.object(bmaya.maya_ui.guidespanel.AddGuideDialog, "exec", return_value=QtWidgets.QDialog.DialogCode.Rejected):
             tab.add_button.click()
         self.assertEqual(len(session.guides.calls), 1)
