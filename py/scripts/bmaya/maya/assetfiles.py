@@ -215,7 +215,10 @@ class MarkersAction(FileAction):
     def tools(self, model):
         no_joints = "" if model.joints() else "There are no joints in the scene. Load the skeleton first."
         no_markers = "" if model.markers() else "There are no marker locators in the scene."
-        return (RowTool("add_foot_markers", "Add Foot Markers",
+        return (RowTool("add_marker", "Add Marker",
+                        "Select one joint with markup. Asks for a marker name and a side, makes that marker following "
+                        "the joint, and selects it to move into place.", no_joints),
+                RowTool("add_foot_markers", "Add Foot Markers",
                         "Select one joint with markup (the foot's ball joint is a good start). Makes the six markers a "
                         "ReverseFoot needs, following it on its side, and selects them to move into place.", no_joints),
                 RowTool("mirror_markers", "Mirror Selected Markers",
@@ -225,7 +228,9 @@ class MarkersAction(FileAction):
                         "writes.", no_markers))
 
     def run_tool(self, model, name):
-        if name == "add_foot_markers":
+        if name == "add_marker":
+            bmaya.maya.assettools.add_marker_interactive()
+        elif name == "add_foot_markers":
             bmaya.maya.assettools.add_foot_markers_interactive()
         elif name == "mirror_markers":
             bmaya.maya.assettools.mirror_markers_interactive()

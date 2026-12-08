@@ -62,6 +62,7 @@ SHAPES_FILTER = "Shape files (*.json)"
 TEMPLATE_FILTER = "Rig templates (*.json)"
 DEFAULT_NAME = "default"   # the name offered for an asset's first skeleton and first look (RigModules D54)
 # The six markers a RigModules ReverseFoot finds on its side (RigModules D74), which Add Foot Markers makes.
+MARKER_SIDES = ("Center", "Left", "Right")
 FOOT_MARKERS = ("heel", "ball", "bankIn", "bankOut", "toeTip", "toe")
 POSE_FILTER = "Pose files (*.controlpose.json *.json)"
 ANIMATION_FILTER = "Animation files (*.controlanim.json *.json)"
@@ -1321,6 +1322,33 @@ def add_foot_markers_interactive() -> list[str]:
     markers = add_foot_markers(joints[0], side)
     cmds.select(markers, replace=True)
     return markers
+
+
+def add_marker(joint: str, name: str, side: str) -> str:
+    """Makes one marker locator named name (its usage, such as handAttach) at the joint, following it, on the side.
+    A marker of that name and side already in the namespace is a RuntimeError. Returns the locator."""
+    return rigmodules.markers.add_markers(joint, [name], side)[0]
+
+
+def add_marker_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> str | None:
+    """Asks for a marker name and a side (the joint's own side first) for the selected joint, makes the marker there
+    and selects it to move into place. Returns it, None when cancelled."""
+    prompter = _prompter(prompter)
+    joints = _get_selected_joints()
+    if len(joints) != 1:
+        raise RuntimeError("Select one joint: the marker follows it.")
+    joint_side = cmds.rigJointMarkup(joints[0], query=True, side=True)[0]
+    if not joint_side:
+        raise RuntimeError(f"{joints[0]} has no joint markup, so the marker would have no joint to follow.")
+    name = prompter.ask_text("Add Marker", "Marker name (its usage, such as handAttach):")
+    if not name:
+        return None
+    side = prompter.choose("Add Marker", f"Side of {name}:", [joint_side] + [side for side in MARKER_SIDES if side != joint_side])
+    if not side:
+        return None
+    marker = add_marker(joints[0], name.strip(), side)
+    cmds.select(marker, replace=True)
+    return marker
 
 
 def mirror_markers_interactive() -> list[str]:

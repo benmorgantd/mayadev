@@ -827,7 +827,7 @@ class MarkerFiles(EditorBase):
         self.tools.new_rig(HERO, self.template)
         files = self.session(HERO).files
         tools = {tool.name: tool for tool in files.row("markers").tools}
-        self.assertEqual(list(tools), ["add_foot_markers", "mirror_markers", "select_markers"])
+        self.assertEqual(list(tools), ["add_marker", "add_foot_markers", "mirror_markers", "select_markers"])
         self.assertIn("Load the skeleton first", tools["add_foot_markers"].blocked)
         self.assertIn("no marker locators", tools["select_markers"].blocked)
         with self.assertRaisesRegex(RuntimeError, "Load the skeleton first"):
@@ -847,6 +847,29 @@ class MarkerFiles(EditorBase):
         self.cmds.select(clear=True)
         files.run_tool("markers", "select_markers")
         self.assertEqual(len(self.cmds.ls(selection=True)), 6)
+
+    def test_add_marker_makes_the_named_marker_on_the_selected_joint_and_selects_it(self):
+        joints = self.make_skeleton()
+        self.cmds.select(joints[1], replace=True)
+        prompter = self.answers("handAttach", "Left")
+        marker = self.tools.add_marker_interactive(prompter)
+        self.assertEqual(marker.split("|")[-1], "handAttach_00_L_MRK")
+        self.assertEqual([q.kind for q in prompter.asked], ["ask_text", "choose"])
+        self.assertEqual(prompter.asked[1].options[0], "Center", "the joint's own side is offered first")
+        self.assertEqual([node.split("|")[-1] for node in self.cmds.ls(selection=True)], ["handAttach_00_L_MRK"])
+        self.cmds.select(joints[1], replace=True)
+        with self.assertRaisesRegex(RuntimeError, "already in the scene"):
+            self.tools.add_marker(joints[1], "handAttach", "Left")
+
+    def test_add_marker_does_nothing_when_cancelled_or_without_one_joint(self):
+        joints = self.make_skeleton()
+        self.cmds.select(joints[1], replace=True)
+        self.assertIsNone(self.tools.add_marker_interactive(self.answers(None)))
+        self.assertIsNone(self.tools.add_marker_interactive(self.answers("hand", None)))
+        self.cmds.select(joints, replace=True)
+        with self.assertRaisesRegex(RuntimeError, "Select one joint"):
+            self.tools.add_marker_interactive(self.answers("hand", "Left"))
+        self.assertEqual(self.session(HERO).files.row("markers").save_blocked[:12], "There are no", "nothing was made")
 
     def test_add_foot_markers_needs_one_selected_joint(self):
         joints = self.make_skeleton()
