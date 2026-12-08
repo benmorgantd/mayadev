@@ -70,7 +70,7 @@ class MenuLayout(unittest.TestCase):
     def test_every_tool_is_in_the_menu_once(self):
         ids = [item.tool for item in _layout().tool_items()]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 56)
+        self.assertEqual(len(ids), 57)
 
     def test_the_markers_submenu(self):
         # RigModules D73: make a foot's six markers, mirror them, and save and load the asset's markers file.
@@ -222,6 +222,28 @@ class MenuScripts(unittest.TestCase):
     def test_remove_joint_markup(self):
         self.run_tool("Remove Joint Markup", self.joints[:1])
         self.assertEqual(self.cmds.rigJointMarkup(self.joints[0], query=True, usage=True), [""])
+
+    def test_mark_joints_from_names_marks_by_name_and_side(self):
+        cmds = self.cmds
+        cmds.select(clear=True)
+        made = [cmds.joint(name=name, position=(index, 0, 0)) for index, name in
+                enumerate(("shoulder_00_L_JNT", "hip_01_R_JNT", "spine_02_M_JNT"))]
+        self.run_tool("Mark Joints from Names", made)
+        self.assertEqual([cmds.rigJointMarkup(joint, query=True, usage=True)[0] for joint in made],
+                         ["shoulder_00", "hip_01", "spine_02"])
+        self.assertEqual([cmds.rigJointMarkup(joint, query=True, side=True)[0] for joint in made],
+                         ["Left", "Right", "Center"])
+        self.assertIn('"export":true', cmds.rigJointMarkup(made[0], query=True)[0])
+        self.assertIn('"skin":true', cmds.rigJointMarkup(made[0], query=True)[0])
+
+    def test_mark_joints_from_names_marks_nothing_when_a_name_does_not_fit(self):
+        cmds = self.cmds
+        cmds.select(clear=True)
+        good = cmds.joint(name="knee_00_L_JNT", position=(0, 0, 0))
+        bad = cmds.joint(name="odd_JNT", position=(1, 0, 0))
+        with self.assertRaisesRegex(RuntimeError, "odd_JNT"):
+            self.run_tool("Mark Joints from Names", [good, bad])
+        self.assertEqual(cmds.rigJointMarkup(good, query=True, usage=True), [""])
 
     def test_joint_tools_need_joints(self):
         with self.assertRaises(RuntimeError):

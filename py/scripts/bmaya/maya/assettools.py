@@ -1417,6 +1417,38 @@ def print_joint_markup_interactive() -> None:
         print(f"{joint}: {markup}")
 
 
+_NAME_SIDES = {"L": "Left", "R": "Right", "M": "Center"}
+_MARKUP_NAME = re.compile(r"^(?P<name>[A-Za-z][A-Za-z0-9]*)_(?P<number>\d+)_(?P<side>[LRM])_(?P<suffix>[A-Za-z]+)$")
+
+
+def mark_joints_from_names(joints: list[str], export: bool = True, skin: bool = True) -> dict[str, str]:
+    """Marks each joint named <name>_<number>_<side>_<suffix> (arm_00_L_JNT; a namespace is ignored) with usage
+    <name>_<number>, the side the L, R or M names, and export and skin. A joint whose name does not fit is not marked:
+    it is a RuntimeError naming every one, raised before any joint is marked. Existing markup is replaced. Returns
+    each joint's usage."""
+    parsed: dict[str, tuple[str, str]] = {}
+    unfit = []
+    for joint in joints:
+        match = _MARKUP_NAME.match(joint.rsplit("|", 1)[-1].rsplit(":", 1)[-1])
+        if match:
+            parsed[joint] = (f"{match['name']}_{match['number']}", _NAME_SIDES[match["side"]])
+        else:
+            unfit.append(joint)
+    if unfit:
+        raise RuntimeError("These joints are not named <name>_<number>_<L, R or M>_<suffix>, so none were marked: "
+                           + ", ".join(unfit))
+    for joint, (usage, side) in parsed.items():
+        cmds.rigJointMarkup(joint, usage=usage, side=side, export=export, skin=skin)
+    return {joint: usage for joint, (usage, _side) in parsed.items()}
+
+
+def mark_joints_from_names_interactive() -> dict[str, str]:
+    """Marks the selected joints from their names (mark_joints_from_names) as exported skin joints."""
+    marked = mark_joints_from_names(_get_selected_joints())
+    bmaya.core.log.info(f"Marked {len(marked)} joint(s) from their names.")
+    return marked
+
+
 def remove_joint_markup_interactive() -> None:
     """Removes the markup of the selected joints."""
     cmds.rigJointMarkup(*_get_selected_joints(), remove=True)

@@ -30,6 +30,7 @@ The rig tools act on the **active rig**, so there is no need to select a rig roo
 | Tool | Select | Does |
 |---|---|---|
 | Print Joint Markup | joints | Prints each joint's markup JSON |
+| Mark Joints from Names | joints | Marks joints named `name_NN_L_JNT` with usage `name_NN`, the side from the letter, export and skin |
 | Remove Joint Markup | joints | Removes their markup |
 | Select All Controls | active rig | Selects every control in the rig |
 | Select Mirror Controls | controls | Selects the controls on the other side instead |
