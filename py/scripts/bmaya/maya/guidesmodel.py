@@ -105,6 +105,32 @@ class GuidesModel:
         self.refresh()
         return pin
 
+    def rename_selected(self, name: str) -> str:
+        """Gives the one selected guide a new full name (cmds.renameRigGuide), which renames its nodes and its Right guide's, and
+        selects it again under the new name. The guides under it stay under it. Returns the name."""
+        self.refresh()
+        if len(self.selected) != 1:
+            raise RuntimeError("Select one guide to rename.")
+        renamed = cmds.renameRigGuide(self.selected[0], name=name)
+        cmds.select(renamed, replace=True)
+        self.refresh()
+        return renamed
+
+    def delete_selected(self) -> list[str]:
+        """Deletes each selected guide whole (cmds.deleteRigGuide): its nodes, its Right guide and the guides under it. Returns
+        every guide deleted."""
+        self.refresh()
+        if not self.selected:
+            raise RuntimeError("Select the guides to delete.")
+        deleted: list[str] = []
+        for guide in self.selected:
+            # A guide under an earlier one went with it.
+            if guide not in deleted:
+                deleted.extend(cmds.deleteRigGuide(guide))
+        cmds.select(clear=True)
+        self.refresh()
+        return deleted
+
     def duplicate_selected(self) -> list[str]:
         """Duplicates each selected guide (cmds.duplicateRigGuide) and selects the copies. Returns their names."""
         self.refresh()

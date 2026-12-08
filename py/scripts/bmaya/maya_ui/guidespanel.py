@@ -199,13 +199,18 @@ class GuidesPanel(QtWidgets.QScrollArea):
                                        self._add_guide)
         self.duplicate_button = self._button("Duplicate", "Duplicate each selected guide, with its children",
                                              self.model.duplicate_selected)
+        self.rename_button = self._button("Rename...", "Rename the selected guide and its nodes. The guides under it stay under it",
+                                          self._rename_guide)
+        self.delete_button = self._button("Delete", "Delete each selected guide whole, with its Right guide and the guides under "
+                                          "it. Maya's undo brings it back", self.model.delete_selected)
         self.mirror_on_button = self._button("Mirror On", "Make the Right side of each selected Left guide follow it live",
                                              lambda: self.model.set_mirror(True))
         self.mirror_off_button = self._button("Mirror Off", "Keep the Right side of each selected guide as it is, as its own guides",
                                               lambda: self.model.set_mirror(False))
         self.fit_button = self._button("Fit Lengths", "Set a selected curve chain's segment lengths to what its curve gives",
                                        self.model.fit_lengths)
-        for button in (self.add_button, self.duplicate_button, self.mirror_on_button, self.mirror_off_button, self.fit_button):
+        for button in (self.add_button, self.duplicate_button, self.rename_button, self.delete_button, self.mirror_on_button,
+                       self.mirror_off_button, self.fit_button):
             row.addWidget(button)
         layout.addLayout(row)
         size_row = QtWidgets.QHBoxLayout()
@@ -271,8 +276,9 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self._fill_presets()
         has_guides = bool(model.guides)
         has_selection = bool(model.selected)
-        for button in (self.duplicate_button, self.mirror_on_button, self.mirror_off_button, self.fit_button):
+        for button in (self.duplicate_button, self.delete_button, self.mirror_on_button, self.mirror_off_button, self.fit_button):
             button.setEnabled(has_selection)
+        self.rename_button.setEnabled(len(model.selected) == 1)
         self.make_skeleton_button.setEnabled(has_guides)
         self.make_markers_button.setEnabled(has_guides)
         self.create_preset_button.setEnabled(has_selection and model.project_root() is not None)
@@ -343,6 +349,15 @@ class GuidesPanel(QtWidgets.QScrollArea):
         if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
             pin = self.model.add_guide(**dialog.values())
             self._status(f"Added the guide {pin}")
+
+    def _rename_guide(self) -> None:
+        if len(self.model.selected) != 1:
+            return
+        old = self.model.selected[0]
+        name, accepted = QtWidgets.QInputDialog.getText(self, "Rename Guide", "New name (<name>_##_<L|R|M>_GDE):", text=old)
+        if accepted and name.strip() and name.strip() != old:
+            renamed = self.model.rename_selected(name.strip())
+            self._status(f"Renamed {old} to {renamed}")
 
     def _make_skeleton(self) -> None:
         remove = self.remove_unguided_check.isChecked()

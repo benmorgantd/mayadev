@@ -236,6 +236,12 @@ class FakeGuides:
 
     def select(self, names): self._record("select", tuple(names))
     def duplicate_selected(self): return self._record("duplicate")
+    def delete_selected(self): return self._record("delete")
+
+    def rename_selected(self, name):
+        self._record("rename", name)
+        return name
+
     def set_mirror(self, mirror): return self._record("mirror", mirror)
     def fit_lengths(self): return self._record("fit")
     def set_display_size(self, size): return self._record("display_size", size)
@@ -859,9 +865,38 @@ class EditorView(unittest.TestCase):
     def test_the_guide_buttons_call_the_model(self):
         session = FakeSession(self.root)
         tab = self.window(session).guides_tab
-        for button in (tab.duplicate_button, tab.mirror_on_button, tab.mirror_off_button, tab.fit_button, tab.make_markers_button):
+        for button in (tab.duplicate_button, tab.delete_button, tab.mirror_on_button, tab.mirror_off_button, tab.fit_button,
+                       tab.make_markers_button):
             button.click()
-        self.assertEqual(session.guides.calls, [("duplicate",), ("mirror", True), ("mirror", False), ("fit",), ("make_markers",)])
+        self.assertEqual(session.guides.calls,
+                         [("duplicate",), ("delete",), ("mirror", True), ("mirror", False), ("fit",), ("make_markers",)])
+
+    def test_rename_asks_for_a_name_and_is_on_only_for_one_selected_guide(self):
+        from PySide6 import QtWidgets
+        session = FakeSession(self.root)
+        window = self.window(session)
+        tab = window.guides_tab
+        self.assertTrue(tab.rename_button.isEnabled())
+        with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=("armB_00_L_GDE", True)) as ask:
+            tab.rename_button.click()
+        self.assertEqual(ask.call_args.kwargs["text"], "hand_00_L_GDE", "the dialog starts from the current name")
+        self.assertEqual(session.guides.calls, [("rename", "armB_00_L_GDE")])
+        self.assertIn("Renamed hand_00_L_GDE to armB_00_L_GDE", window.status_label.text())
+        session.guides.selected = ["arm_00_L_GDE", "spine_00_M_GDE"]
+        session.guides.changed.emit()
+        self.assertFalse(tab.rename_button.isEnabled())
+        session.guides.selected = []
+        session.guides.changed.emit()
+        self.assertFalse(tab.delete_button.isEnabled())
+
+    def test_rename_does_nothing_when_cancelled_or_the_name_is_unchanged(self):
+        from PySide6 import QtWidgets
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        for answer in (("x_00_L_GDE", False), ("hand_00_L_GDE", True), ("  ", True)):
+            with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=answer):
+                tab.rename_button.click()
+        self.assertEqual(session.guides.calls, [])
 
     def test_make_skeleton_shows_the_preview_and_makes_it_only_on_yes(self):
         from PySide6 import QtWidgets
