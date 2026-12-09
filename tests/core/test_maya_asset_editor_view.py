@@ -1012,6 +1012,15 @@ class EditorView(unittest.TestCase):
         tab.size_spin.editingFinished.emit()
         self.assertEqual(session.guides.calls[-1], ("display_size", 9.0))
 
+    def test_the_display_size_arrows_apply_without_enter(self):
+        session = FakeSession(self.root)
+        session.guides.display_size = 6.0
+        tab = self.window(session).guides_tab
+        tab.reload()
+        before = len(session.guides.calls)
+        tab.size_spin.stepUp()   # what an arrow button does: valueChanged, and no editingFinished
+        self.assertEqual(session.guides.calls[before:], [("display_size", 6.5)])
+
     def test_the_preview_says_when_nothing_would_change(self):
         import bmaya.maya_ui.guidespanel
         self.assertEqual(bmaya.maya_ui.guidespanel.describe_report({"created": [], "moved": [], "changed": [], "unguided": []}),

@@ -236,6 +236,10 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.size_spin.setSingleStep(0.5)
         self.size_spin.setToolTip("The size of every guide's pin spheres, axes and joint frames. Raise it for a rig built in "
                                   "centimetres.")
+        # The arrows change the value without an editingFinished, so they are read through valueChanged. With keyboard tracking off a
+        # typed value is read on Enter or when the field loses focus, not per digit.
+        self.size_spin.setKeyboardTracking(False)
+        self.size_spin.valueChanged.connect(self._on_size_edited)
         self.size_spin.editingFinished.connect(self._on_size_edited)
         size_row.addWidget(self.size_spin)
         size_row.addStretch(1)
@@ -350,7 +354,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
 
     # ---- commands --------------------------------------------------------------------------
 
-    def _on_size_edited(self) -> None:
+    def _on_size_edited(self, *_value: float) -> None:
         size = self.size_spin.value()
         if abs(size - self.model.display_size) > 1e-9:
             self._run(lambda: self.model.set_display_size(size))
