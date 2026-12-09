@@ -310,12 +310,12 @@ LIMB_TEMPLATE = {
          "parentStructure": {"start": "layout_00_M_MOD.end", "ik": "layout_00_M_MOD.end", "pole": "layout_00_M_MOD.end"}},
     ],
 }
-# The limb of RigModules' twoboneik_basic fixture: a bent arm, and its mirror. The IK handle, pole and settings
+# The limb of RigModules' twoboneik_basic fixture: a bent arm, and its mirror. The IK handle, pole, settings and IK start
 # controls have no joints (D57): they are derived from these three.
 LIMB_JOINTS = (
     ("upperArm", (0, 0, 0), True), ("lowerArm", (1.8, 2.4, 0), True), ("hand", (5, 0, 0), True),
 )
-LIMB_CONTROL_USAGES = ("upperArm", "lowerArm", "hand", "armIK", "armPole", "armSettings")
+LIMB_CONTROL_USAGES = ("upperArm", "lowerArm", "hand", "armIK", "armPole", "armSettings", "armIkStart")
 
 
 class LimbPanel(RigPanelBase):
@@ -365,7 +365,7 @@ class LimbPanel(RigPanelBase):
                 self.select(control)
                 limb = self.session.limb
                 self.assertEqual(set(limb.controls), set(self.limb_controls))
-                self.assertEqual(len(limb.controls), 6)
+                self.assertEqual(len(limb.controls), 7)
                 self.assertEqual(limb.settings, self.settings)
                 self.assertEqual((limb.blend, limb.mode), (1.0, "IK"))
 
@@ -380,7 +380,7 @@ class LimbPanel(RigPanelBase):
         self.session.refresh_limb()
         self.assertIsNone(self.session.limb)
 
-    def test_a_selection_over_six_controls_is_not_read(self):
+    def test_a_selection_over_seven_controls_is_not_read(self):
         self.cmds.select(self.cmds.getRigControls(self.root), replace=True)
         with mock.patch("rigmodules.query.find_ik_fk_limb") as find:
             self.session.refresh_limb()
@@ -431,14 +431,14 @@ class LimbPanel(RigPanelBase):
         self.session.set_ik_fk("IK")
         self.assertEqual(self.cmds.undoInfo(query=True, undoName=True) or "", "")
 
-    def test_key_keys_all_six_controls_either_side_of_the_cut_in_one_undo(self):
+    def test_key_keys_all_seven_controls_either_side_of_the_cut_in_one_undo(self):
         self.cmds.undoInfo(state=True, infinity=True)
         self.cmds.currentTime(10)
         self.select(*self.limb_controls)
         self.session.set_ik_fk("FK", key=True)
         self.assertEqual(self.cmds.keyframe(self.settings + ".ikFkBlend", query=True, timeChange=True), [9.0, 10.0])
         self.assertEqual(self.cmds.keyframe(self.settings + ".ikFkBlend", query=True, valueChange=True), [1.0, 0.0])
-        for control in (self.left["upperArm"], self.left["armIK"], self.left["armPole"]):
+        for control in (self.left["upperArm"], self.left["armIK"], self.left["armPole"], self.left["armIkStart"]):
             self.assertEqual(self.cmds.keyframe(control, query=True, timeChange=True)[:1], [9.0])
         self.cmds.undo()
         self.assertEqual(self.blend(), 1)
@@ -455,7 +455,7 @@ class LimbPanel(RigPanelBase):
         # At blend 1 the FK lower and end controls are hidden, at blend 0 the IK handle and pole are.
         self.session.refresh()
         (group,) = [group for group in self.session.groups if group.module_type == "TwoBoneIk" and group.side == "Left"]
-        self.assertEqual(len(group.controls), 6)
+        self.assertEqual(len(group.controls), 7)
         for blend in (1, 0):
             with self.subTest(blend=blend):
                 self.cmds.setAttr(self.settings + ".ikFkBlend", blend)

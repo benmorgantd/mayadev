@@ -26,7 +26,7 @@ import bmaya.maya.posetools
 import bmaya.maya.publishedload
 
 SELECTION_CALLBACK = "rig_panel_selection_changed"
-MAX_LIMB_SELECTION = 6   # a TwoBoneIk limb has six controls
+MAX_LIMB_SELECTION = 7   # a TwoBoneIk limb has seven controls (its IK start included)
 IK_FK_BLENDS = {"IK": 1.0, "FK": 0.0}
 
 
@@ -199,7 +199,7 @@ class RigPanelSession:
 
     def set_ik_fk(self, mode: str, key: bool = False) -> None:
         """Switches the selected limb to "IK" or "FK" (setRigIkFkBlend): the limb's joints stay where they are. With
-        key, all six controls, the settings control included, are keyed on the previous frame first and on the
+        key, all seven controls, the settings and IK start controls included, are keyed on the previous frame first and on the
         current frame after, so the animation holds the old mode up to the cut. One undo reverts all of it."""
         limb = self.limb
         if limb is None:
