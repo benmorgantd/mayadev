@@ -15,6 +15,7 @@ import json
 import typing
 from collections.abc import Callable
 
+import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core.asset.textures import IMAGE_EXTENSIONS
@@ -34,68 +35,84 @@ def menu_action(menu: QtWidgets.QMenu, text: str) -> QtGui.QAction:
     return action
 
 
-class FlowLayout(QtWidgets.QLayout):
+class FlowBox(QtWidgets.QWidget):
     """A row of widgets that wraps onto more rows when the window is narrow, so a button keeps its own size hint instead
-    of being squeezed. Its minimum width is its widest item. Add with addWidget, as with any layout."""
+    of being squeezed. Its minimum width is its widest child. It is a plain widget that places its children itself, with no
+    layout items to go stale, so add it with layout.addWidget(box) and fill it with box.addWidget(child)."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None, spacing: int = 6) -> None:
         super().__init__(parent)
-        self._items: list[QtWidgets.QLayoutItem] = []
+        self._children: list[QtWidgets.QWidget] = []
         self._spacing = spacing
-        self.setContentsMargins(0, 0, 0, 0)
+        policy = QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Minimum)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
 
-    def addItem(self, item: QtWidgets.QLayoutItem) -> None:
-        self._items.append(item)
+    def addWidget(self, child: QtWidgets.QWidget) -> None:
+        child.setParent(self)
+        child.installEventFilter(self)   # a child that shows, hides or changes its text re-flows the row
+        self._children.append(child)
+        child.show()
+        self.updateGeometry()
+        self._place(self.width(), apply=True)
 
-    def count(self) -> int:
-        return len(self._items)
+    def removeWidget(self, child: QtWidgets.QWidget) -> None:
+        """Takes a child out of the row. The caller deletes it or keeps it."""
+        if child in self._children:
+            self._children.remove(child)
+            child.removeEventFilter(self)
+        self.updateGeometry()
+        self._place(self.width(), apply=True)
 
-    def itemAt(self, index: int) -> QtWidgets.QLayoutItem | None:
-        return self._items[index] if 0 <= index < len(self._items) else None
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        if event.type() in (QtCore.QEvent.Type.Show, QtCore.QEvent.Type.Hide, QtCore.QEvent.Type.LayoutRequest,
+                            QtCore.QEvent.Type.FontChange):
+            QtCore.QTimer.singleShot(0, self._reflow)
+        return False
 
-    def takeAt(self, index: int) -> QtWidgets.QLayoutItem | None:
-        return self._items.pop(index) if 0 <= index < len(self._items) else None
-
-    def expandingDirections(self) -> QtCore.Qt.Orientation:
-        return QtCore.Qt.Orientation(0)
+    def _reflow(self) -> None:
+        self.updateGeometry()
+        self._place(self.width(), apply=True)
 
     def hasHeightForWidth(self) -> bool:
         return True
 
     def heightForWidth(self, width: int) -> int:
-        return self._lay_out(QtCore.QRect(0, 0, width, 0), apply=False)
+        return self._place(width, apply=False)
 
-    def setGeometry(self, rect: QtCore.QRect) -> None:
-        super().setGeometry(rect)
-        self._lay_out(rect, apply=True)
+    def minimumSizeHint(self) -> QtCore.QSize:
+        widest = max((child.minimumSizeHint().width() for child in self._shown()), default=0)
+        return QtCore.QSize(widest, self._place(max(widest, 1), apply=False))
 
     def sizeHint(self) -> QtCore.QSize:
-        return self.minimumSize()
+        width = sum(child.sizeHint().width() + self._spacing for child in self._shown())
+        return QtCore.QSize(width, self._place(max(width, 1), apply=False))
 
-    def minimumSize(self) -> QtCore.QSize:
-        size = QtCore.QSize()
-        for item in self._items:
-            size = size.expandedTo(item.minimumSize())
-        margins = self.contentsMargins()
-        return size + QtCore.QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._place(event.size().width(), apply=True)
 
-    def _lay_out(self, rect: QtCore.QRect, apply: bool) -> int:
-        margins = self.contentsMargins()
-        area = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom())
-        x, y, row_height = area.x(), area.y(), 0
-        for item in self._items:
-            hint = item.sizeHint()
-            if item.widget() is not None and item.widget().isHidden():
-                continue
-            if x > area.x() and x + hint.width() > area.right() + 1:
-                x = area.x()
+    def _shown(self) -> list[QtWidgets.QWidget]:
+        # A widget is out of the row only when it was hidden on purpose: one never shown yet reads as hidden too.
+        alive = [child for child in self._children if shiboken6.isValid(child)]
+        self._children = alive
+        return [child for child in alive
+                if not (child.isHidden() and child.testAttribute(QtCore.Qt.WidgetAttribute.WA_WState_ExplicitShowHide))]
+
+    def _place(self, width: int, apply: bool) -> int:
+        """Lays the children out in rows no wider than width and returns the height they need."""
+        x, y, row_height = 0, 0, 0
+        for child in self._shown():
+            hint = child.sizeHint().expandedTo(child.minimumSizeHint())
+            if x > 0 and x + hint.width() > width:
+                x = 0
                 y += row_height + self._spacing
                 row_height = 0
             if apply:
-                item.setGeometry(QtCore.QRect(QtCore.QPoint(x, y), hint))
+                child.setGeometry(QtCore.QRect(QtCore.QPoint(x, y), hint))
             x += hint.width() + self._spacing
             row_height = max(row_height, hint.height())
-        return y + row_height - rect.y() + margins.bottom()
+        return y + row_height
 
 
 def scroll_page(contents: QtWidgets.QWidget) -> QtWidgets.QScrollArea:

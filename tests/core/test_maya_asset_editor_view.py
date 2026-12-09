@@ -1229,6 +1229,23 @@ class EditorView(unittest.TestCase):
             self.assertGreaterEqual(editor.width(), editor.minimumSizeHint().width())
         window.close()
 
+    def test_the_window_survives_being_docked_into_another_widget(self):
+        # A dock reparents the window into a workspace control's container: the wrapping rows must not hold anything
+        # Qt deletes while it does (a GUI Maya raised "already deleted" from a layout subclass that did).
+        from PySide6 import QtCore, QtWidgets
+        window = self.window()
+        container = QtWidgets.QWidget()
+        QtWidgets.QVBoxLayout(container).addWidget(window)
+        container.resize(300, 600)
+        container.show()
+        _APP.processEvents()
+        window.session.changed.emit()
+        window.tabs.setCurrentWidget(window.shapes_tab)
+        QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        _APP.processEvents()
+        self.assertGreater(window.use_rig_button.width(), 0)
+        window.setParent(None)   # the container would delete the window with it, and tearDown closes the window itself
+
     def test_save_and_load_shapes_use_the_files_model_and_say_why_when_blocked(self):
         session = FakeSession(self.root)
         session.files.rows.append(row("shapes", "Control shapes", "rig", "game", load_blocked="Not saved yet."))

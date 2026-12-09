@@ -14,7 +14,7 @@ from PySide6 import QtCore, QtWidgets
 
 import bmaya.core.asset.guidepresets
 import bmaya.maya.guidesmodel
-from bmaya.maya_ui.widgets import FlowLayout
+from bmaya.maya_ui.widgets import FlowBox
 
 SOURCE_LABELS = {bmaya.core.asset.guidepresets.SHIPPED: "shipped", bmaya.core.asset.guidepresets.USER: "user"}
 TREE_COLUMNS = ("Guide", "Kind", "Side", "Joints", "Warnings")
@@ -212,7 +212,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.tree.setMinimumHeight(160)
         self.tree.itemSelectionChanged.connect(self._on_rows_picked)
         layout.addWidget(self.tree)
-        row = FlowLayout()
+        row = FlowBox()
         self.add_button =self._button("Add Guide...", "Make a new guide: pick its type, side and joint count",
                                        self._add_guide)
         self.duplicate_button = self._button("Duplicate", "Duplicate each selected guide, with its children",
@@ -230,7 +230,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         for button in (self.add_button, self.duplicate_button, self.rename_button, self.delete_button, self.mirror_on_button,
                        self.mirror_off_button, self.fit_button):
             row.addWidget(button)
-        layout.addLayout(row)
+        layout.addWidget(row)
         size_row = QtWidgets.QHBoxLayout()
         size_row.addWidget(QtWidgets.QLabel("Display size"))
         self.size_spin = QtWidgets.QDoubleSpinBox()
@@ -256,14 +256,14 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.remove_unguided_check.setChecked(False)
         self.remove_unguided_check.setToolTip("Off by default: a joint made by hand is left alone.")
         layout.addWidget(self.remove_unguided_check)
-        row = FlowLayout()
+        row = FlowBox()
         self.make_skeleton_button = self._button("Make Skeleton...", "Shows what the guides would create, move and change, then "
                                                  "asks before making it", self._make_skeleton)
         self.make_markers_button = self._button("Make Markers", "Make the markers the marker guides describe, on the skeleton",
                                                 self.model.make_markers)
         row.addWidget(self.make_skeleton_button)
         row.addWidget(self.make_markers_button)
-        layout.addLayout(row)
+        layout.addWidget(row)
         return box
 
     def _build_presets_box(self) -> QtWidgets.QGroupBox:
@@ -273,7 +273,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.presets_list.setMinimumHeight(100)
         self.presets_list.itemSelectionChanged.connect(self._sync_preset_buttons)
         layout.addWidget(self.presets_list)
-        row = FlowLayout()
+        row = FlowBox()
         self.create_preset_button = self._button("Create from Selection...", "Save the selected guides as a user preset in the "
                                                  "project's presets folder. It writes one file and nothing else.",
                                                  self._create_preset)
@@ -283,7 +283,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.delete_preset_button = self._button("Delete", "Delete a user preset", self._delete_preset)
         for button in (self.create_preset_button, self.load_preset_button, self.rename_preset_button, self.delete_preset_button):
             row.addWidget(button)
-        layout.addLayout(row)
+        layout.addWidget(row)
         return box
 
     # ---- reading the model -----------------------------------------------------------------

@@ -16,7 +16,7 @@ import bmaya.maya.rigpanel
 import bmaya.maya_ui.driver_picker
 import bmaya.maya_ui.publishedload
 from bmaya.maya_ui import host, theme
-from bmaya.maya_ui.widgets import CollapsibleSection, FlowLayout
+from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox
 
 OBJECT_NAME = "bmayaRigPanel"
 EMPTY_TEXT = "There is no RigModules rig in the scene."
@@ -99,15 +99,15 @@ class RigPanel(QtWidgets.QWidget):
         self.loader = bmaya.maya_ui.publishedload.PublishedLoader(session.published)
         self.rig_section.content_layout.addWidget(self.loader)
 
-        select_row = FlowLayout()
+        select_row = FlowBox()
         select_row.addWidget(self._button("select_all", "All", self.session.select_all, "Select every control of the rig"))
         select_row.addWidget(self._button("select_mirrors", "Mirror", self.session.select_mirrors,
                                           "Select the controls on the other side of the selected ones", "mirror"))
-        self.select_section.content_layout.addLayout(select_row)
-        self.groups_layout = FlowLayout()
-        self.select_section.content_layout.addLayout(self.groups_layout)
+        self.select_section.content_layout.addWidget(select_row)
+        self.groups_layout = FlowBox()
+        self.select_section.content_layout.addWidget(self.groups_layout)
 
-        pose = FlowLayout()
+        pose = FlowBox()
         commands = (
             ("zero", "Zero", self.session.zero, "Set the selected controls, or the whole rig, to rest", ""),
             ("mirror_left_to_right", "Mirror L>R", lambda: self.session.mirror(True), "Copy the left pose to the right", "mirror"),
@@ -118,10 +118,10 @@ class RigPanel(QtWidgets.QWidget):
         )
         for name, text, command, tip, icon in commands:
             pose.addWidget(self._button(name, text, command, tip, icon))
-        self.pose_section.content_layout.addLayout(pose)
+        self.pose_section.content_layout.addWidget(pose)
 
         self.space_label = QtWidgets.QLabel()
-        self.space_layout = FlowLayout()
+        self.space_layout = FlowBox()
         self.space_key = QtWidgets.QCheckBox("Key")
         self.space_key.setToolTip("Key the control on the previous frame and on this one, so the animation holds "
                                   "the old space up to the switch")
@@ -138,7 +138,7 @@ class RigPanel(QtWidgets.QWidget):
         driver_row.addWidget(self.remove_driver_button)
         self.space_section.content_layout.addWidget(self.space_label)
         self.space_section.content_layout.addWidget(self.driver_label)
-        self.space_section.content_layout.addLayout(self.space_layout)
+        self.space_section.content_layout.addWidget(self.space_layout)
         self.space_section.content_layout.addLayout(self.weight_layout)
         self.space_section.content_layout.addLayout(driver_row)
         self.space_section.content_layout.addWidget(self.space_key)
@@ -149,7 +149,7 @@ class RigPanel(QtWidgets.QWidget):
         self.limb_key = QtWidgets.QCheckBox("Key")
         self.limb_key.setToolTip("Key the limb's controls on the previous frame and on this one, so the animation "
                                  "holds the old mode up to the switch")
-        limb_row = FlowLayout()
+        limb_row = FlowBox()
         self.limb_buttons: dict[str, QtWidgets.QPushButton] = {}
         for mode in bmaya.maya.rigpanel.IK_FK_BLENDS:
             button = QtWidgets.QPushButton(mode)
@@ -159,7 +159,7 @@ class RigPanel(QtWidgets.QWidget):
             limb_row.addWidget(button)
             self.limb_buttons[mode] = button
         self.limb_section.content_layout.addWidget(self.limb_label)
-        self.limb_section.content_layout.addLayout(limb_row)
+        self.limb_section.content_layout.addWidget(limb_row)
         self.limb_section.content_layout.addWidget(self.limb_key)
 
         self.rig_combo.currentIndexChanged.connect(self._on_rig_picked)

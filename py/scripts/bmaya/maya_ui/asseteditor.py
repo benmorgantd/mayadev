@@ -22,7 +22,7 @@ import bmaya.maya_ui.publishedload
 from bmaya.core.fieldset import FieldState
 from bmaya.maya_ui import host, theme
 from bmaya.maya_ui.assetwidgets import ICON_SIZE, AssetPicker, FileStatusTable, MixedFieldForm, OwnerCombo
-from bmaya.maya_ui.widgets import FlowLayout, ListModel, menu_action, scroll_page
+from bmaya.maya_ui.widgets import FlowBox, ListModel, menu_action, scroll_page
 
 OBJECT_NAME = "bmayaAssetEditor"
 FILES_TAB = "Files"
@@ -95,7 +95,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.picker = AssetPicker()
         self.picker.asset_picked.connect(lambda asset_id: self.run(lambda: self.session.set_asset(asset_id)))
         header.addWidget(self.picker)
-        top = FlowLayout()
+        top = FlowBox()
         self.use_rig_button = QtWidgets.QPushButton("Use Active Rig")
         self.use_rig_button.setToolTip("Work on the asset of the active rig")
         self.use_rig_button.clicked.connect(lambda: self.run(self.session.use_active_rig))
@@ -117,10 +117,10 @@ class AssetEditor(QtWidgets.QWidget):
         self.refresh_button.setToolTip("Read the asset list, the files and the scene again")
         self.refresh_button.clicked.connect(lambda: self.run(self.session.refresh))
         top.addWidget(self.refresh_button)
-        header.addLayout(top)
+        header.addWidget(top)
 
         # A label and its combo travel together, so a narrow window wraps them instead of squeezing the combos.
-        owners = FlowLayout()
+        owners = FlowBox()
         self.skeleton_combo, self.rig_combo, self.look_combo = OwnerCombo(), OwnerCombo(), OwnerCombo()
         for label, combo, set_owner in (("Skeleton", self.skeleton_combo, self.session.context.set_skeleton),
                                         ("Rig", self.rig_combo, self.session.context.set_rig),
@@ -132,7 +132,7 @@ class AssetEditor(QtWidgets.QWidget):
             pair_layout.addWidget(combo)
             owners.addWidget(pair)
             combo.owner_picked.connect(lambda name, set_owner=set_owner: self.run(lambda: set_owner(name)))
-        header.addLayout(owners)
+        header.addWidget(owners)
         return header
 
     def _build_files_tab(self) -> QtWidgets.QWidget:
@@ -238,7 +238,7 @@ class AssetEditor(QtWidgets.QWidget):
         v_expander = QtWidgets.QSpacerItem(0, 1, QtWidgets.QSizePolicy.Minimum, QtWidgets.QSizePolicy.Expanding)
         layout.addItem(v_expander)
 
-        row = FlowLayout()
+        row = FlowBox()
         self.remove_markup_button = QtWidgets.QPushButton("Remove Markup")
         self.remove_markup_button.setToolTip("Remove the markup of the selected joints")
         self.remove_markup_button.clicked.connect(lambda: self.run(self.session.markup.remove))
@@ -250,7 +250,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.twist_button.clicked.connect(lambda: self.run(self.session.markup.add_twist_joints))
         for button in (self.remove_markup_button, self.mirror_joints_button, self.twist_button):
             row.addWidget(button)
-        layout.addLayout(row)
+        layout.addWidget(row)
 
         self.add_box = QtWidgets.QGroupBox("Joints without markup")
         add_layout = QtWidgets.QVBoxLayout(self.add_box)
@@ -311,7 +311,7 @@ class AssetEditor(QtWidgets.QWidget):
             form.field_edited.connect(self._edit_shape)
             layout.addWidget(form)
 
-        row = FlowLayout()
+        row = FlowBox()
         self.mirror_buttons: dict[str, QtWidgets.QPushButton] = {}
         for key, text, left_to_right in (("left_to_right", "Mirror L>R", True), ("right_to_left", "Mirror R>L", False)):
             button = QtWidgets.QPushButton(text)
@@ -340,7 +340,7 @@ class AssetEditor(QtWidgets.QWidget):
         row.addWidget(self.select_module_button)
         row.addWidget(self.save_shapes_button)
         row.addWidget(self.load_shapes_button)
-        layout.addLayout(row)
+        layout.addWidget(row)
         layout.addStretch(1)
         return tab
 
@@ -369,7 +369,7 @@ class AssetEditor(QtWidgets.QWidget):
         form.addRow("Start at", self.naming_start_spin)
         layout.addLayout(form)
 
-        row = FlowLayout()
+        row = FlowBox()
         self.rename_button = QtWidgets.QPushButton("Rename")
         self.rename_button.setToolTip("Rename the selected joints, controls, modules, constraints and meshes, in selection order")
         self.rename_button.clicked.connect(lambda: self.run(self._rename))
@@ -379,7 +379,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.naming_mirror_button.clicked.connect(lambda: self.run(self.session.naming.mirror))
         row.addWidget(self.rename_button)
         row.addWidget(self.naming_mirror_button)
-        layout.addLayout(row)
+        layout.addWidget(row)
         layout.addStretch(1)
         return tab
 
