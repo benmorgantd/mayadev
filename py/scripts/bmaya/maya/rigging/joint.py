@@ -202,23 +202,26 @@ def add_twist_joints(start_joint, end_joint, joint_count=3):
 
 
 def orient_to_world(joints):
-
-    worldLoc = cmds.group(empty=True, name="worldSpace")
-
-    # orient joints to world
+    """Turns each joint so its axes are the world's, by writing its joint orient. Its translate, rotate and scale values stay as they
+    are (nothing is frozen), and its children keep their world transforms."""
     for jnt in joints:
-        children = cmds.listRelatives(jnt, children=True)
-
+        children = cmds.listRelatives(jnt, children=True, type="transform")
         if children:
             cmds.parent(children, world=True)
 
-        cmds.delete(cmds.orientConstraint(worldLoc, jnt, maintainOffset=False))
-        cmds.makeIdentity(jnt, apply=True, rotate=True)
+        # World rotation is rotate * jointOrient * the parent's rotation, so the joint orient that makes it the identity is the
+        # inverse of the first and last.
+        rotate = om.MEulerRotation(*(math.radians(v) for v in cmds.getAttr(jnt + ".rotate")[0]), cmds.getAttr(jnt + ".rotateOrder"))
+        parents = cmds.listRelatives(jnt, parent=True)
+        parent_rotation = om.MMatrix()
+        if parents:
+            parent_world = om.MMatrix(cmds.xform(parents[0], query=True, worldSpace=True, matrix=True))
+            parent_rotation = om.MTransformationMatrix(parent_world).asRotateMatrix()
+        joint_orient = om.MTransformationMatrix(rotate.asMatrix().inverse() * parent_rotation.inverse()).rotation()
+        cmds.setAttr(jnt + ".jointOrient", *(math.degrees(v) for v in (joint_orient.x, joint_orient.y, joint_orient.z)))
 
         if children:
             cmds.parent(children, jnt, absolute=True)
-
-    cmds.delete(worldLoc)
 
 
 def orient_to_mesh(joints, mesh):

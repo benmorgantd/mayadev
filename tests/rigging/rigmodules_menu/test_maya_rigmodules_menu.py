@@ -617,6 +617,29 @@ class MenuScripts(unittest.TestCase):
         for value in rotation:
             self.assertAlmostEqual(value, 0, places=3)
 
+    def test_orient_to_world_keeps_the_local_values_and_the_children_in_place(self):
+        cmds = self.cmds
+        cmds.select(clear=True)
+        group = cmds.group(empty=True, name="orient_keep_grp")
+        cmds.rotate(10, 20, 30, group)
+        cmds.select(clear=True)
+        joint = cmds.joint(name="orient_keep_jnt", position=(1, 2, 3))
+        child = cmds.joint(name="orient_keep_child_jnt", position=(2, 4, 3))
+        cmds.parent(joint, group)
+        cmds.setAttr(joint + ".rotate", 5, -15, 25)
+        cmds.setAttr(joint + ".jointOrient", 30, 40, 50)
+        cmds.setAttr(joint + ".scale", 1.5, 1.5, 1.5)
+        before = {name: cmds.getAttr(f"{joint}.{name}")[0] for name in ("translate", "rotate", "scale")}
+        child_world = cmds.xform(child, query=True, worldSpace=True, matrix=True)
+        self.run_bmaya_tool("bmaya.joints.orient_to_world", [joint])
+        for value in cmds.xform(joint, query=True, worldSpace=True, rotation=True):
+            self.assertAlmostEqual(value, 0, places=3)
+        for name, value in before.items():
+            for actual, expected in zip(cmds.getAttr(f"{joint}.{name}")[0], value):
+                self.assertAlmostEqual(actual, expected, places=4, msg=name)
+        for actual, expected in zip(cmds.xform(child, query=True, worldSpace=True, matrix=True), child_world):
+            self.assertAlmostEqual(actual, expected, places=3)
+
     def test_orient_to_mesh_passes_the_joints_and_the_last_selected_mesh(self):
         import bmaya.maya.rigging.joint
         cmds = self.cmds
