@@ -243,6 +243,7 @@ Markers are points that follow a joint, such as a RigModules ReverseFoot's six p
 |---|---|---|
 | Select All Controls | active rig | Selects every control in the rig (`cmds.getRigControls`) |
 | Select Mirror Controls | controls | Selects the controls on the other side instead (`cmds.getRigMirrorControl`) |
+| Select Module Controls | controls | Selects every control of the modules of the selected controls, from each rig's module control sets. Also a button on the Asset Editor's Shapes tab |
 
 #### pose
 

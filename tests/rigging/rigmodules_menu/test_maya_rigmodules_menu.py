@@ -70,7 +70,7 @@ class MenuLayout(unittest.TestCase):
     def test_every_tool_is_in_the_menu_once(self):
         ids = [item.tool for item in _layout().tool_items()]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 57)
+        self.assertEqual(len(ids), 58)
 
     def test_the_markers_submenu(self):
         # RigModules D73: make a foot's six markers, mirror them, and save and load the asset's markers file.
@@ -269,6 +269,17 @@ class MenuScripts(unittest.TestCase):
     def test_select_mirror_controls(self):
         self.run_tool("Select Mirror Controls", [self.left])
         self.assertEqual(self.selected(), [self.right.lstrip(":")])
+
+    def test_select_module_controls_selects_every_control_of_the_selected_modules(self):
+        self.run_tool("Select Module Controls", [self.left])
+        selected = self.selected()
+        self.assertIn(self.left.lstrip(":"), selected)
+        self.assertGreaterEqual(len(selected), 1)
+        self.assertNotIn(self.right.lstrip(":"), selected)   # the Right module is another module
+
+    def test_select_module_controls_needs_rig_controls(self):
+        with self.assertRaisesRegex(RuntimeError, "controls set"):
+            self.run_tool("Select Module Controls", self.joints[0])
 
     def test_mirror_shapes_both_directions(self):
         cmds = self.cmds

@@ -14,6 +14,7 @@ from PySide6 import QtCore, QtWidgets
 
 import bmaya.core.asset.guidepresets
 import bmaya.maya.guidesmodel
+from bmaya.maya_ui.widgets import FlowLayout
 
 SOURCE_LABELS = {bmaya.core.asset.guidepresets.SHIPPED: "shipped", bmaya.core.asset.guidepresets.USER: "user"}
 TREE_COLUMNS = ("Guide", "Kind", "Side", "Joints", "Warnings")
@@ -77,6 +78,7 @@ class AddGuideDialog(QtWidgets.QDialog):
     def __init__(self, parent: QtWidgets.QWidget, guides: list[dict], selected: list[str]) -> None:
         super().__init__(parent)
         self.setWindowTitle("Add Guide")
+        self.setMinimumWidth(380)
         form = QtWidgets.QFormLayout(self)
         self.kind_combo = QtWidgets.QComboBox()
         self.kind_combo.addItems(KINDS)
@@ -165,6 +167,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self._status = status
         self.setWidgetResizable(True)
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.setMinimumWidth(0)
         # A scroll area paints its viewport in the lighter "base" colour, so the tab would not match the others: the theme
         # paints these three transparent by name, so the tab's own background shows through.
         self.setObjectName("transparentScroll")
@@ -209,8 +212,8 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.tree.setMinimumHeight(160)
         self.tree.itemSelectionChanged.connect(self._on_rows_picked)
         layout.addWidget(self.tree)
-        row = QtWidgets.QHBoxLayout()
-        self.add_button = self._button("Add Guide...", "Make a new guide: pick its type, side and joint count",
+        row = FlowLayout()
+        self.add_button =self._button("Add Guide...", "Make a new guide: pick its type, side and joint count",
                                        self._add_guide)
         self.duplicate_button = self._button("Duplicate", "Duplicate each selected guide, with its children",
                                              self.model.duplicate_selected)
@@ -253,7 +256,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.remove_unguided_check.setChecked(False)
         self.remove_unguided_check.setToolTip("Off by default: a joint made by hand is left alone.")
         layout.addWidget(self.remove_unguided_check)
-        row = QtWidgets.QHBoxLayout()
+        row = FlowLayout()
         self.make_skeleton_button = self._button("Make Skeleton...", "Shows what the guides would create, move and change, then "
                                                  "asks before making it", self._make_skeleton)
         self.make_markers_button = self._button("Make Markers", "Make the markers the marker guides describe, on the skeleton",
@@ -270,7 +273,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.presets_list.setMinimumHeight(100)
         self.presets_list.itemSelectionChanged.connect(self._sync_preset_buttons)
         layout.addWidget(self.presets_list)
-        row = QtWidgets.QHBoxLayout()
+        row = FlowLayout()
         self.create_preset_button = self._button("Create from Selection...", "Save the selected guides as a user preset in the "
                                                  "project's presets folder. It writes one file and nothing else.",
                                                  self._create_preset)

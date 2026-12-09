@@ -237,6 +237,11 @@
                     "type": "tool",
                     "tool": "rigmodules.control.select_mirror",
                     "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.control.select_module",
+                    "enabled": true
                 }
             ]
         },

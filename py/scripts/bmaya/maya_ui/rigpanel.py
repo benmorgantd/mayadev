@@ -16,11 +16,10 @@ import bmaya.maya.rigpanel
 import bmaya.maya_ui.driver_picker
 import bmaya.maya_ui.publishedload
 from bmaya.maya_ui import host, theme
-from bmaya.maya_ui.widgets import CollapsibleSection
+from bmaya.maya_ui.widgets import CollapsibleSection, FlowLayout
 
 OBJECT_NAME = "bmayaRigPanel"
 EMPTY_TEXT = "There is no RigModules rig in the scene."
-GROUP_COLUMNS = 3
 SLIDER_STEPS = 100   # a weight slider moves in hundredths
 ADD_MODIFIERS = QtCore.Qt.KeyboardModifier.ControlModifier | QtCore.Qt.KeyboardModifier.ShiftModifier
 
@@ -84,6 +83,8 @@ class RigPanel(QtWidgets.QWidget):
         header = QtWidgets.QHBoxLayout()
         self.rig_label = QtWidgets.QLabel()
         self.rig_combo = QtWidgets.QComboBox()
+        self.rig_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.rig_combo.setMinimumContentsLength(12)
         header.addWidget(self.rig_label, 1)
         header.addWidget(self.rig_combo, 1)
         header.addWidget(self._button("refresh", "Refresh", self.session.refresh, "Read the scene's rigs again"))
@@ -98,15 +99,15 @@ class RigPanel(QtWidgets.QWidget):
         self.loader = bmaya.maya_ui.publishedload.PublishedLoader(session.published)
         self.rig_section.content_layout.addWidget(self.loader)
 
-        select_row = QtWidgets.QHBoxLayout()
+        select_row = FlowLayout()
         select_row.addWidget(self._button("select_all", "All", self.session.select_all, "Select every control of the rig"))
         select_row.addWidget(self._button("select_mirrors", "Mirror", self.session.select_mirrors,
                                           "Select the controls on the other side of the selected ones", "mirror"))
         self.select_section.content_layout.addLayout(select_row)
-        self.groups_layout = QtWidgets.QGridLayout()
+        self.groups_layout = FlowLayout()
         self.select_section.content_layout.addLayout(self.groups_layout)
 
-        pose = QtWidgets.QGridLayout()
+        pose = FlowLayout()
         commands = (
             ("zero", "Zero", self.session.zero, "Set the selected controls, or the whole rig, to rest", ""),
             ("mirror_left_to_right", "Mirror L>R", lambda: self.session.mirror(True), "Copy the left pose to the right", "mirror"),
@@ -115,12 +116,12 @@ class RigPanel(QtWidgets.QWidget):
             ("key_rig", "Key", self.session.key_rig, "Key every control of the rig", "key"),
             ("key_modules", "Key Module", self.session.key_modules, "Key the modules of the selected controls", "module"),
         )
-        for index, (name, text, command, tip, icon) in enumerate(commands):
-            pose.addWidget(self._button(name, text, command, tip, icon), index // 3, index % 3)
+        for name, text, command, tip, icon in commands:
+            pose.addWidget(self._button(name, text, command, tip, icon))
         self.pose_section.content_layout.addLayout(pose)
 
         self.space_label = QtWidgets.QLabel()
-        self.space_layout = QtWidgets.QGridLayout()
+        self.space_layout = FlowLayout()
         self.space_key = QtWidgets.QCheckBox("Key")
         self.space_key.setToolTip("Key the control on the previous frame and on this one, so the animation holds "
                                   "the old space up to the switch")
@@ -148,7 +149,7 @@ class RigPanel(QtWidgets.QWidget):
         self.limb_key = QtWidgets.QCheckBox("Key")
         self.limb_key.setToolTip("Key the limb's controls on the previous frame and on this one, so the animation "
                                  "holds the old mode up to the switch")
-        limb_row = QtWidgets.QHBoxLayout()
+        limb_row = FlowLayout()
         self.limb_buttons: dict[str, QtWidgets.QPushButton] = {}
         for mode in bmaya.maya.rigpanel.IK_FK_BLENDS:
             button = QtWidgets.QPushButton(mode)
@@ -219,7 +220,7 @@ class RigPanel(QtWidgets.QWidget):
             button.setToolTip(f"{group.module_type}, {group.side}, {len(group.controls)} control(s). "
                               "Ctrl or Shift adds to the selection.")
             button.clicked.connect(lambda checked=False, group=group: self._on_group_clicked(group))
-            self.groups_layout.addWidget(button, index // GROUP_COLUMNS, index % GROUP_COLUMNS)
+            self.groups_layout.addWidget(button)
             self.group_buttons.append(button)
 
         has_rig = session.rig is not None
@@ -267,7 +268,7 @@ class RigPanel(QtWidgets.QWidget):
             button.setCheckable(True)
             button.setChecked(index == space.current)
             button.clicked.connect(lambda checked=False, label=label: self._on_space_clicked(label))
-            self.space_layout.addWidget(button, index // GROUP_COLUMNS, index % GROUP_COLUMNS)
+            self.space_layout.addWidget(button)
             self.space_buttons.append(button)
 
     def reload_limb(self) -> None:

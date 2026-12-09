@@ -206,6 +206,18 @@
             "enabled": true
         },
         {
+            "id": "rigmodules.control.select_module",
+            "name": "Select Module Controls",
+            "short_name": "Sel Module",
+            "call": {
+                "module": "bmaya.maya.posetools",
+                "function": "select_module_controls_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
             "id": "rigmodules.shapes.mirror_left_to_right",
             "name": "Mirror Shapes Left to Right",
             "short_name": "Shapes L>R",

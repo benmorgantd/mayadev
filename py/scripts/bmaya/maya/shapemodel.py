@@ -16,6 +16,7 @@ import maya.cmds as cmds
 import rigmodules.query
 
 import bmaya.core.observable
+import bmaya.maya.posetools
 from bmaya.core import shapemath
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
 
@@ -195,6 +196,10 @@ class ShapeModel:
             cmds.undoInfo(closeChunk=True)
         self.refresh()
         return changed
+
+    def select_module_controls(self) -> list[str]:
+        """Selects every control of the modules of the selected controls. Returns the controls selected."""
+        return bmaya.maya.posetools.select_module_controls(self.controls)
 
     def _on_selection_changed(self) -> None:
         if self.active:

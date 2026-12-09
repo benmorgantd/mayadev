@@ -22,7 +22,7 @@ import bmaya.maya_ui.publishedload
 from bmaya.core.fieldset import FieldState
 from bmaya.maya_ui import host, theme
 from bmaya.maya_ui.assetwidgets import ICON_SIZE, AssetPicker, FileStatusTable, MixedFieldForm, OwnerCombo
-from bmaya.maya_ui.widgets import ListModel, menu_action
+from bmaya.maya_ui.widgets import FlowLayout, ListModel, menu_action, scroll_page
 
 OBJECT_NAME = "bmayaAssetEditor"
 FILES_TAB = "Files"
@@ -64,11 +64,12 @@ class AssetEditor(QtWidgets.QWidget):
 
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self._build_files_tab(), FILES_TAB)
-        self.markup_tab = self._build_markup_tab()
+        # Each page scrolls, so a dock shorter or narrower than a page keeps every field at its size hint.
+        self.markup_tab = scroll_page(self._build_markup_tab())
         self.tabs.addTab(self.markup_tab, MARKUP_TAB)
-        self.shapes_tab = self._build_shapes_tab()
+        self.shapes_tab = scroll_page(self._build_shapes_tab())
         self.tabs.addTab(self.shapes_tab, SHAPES_TAB)
-        self.naming_tab = self._build_naming_tab()
+        self.naming_tab = scroll_page(self._build_naming_tab())
         self.tabs.addTab(self.naming_tab, NAMING_TAB)
         self.guides_tab = bmaya.maya_ui.guidespanel.GuidesPanel(self.session.guides, self.run, self.status_label_text)
         self.tabs.addTab(self.guides_tab, GUIDES_TAB)
@@ -91,10 +92,10 @@ class AssetEditor(QtWidgets.QWidget):
 
     def _build_header(self) -> QtWidgets.QLayout:
         header = QtWidgets.QVBoxLayout()
-        top = QtWidgets.QHBoxLayout()
         self.picker = AssetPicker()
         self.picker.asset_picked.connect(lambda asset_id: self.run(lambda: self.session.set_asset(asset_id)))
-        top.addWidget(self.picker, 1)
+        header.addWidget(self.picker)
+        top = FlowLayout()
         self.use_rig_button = QtWidgets.QPushButton("Use Active Rig")
         self.use_rig_button.setToolTip("Work on the asset of the active rig")
         self.use_rig_button.clicked.connect(lambda: self.run(self.session.use_active_rig))
@@ -118,13 +119,18 @@ class AssetEditor(QtWidgets.QWidget):
         top.addWidget(self.refresh_button)
         header.addLayout(top)
 
-        owners = QtWidgets.QHBoxLayout()
+        # A label and its combo travel together, so a narrow window wraps them instead of squeezing the combos.
+        owners = FlowLayout()
         self.skeleton_combo, self.rig_combo, self.look_combo = OwnerCombo(), OwnerCombo(), OwnerCombo()
         for label, combo, set_owner in (("Skeleton", self.skeleton_combo, self.session.context.set_skeleton),
                                         ("Rig", self.rig_combo, self.session.context.set_rig),
                                         ("Look", self.look_combo, self.session.context.set_look)):
-            owners.addWidget(QtWidgets.QLabel(label))
-            owners.addWidget(combo, 1)
+            pair = QtWidgets.QWidget()
+            pair_layout = QtWidgets.QHBoxLayout(pair)
+            pair_layout.setContentsMargins(0, 0, 0, 0)
+            pair_layout.addWidget(QtWidgets.QLabel(label))
+            pair_layout.addWidget(combo)
+            owners.addWidget(pair)
             combo.owner_picked.connect(lambda name, set_owner=set_owner: self.run(lambda: set_owner(name)))
         header.addLayout(owners)
         return header
@@ -232,7 +238,7 @@ class AssetEditor(QtWidgets.QWidget):
         v_expander = QtWidgets.QSpacerItem(0, 1, QtWidgets.QSizePolicy.Minimum, QtWidgets.QSizePolicy.Expanding)
         layout.addItem(v_expander)
 
-        row = QtWidgets.QHBoxLayout()
+        row = FlowLayout()
         self.remove_markup_button = QtWidgets.QPushButton("Remove Markup")
         self.remove_markup_button.setToolTip("Remove the markup of the selected joints")
         self.remove_markup_button.clicked.connect(lambda: self.run(self.session.markup.remove))
@@ -277,6 +283,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.controls_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.controls_table.verticalHeader().setVisible(False)
         self.controls_table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+        self.controls_table.setMinimumHeight(140)   # the page scrolls, so the table keeps a few rows
         layout.addWidget(self.controls_table, 1)
         return tab
 
@@ -304,7 +311,7 @@ class AssetEditor(QtWidgets.QWidget):
             form.field_edited.connect(self._edit_shape)
             layout.addWidget(form)
 
-        row = QtWidgets.QHBoxLayout()
+        row = FlowLayout()
         self.mirror_buttons: dict[str, QtWidgets.QPushButton] = {}
         for key, text, left_to_right in (("left_to_right", "Mirror L>R", True), ("right_to_left", "Mirror R>L", False)):
             button = QtWidgets.QPushButton(text)
@@ -326,6 +333,11 @@ class AssetEditor(QtWidgets.QWidget):
         self.load_shapes_button.setAccessibleName("Load Shapes")
         self.load_shapes_button.setToolTip("Load the rig's control shapes from the asset")
         self.load_shapes_button.clicked.connect(lambda: self.run(lambda: self.session.files.load("shapes")))
+        self.select_module_button = QtWidgets.QPushButton("Select Module Controls")
+        self.select_module_button.setIcon(theme.icon("module"))
+        self.select_module_button.setToolTip("Select every control of the modules of the selected controls")
+        self.select_module_button.clicked.connect(lambda: self.run(self.session.shapes.select_module_controls))
+        row.addWidget(self.select_module_button)
         row.addWidget(self.save_shapes_button)
         row.addWidget(self.load_shapes_button)
         layout.addLayout(row)
@@ -341,6 +353,7 @@ class AssetEditor(QtWidgets.QWidget):
         layout.addWidget(self.naming_summary)
 
         form = QtWidgets.QFormLayout()
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
         self.naming_base_edit = QtWidgets.QLineEdit()
         self.naming_base_edit.setPlaceholderText("upperArm")
         self.naming_base_edit.setToolTip("The name root: a lowercase letter, then letters and digits (upperArm, spine1).")
@@ -356,7 +369,7 @@ class AssetEditor(QtWidgets.QWidget):
         form.addRow("Start at", self.naming_start_spin)
         layout.addLayout(form)
 
-        row = QtWidgets.QHBoxLayout()
+        row = FlowLayout()
         self.rename_button = QtWidgets.QPushButton("Rename")
         self.rename_button.setToolTip("Rename the selected joints, controls, modules, constraints and meshes, in selection order")
         self.rename_button.clicked.connect(lambda: self.run(self._rename))
@@ -500,6 +513,7 @@ class AssetEditor(QtWidgets.QWidget):
         has_controls = bool(shapes.controls)
         self.appearance_form.setEnabled(has_controls)
         self.transform_form.setEnabled(has_controls)
+        self.select_module_button.setEnabled(has_controls)
         row = next((row for row in self.session.files.rows if row.key == "shapes"), None)
         for button, blocked, default in ((self.save_shapes_button, row.save_blocked if row else "No asset.",
                                           "Save the rig's control shapes to the asset"),

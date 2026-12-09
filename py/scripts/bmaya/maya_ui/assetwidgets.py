@@ -18,6 +18,8 @@ FILE, NAME, STATUS, VERSIONS, SAVE, LOAD = range(6)
 ICON_SIZE = 32   # the Save and Load buttons show only an icon, so it fills the button
 MIN_TABLE_HEIGHT = 120   # the file table never shrinks below a few rows, whatever else the tab holds
 MIN_COLUMN_WIDTH = 60
+MIN_FIELD_CHARS = 12   # a drop-down in a form shows this many characters at least
+MIN_FIELD_WIDTH = 90   # and a number field this many pixels
 COLUMNS = ("File", "Name", "Status", "Versions", "", "")
 
 
@@ -73,6 +75,9 @@ class OwnerCombo(QtWidgets.QComboBox):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
+        # Wide enough for a typical name whatever the list holds, so an empty one is not a sliver.
+        self.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(14)
         self.activated.connect(lambda index: self.owner_picked.emit(self.itemText(index)))
 
     def set_names(self, names: list[str], current: str | None, empty_text: str) -> None:
@@ -240,8 +245,14 @@ class MixedFieldForm(QtWidgets.QWidget):
         self._shown: dict[str, object] = {}   # the value each field was last set to, to tell an edit from a refill
         layout = QtWidgets.QFormLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)   # a narrow window puts the label over the field
         for spec in specs:
             editor = self._make_editor(spec)
+            if isinstance(editor, QtWidgets.QComboBox):
+                editor.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                editor.setMinimumContentsLength(MIN_FIELD_CHARS)
+            elif isinstance(editor, QtWidgets.QLineEdit):
+                editor.setMinimumWidth(MIN_FIELD_WIDTH)
             editor.setToolTip(spec.tip)
             self.editors[spec.name] = editor
             layout.addRow(spec.label, editor)

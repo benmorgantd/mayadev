@@ -15,6 +15,7 @@ import tempfile
 import maya.cmds as cmds
 import rigmodules.pose
 import rigmodules.query
+import rigmodules.selection
 
 import bmaya.core.log
 import bmaya.maya.activerig
@@ -169,6 +170,32 @@ def select_mirror_controls_interactive() -> None:
     if not controls:
         raise RuntimeError("Select rig controls.")
     cmds.select([cmds.getRigMirrorControl(control) for control in controls], replace=True)
+
+
+def select_module_controls(controls: list[str]) -> list[str]:
+    """Selects every control of the modules the given controls belong to, using each rig's module control sets (the set
+    markup has no side, and names the module without its namespace). Returns what it selected. Raises RuntimeError when no
+    control is a rig control or its module has no controls set."""
+    members: list[str] = []
+    for node in controls:
+        control = rigmodules.query.find_control(node)
+        info = rigmodules.query.find_rig_info(node) if control else None
+        if control is None or info is None:
+            continue
+        module = control.module.rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+        module_set = rigmodules.selection.find_set(info.rig_root, "controls", side=None, module=module)
+        for member in (cmds.sets(module_set, query=True) or []) if module_set else []:
+            if member not in members:
+                members.append(member)
+    if not members:
+        raise RuntimeError("Select rig controls whose modules have a controls set.")
+    cmds.select(members, replace=True)
+    return members
+
+
+def select_module_controls_interactive() -> None:
+    """Selects all the controls of the modules of the selected controls."""
+    select_module_controls(cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE))
 
 
 def key_all_controls_interactive() -> None:

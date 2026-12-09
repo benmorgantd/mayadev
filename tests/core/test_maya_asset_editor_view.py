@@ -168,6 +168,7 @@ class FakeShapes:
     def set_active(self, active): self.active.append(active)
     def set_field(self, name, value, mode="set"): self._record("set_field", name, value, mode)
     def mirror(self, left_to_right, fallback_rig_root=None): self._record("mirror", left_to_right, fallback_rig_root)
+    def select_module_controls(self): self._record("select_module_controls")
 
 
 class FakeNaming:
@@ -1202,6 +1203,31 @@ class EditorView(unittest.TestCase):
         window.mirror_buttons["right_to_left"].click()
         self.assertEqual(session.shapes.calls, [("mirror", True, "hero:rigRootModule1"),
                                                 ("mirror", False, "hero:rigRootModule1")])
+
+    def test_select_module_controls_is_on_the_shapes_tab(self):
+        session = FakeSession(self.root)
+        window = self.window(session)
+        self.assertTrue(window.select_module_button.isEnabled())
+        window.select_module_button.click()
+        self.assertEqual(session.shapes.calls, [("select_module_controls",)])
+        session.shapes.controls = []
+        session.shapes.changed.emit()
+        self.assertFalse(window.select_module_button.isEnabled())
+
+    def test_every_tab_scrolls_and_a_narrow_window_keeps_the_fields_at_their_hints(self):
+        from PySide6 import QtWidgets
+        window = self.window()
+        for tab in (window.markup_tab, window.shapes_tab, window.naming_tab):
+            self.assertIsInstance(tab, QtWidgets.QScrollArea)
+            self.assertTrue(tab.widgetResizable())
+        window.resize(260, 500)
+        window.show()
+        _APP.processEvents()
+        for combo in (window.skeleton_combo, window.rig_combo, window.look_combo):
+            self.assertGreaterEqual(combo.width(), combo.minimumSizeHint().width())
+        for editor in window.appearance_form.editors.values():
+            self.assertGreaterEqual(editor.width(), editor.minimumSizeHint().width())
+        window.close()
 
     def test_save_and_load_shapes_use_the_files_model_and_say_why_when_blocked(self):
         session = FakeSession(self.root)
