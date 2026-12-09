@@ -14,6 +14,18 @@
             "enabled": true
         },
         {
+            "id": "bmaya.transforms.match_transforms",
+            "name": "Match Transforms",
+            "short_name": "Match",
+            "call": {
+                "module": "bmaya.maya.util.mathUtils",
+                "function": "match_transforms_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
             "id": "bmaya.tools.registry_editor",
             "name": "Tool Registry Editor",
             "short_name": "Tool Registry Editor",

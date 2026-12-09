@@ -155,6 +155,7 @@ Saving in an editor and then running **Reload Menu (dev)** shows the change with
 | (top level) | Tool Registry Editor, Tool Menu Editor | The two editors above |
 | Joints | Create Joint at Center | `joint.create_joint_at_selection_center()` |
 | Joints | Zero Transforms | `joint.zero_transforms_interactive`: `cmds.makeIdentity` on the selection (translate, rotate, scale) |
+| Transforms | Match Transforms | `mathUtils.match_transforms_interactive`: select the objects, then the target, and each object takes the target's world transform. A stand-in for V-snapping to a guide pin or control pivot, which Maya only offers for joints and shapes |
 | Joints | Orient to World, Orient to Mesh | `joint.orient_to_world_interactive` on the selected joints, and `joint.orient_to_mesh_interactive` (the last selection is the mesh) |
 | dev | Reload RigModules (dev), Unload RigModules (dev), Reload Menu (dev) | See [`setup.md`](setup.md#dev-reload). They are in this menu, which has no plugin, so they stay reachable after an unload |
 

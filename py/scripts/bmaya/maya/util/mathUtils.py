@@ -208,6 +208,17 @@ def match_transforms(source, targets, translate=True, rotate=True, scale=True):
             cmds.delete(cmds.scaleConstraint(source, target, mo=0))
 
 
+def match_transforms_interactive():
+    """Moves every selected object to the world transform of the last selected one. Select the objects, then the target."""
+    selection = cmds.ls(selection=True, long=True, type="transform")
+    if len(selection) < 2:
+        raise RuntimeError("Select the objects to move, then the target to match.")
+    matrix = cmds.xform(selection[-1], query=True, worldSpace=True, matrix=True)
+    for node in selection[:-1]:
+        cmds.xform(node, worldSpace=True, matrix=matrix)
+    cmds.select(selection[:-1], replace=True)
+
+
 def get_mmatrix_from_list(matrixList):
     return om.MMatrix(matrixList)
 

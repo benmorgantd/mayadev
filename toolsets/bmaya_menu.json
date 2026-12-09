@@ -40,6 +40,17 @@
         },
         {
             "type": "submenu",
+            "label": "Transforms",
+            "items": [
+                {
+                    "type": "tool",
+                    "tool": "bmaya.transforms.match_transforms",
+                    "enabled": true
+                }
+            ]
+        },
+        {
+            "type": "submenu",
             "label": "dev",
             "items": [
                 {

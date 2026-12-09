@@ -640,6 +640,24 @@ class MenuScripts(unittest.TestCase):
         for actual, expected in zip(cmds.xform(child, query=True, worldSpace=True, matrix=True), child_world):
             self.assertAlmostEqual(actual, expected, places=3)
 
+    def test_match_transforms_moves_the_selection_to_the_last_selected_object(self):
+        cmds = self.cmds
+        target = cmds.group(empty=True, name="match_target_grp")
+        cmds.xform(target, worldSpace=True, translation=(3, 4, 5), rotation=(10, 20, 30))
+        parent = cmds.group(empty=True, name="match_parent_grp")
+        cmds.xform(parent, worldSpace=True, translation=(-2, 0, 1), rotation=(0, 45, 0))
+        mover = cmds.group(empty=True, name="match_mover_grp", parent=parent)
+        self.run_bmaya_tool("bmaya.transforms.match_transforms", [mover, target])
+        expected = cmds.xform(target, query=True, worldSpace=True, matrix=True)
+        for actual, wanted in zip(cmds.xform(mover, query=True, worldSpace=True, matrix=True), expected):
+            self.assertAlmostEqual(actual, wanted, places=4)
+
+    def test_match_transforms_needs_an_object_and_a_target(self):
+        cmds = self.cmds
+        lone = cmds.group(empty=True, name="match_lone_grp")
+        with self.assertRaisesRegex(RuntimeError, "Select the objects to move"):
+            self.run_bmaya_tool("bmaya.transforms.match_transforms", [lone])
+
     def test_orient_to_mesh_passes_the_joints_and_the_last_selected_mesh(self):
         import bmaya.maya.rigging.joint
         cmds = self.cmds
