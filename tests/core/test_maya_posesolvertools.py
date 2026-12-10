@@ -1,0 +1,218 @@
+"""bmaya.maya.posesolvertools with maya.cmds replaced: how a tool picks its solver and pose, what it asks, and which command
+it calls with which flags. Runs in mayapy without the RigModules plugin (the plugin-backed checks are in
+tests/rigging/rigmodules_menu). Run with run.bat."""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+
+import bmaya.core.prompts  # noqa: E402
+import bmaya.maya.posesolvertools as tools  # noqa: E402
+
+L = "|hero:armPose_00_L_CON"
+R = "|hero:armPose_00_R_CON"
+
+
+def report(*pose_names):
+    return json.dumps({"name": "x", "mode": "matrix", "drivers": ["a.start"], "targets": ["b.start"], "status": "",
+                       "weights": {name: 0.0 for name in pose_names},
+                       "poses": {"version": 1, "poses": [{"name": name} for name in pose_names]}})
+
+
+class SolverTools(unittest.TestCase):
+
+    def setUp(self):
+        patcher = mock.patch.object(tools, "cmds")
+        self.cmds = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.selection = []
+        self.scene = {"rigPoseSolver": [L, R], "rigRemap": []}
+        self.cmds.ls.side_effect = self.ls
+        self.cmds.getRigPoseSolver.return_value = report("wave")
+        patcher = mock.patch.object(tools.bmaya.maya.activerig, "get_active_rig",
+                                    return_value=mock.Mock(namespace="hero"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.temp = tempfile.mkdtemp(prefix="bmaya_posesolver_")
+        self.addCleanup(shutil.rmtree, self.temp, True)
+
+    def ls(self, *args, **kwargs):
+        if kwargs.get("selection"):
+            return [node for node in self.selection if node in self.scene.get(kwargs.get("type"), [])]
+        if args:   # a full name looked up: the opposite solver
+            return [node for node in self.scene["rigPoseSolver"] if node.lstrip("|") == args[0]]
+        return list(self.scene.get(kwargs.get("type"), []))
+
+    def prompter(self, *answers):
+        return bmaya.core.prompts.ScriptedPrompter(answers)
+
+    def test_the_selected_solver_is_the_one_acted_on_without_a_question(self):
+        self.selection = [R]
+        prompter = self.prompter()
+        self.assertEqual(tools.pick_solver("t", prompter), R)
+        self.assertEqual(prompter.asked, [])
+
+    def test_the_only_solver_of_the_rig_is_used_without_a_question(self):
+        self.scene["rigPoseSolver"] = [L]
+        prompter = self.prompter()
+        self.assertEqual(tools.pick_solver("t", prompter), L)
+        self.assertEqual(prompter.asked, [])
+
+    def test_several_solvers_ask_with_short_names_and_none_chosen_is_a_cancel(self):
+        prompter = self.prompter("hero:armPose_00_R_CON")
+        self.assertEqual(tools.pick_solver("t", prompter), R)
+        self.assertEqual(prompter.asked[0].options, ("hero:armPose_00_L_CON", "hero:armPose_00_R_CON"))
+        self.assertIsNone(tools.pick_solver("t", self.prompter(None)))
+
+    def test_no_solver_is_an_error(self):
+        self.scene["rigPoseSolver"] = []
+        with self.assertRaisesRegex(RuntimeError, "No pose solver"):
+            tools.pick_solver("t", self.prompter())
+
+    def test_the_opposite_solver_swaps_the_side_in_the_name(self):
+        self.assertEqual(tools.get_opposite_solver(L), R)
+        self.assertEqual(tools.get_opposite_solver(R), L)
+        self.assertIsNone(tools.get_opposite_solver("|hero:spineFix_00_M_CON"))
+        self.scene["rigPoseSolver"] = [L]
+        self.assertIsNone(tools.get_opposite_solver(L))
+
+    def test_a_free_pose_name_counts_up(self):
+        self.cmds.getRigPoseSolver.return_value = report("pose", "pose1")
+        self.assertEqual(tools.get_free_pose_name(L), "pose2")
+        self.cmds.getRigPoseSolver.return_value = report()
+        self.assertEqual(tools.get_free_pose_name(L), "pose")
+
+    def test_add_pose_asks_for_a_name_and_adds_an_empty_slot(self):
+        self.selection = [L]
+        self.cmds.getRigPoseSolver.return_value = report()
+        self.cmds.setRigPose.return_value = "wave"
+        self.assertEqual(tools.add_pose_interactive(False, self.prompter("wave")), "wave")
+        self.cmds.setRigPose.assert_called_once_with(L, pose="wave", capture=False)
+
+    def test_capture_pose_offers_the_existing_poses_and_a_new_one(self):
+        self.selection = [L]
+        self.cmds.setRigPose.return_value = "wave"
+        prompter = self.prompter("wave")
+        tools.add_pose_interactive(True, prompter)
+        self.assertEqual(prompter.asked[0].options, ("wave", tools.NEW_POSE))
+        self.cmds.setRigPose.assert_called_once_with(L, pose="wave", capture=True)
+
+    def test_capture_pose_with_a_new_pose_asks_for_its_name(self):
+        self.selection = [L]
+        self.cmds.setRigPose.return_value = "fresh"
+        tools.add_pose_interactive(True, self.prompter(tools.NEW_POSE, "fresh"))
+        self.cmds.setRigPose.assert_called_once_with(L, pose="fresh", capture=True)
+
+    def test_a_cancelled_name_calls_no_command(self):
+        self.selection = [L]
+        self.assertIsNone(tools.add_pose_interactive(False, self.prompter(None)))
+        self.assertIsNone(tools.rename_pose_interactive(self.prompter(None)))
+        self.assertIsNone(tools.remove_pose_interactive(self.prompter(None)))
+        self.cmds.setRigPose.assert_not_called()
+        self.cmds.renameRigPose.assert_not_called()
+        self.cmds.removeRigPose.assert_not_called()
+
+    def test_rename_and_remove_pass_the_pose_and_the_new_name(self):
+        self.selection = [L]
+        self.cmds.renameRigPose.return_value = "raised"
+        self.assertEqual(tools.rename_pose_interactive(self.prompter("wave", "raised")), "raised")
+        self.cmds.renameRigPose.assert_called_once_with(L, pose="wave", name="raised")
+        self.assertEqual(tools.remove_pose_interactive(self.prompter("wave")), "wave")
+        self.cmds.removeRigPose.assert_called_once_with(L, pose="wave")
+
+    def test_a_solver_without_poses_cannot_have_one_picked(self):
+        self.selection = [L]
+        self.cmds.getRigPoseSolver.return_value = report()
+        with self.assertRaisesRegex(RuntimeError, "has no poses"):
+            tools.remove_pose_interactive(self.prompter())
+
+    def test_mirror_goes_to_the_opposite_solver_without_asking_which(self):
+        self.selection = [L]
+        self.cmds.mirrorRigSolverPose.return_value = "wave"
+        prompter = self.prompter("wave")
+        tools.mirror_pose_to_solver_interactive(prompter)
+        self.cmds.mirrorRigSolverPose.assert_called_once_with(L, pose="wave", toSolver=R)
+        self.assertEqual(len(prompter.asked), 1)
+
+    def test_mirror_asks_for_the_target_when_the_names_do_not_pair(self):
+        spine, other = "|hero:spineFix_00_M_CON", "|hero:chestFix_00_M_CON"
+        self.scene["rigPoseSolver"] = [spine, other]
+        self.selection = [spine]
+        self.cmds.mirrorRigSolverPose.return_value = "wave"
+        prompter = self.prompter("wave", "hero:chestFix_00_M_CON")
+        tools.mirror_pose_to_solver_interactive(prompter)
+        self.assertEqual(prompter.asked[1].options, ("hero:chestFix_00_M_CON",))
+        self.cmds.mirrorRigSolverPose.assert_called_once_with(spine, pose="wave", toSolver="hero:chestFix_00_M_CON")
+
+    def test_show_and_hide_use_the_selected_solvers_namespace_else_the_active_rigs(self):
+        self.cmds.showRigPoseSolvers.return_value = ["a", "b"]
+        self.selection = [L]
+        self.assertEqual(tools.show_pose_solvers_interactive(), ["a", "b"])
+        self.cmds.showRigPoseSolvers.assert_called_once_with(namespace="hero")
+        self.selection = []
+        tools.hide_pose_solvers_interactive()
+        self.cmds.hideRigPoseSolvers.assert_called_once_with(namespace="hero")
+
+    def test_show_needs_a_rig(self):
+        with mock.patch.object(tools.bmaya.maya.activerig, "get_active_rig", side_effect=RuntimeError("none")):
+            with self.assertRaisesRegex(RuntimeError, "No RigModules rig"):
+                tools.show_pose_solvers_interactive()
+
+    def test_save_passes_the_chosen_file_with_forward_slashes(self):
+        self.selection = [L]
+        self.cmds.saveRigSolverPoses.side_effect = lambda solver, file: file
+        saved = tools.save_solver_poses_interactive(self.prompter("C:\\assets\\arm.rigposes.json"))
+        self.assertEqual(saved, "C:/assets/arm.rigposes.json")
+        self.cmds.saveRigSolverPoses.assert_called_once_with(L, file="C:/assets/arm.rigposes.json")
+
+    def test_load_warns_when_the_ids_differ(self):
+        self.selection = [L]
+        self.cmds.loadRigSolverPoses.return_value = "idMismatch"
+        with self.assertLogs("bmaya", level="WARNING") as logged:
+            tools.load_solver_poses_interactive(self.prompter("C:/a.rigposes.json"))
+        self.assertIn("idMismatch", logged.output[0])
+
+    def test_print_remap_needs_a_remap_and_prints_the_channels(self):
+        with self.assertRaisesRegex(RuntimeError, "No remap"):
+            tools.print_remap_interactive(self.prompter())
+        self.scene["rigRemap"] = ["|hero:lidRemap_00_M_CON"]
+        self.cmds.getRigRemap.return_value = json.dumps([{"name": "blink"}])
+        self.assertEqual(tools.print_remap_interactive(self.prompter()), [{"name": "blink"}])
+
+    def test_a_solver_list_is_a_bare_list_or_a_templates_poseSolvers(self):
+        entry = {"name": "armPose_00_L_CON"}
+        for data, expected in (([entry], ([entry], False)), ({"rigModules": [], "poseSolvers": [entry]}, ([entry], True))):
+            path = os.path.join(self.temp, "list.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(data, handle)
+            self.assertEqual(tools.read_solver_list(path), expected)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"rigModules": []}, handle)
+        with self.assertRaisesRegex(RuntimeError, "neither"):
+            tools.read_solver_list(path)
+
+    def test_create_pose_solvers_passes_the_template_file_only_for_a_template(self):
+        entry = {"name": "armPose_00_L_CON"}
+        self.cmds.createRigPoseSolvers.return_value = ["hero:armPose_00_L_CON"]
+        bare = os.path.join(self.temp, "bare.json")
+        template = os.path.join(self.temp, "template.json")
+        with open(bare, "w", encoding="utf-8") as handle:
+            json.dump([entry], handle)
+        with open(template, "w", encoding="utf-8") as handle:
+            json.dump({"poseSolvers": [entry]}, handle)
+        tools.create_pose_solvers_interactive(self.prompter(bare))
+        self.cmds.createRigPoseSolvers.assert_called_with(solvers=json.dumps([entry]), namespace="hero")
+        tools.create_pose_solvers_interactive(self.prompter(template))
+        self.cmds.createRigPoseSolvers.assert_called_with(solvers=json.dumps([entry]), namespace="hero",
+                                                          templateFile=template.replace("\\", "/"))
+        self.assertIsNone(tools.create_pose_solvers_interactive(self.prompter(None)))
+
+
+if __name__ == "__main__":
+    unittest.main()

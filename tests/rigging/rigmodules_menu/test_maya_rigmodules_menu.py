@@ -65,12 +65,38 @@ class MenuLayout(unittest.TestCase):
         items = _layout().items
         self.assertEqual([type(i) for i in items], [tool_registry.Submenu] * len(items))
         self.assertEqual([i.label for i in items],
-                         ["panels", "asset", "mesh", "joints", "markers", "weights", "shapes", "control", "pose", "clip"])
+                         ["panels", "asset", "mesh", "joints", "markers", "weights", "shapes", "control", "pose", "pose solvers", "clip"])
 
     def test_every_tool_is_in_the_menu_once(self):
         ids = [item.tool for item in _layout().tool_items()]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 59)
+        self.assertEqual(len(ids), 71)
+
+    def test_the_pose_solvers_submenu_has_a_tool_for_every_solver_command(self):
+        # RigModules D98: authoring, then files, then queries and creation. The Pose Solvers editor window is not here yet:
+        # pose-editor-ui adds its item at the top of this submenu (see the module docstring of bmaya.maya.posesolvertools).
+        submenu = next(item for item in _layout().items if item.label == "pose solvers")
+        groups, current = [], []
+        for item in submenu.items:
+            if isinstance(item, tool_registry.Separator):
+                groups.append(current)
+                current = []
+            else:
+                current.append(item.tool.split(".")[-1])
+        groups.append(current)
+        self.assertEqual(groups, [["add_pose", "capture_pose", "remove_pose", "rename_pose", "mirror_solver_pose", "show", "hide"],
+                                  ["save_poses", "load_poses"],
+                                  ["print_solver", "print_remap", "create_solvers"]])
+
+    def test_the_pose_solver_tools_call_the_commands_the_tools_module_wraps(self):
+        tools = _registry().tools
+        calls = {tool_id: (tool.call.function, tool.call.kwargs) for tool_id, tool in tools.items()
+                 if tool_id.startswith("rigmodules.pose_solver.")}
+        self.assertEqual(len(calls), 12)
+        self.assertEqual(calls["rigmodules.pose_solver.add_pose"], ("add_pose_interactive", {"capture": False}))
+        self.assertEqual(calls["rigmodules.pose_solver.capture_pose"], ("add_pose_interactive", {"capture": True}))
+        for tool_id in calls:
+            self.assertEqual(tools[tool_id].call.module, "bmaya.maya.posesolvertools", tool_id)
 
     def test_the_markers_submenu(self):
         # RigModules D73: make a foot's six markers, mirror them, and save and load the asset's markers file.
@@ -696,6 +722,131 @@ class MenuScripts(unittest.TestCase):
                                   ("bmaya.dev.unload_rigmodules", bmaya.maya.devreload.unload_rigmodules),
                                   ("bmaya.dev.reload_menu", bmaya.maya_ui.menus.reload_menus)):
             self.assertIs(tool_registry.resolve_call(registry.tools[tool_id].call), function)
+
+    # ---- the pose solvers submenu (RigModules D98) ----------------------------------------------------
+
+    SOLVER = "hero:armPose_00_L_CON"
+
+    def build_with_solvers(self):
+        """Rebuilds the rig with a mirrored pose solver: the arm's start follows the spine's end, and armPose_00_L_CON has
+        its _R_ twin. Returns the Left solver. Rotating the spine control moves the driver."""
+        template = dict(TEMPLATE, poseSolvers=[{"name": "armPose_00_L_CON", "mirror": True, "kernel": "linear",
+                                                "targets": ["arm_00_L_MOD.start"], "drivers": [{"source": "spine_00_M_MOD.end"}]}])
+        self.cmds.file(new=True, force=True)
+        path = os.path.join(self.temp, "solver_template.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(template, handle)
+        self.cmds.createRigFromTemplate(*self.make_skeleton(), template=path.replace("\\", "/"), asset="shooter\\hero", namespace="hero")
+        self.spine = self.cmds.getRigControls("hero:rigRootModule1", side="Center")[0]
+        return self.SOLVER
+
+    def pose_names(self, solver):
+        return [pose["name"] for pose in json.loads(self.cmds.getRigPoseSolver(solver))["poses"]["poses"]]
+
+    def test_add_rename_and_remove_a_pose_on_the_selected_solver(self):
+        solver = self.build_with_solvers()
+        with self.answers("wave"):
+            self.run_tool("Add Pose...", [solver])
+        self.assertEqual(self.pose_names(solver), ["wave"])
+        with self.answers("wave", "raised"):
+            self.run_tool("Rename Pose...", [solver])
+        self.assertEqual(self.pose_names(solver), ["raised"])
+        with self.answers("raised"):
+            self.run_tool("Remove Pose...", [solver])
+        self.assertEqual(self.pose_names(solver), [])
+
+    def test_without_a_selection_the_tools_ask_which_of_the_rigs_solvers(self):
+        self.build_with_solvers()
+        with self.answers("hero:armPose_00_R_CON", "wave") as asked:
+            self.run_tool("Add Pose...", None)
+        self.assertEqual(asked.asked[0].options, ("hero:armPose_00_L_CON", "hero:armPose_00_R_CON"))
+        self.assertEqual(self.pose_names("hero:armPose_00_R_CON"), ["wave"])
+
+    def test_capture_pose_reads_the_posed_drivers_into_an_existing_pose(self):
+        solver = self.build_with_solvers()
+        with self.answers("wave"):
+            self.run_tool("Add Pose...", [solver])
+        self.cmds.setAttr(self.spine + ".rotateZ", 40)
+        with self.answers("wave"):
+            self.run_tool("Capture Pose...", [solver])
+        pose = json.loads(self.cmds.getRigPoseSolver(solver))["poses"]["poses"][0]
+        self.assertEqual(pose["name"], "wave")
+        self.assertEqual(list(pose["drivers"]), ["spine_00_M_MOD.end"])
+
+    def test_capture_pose_while_the_drivers_are_at_rest_is_the_commands_error(self):
+        solver = self.build_with_solvers()
+        with self.answers("wave"):
+            with self.assertRaisesRegex(RuntimeError, "at rest"):
+                self.run_tool("Capture Pose...", [solver])
+
+    def test_mirror_solver_pose_copies_the_pose_to_the_opposite_side_solver(self):
+        solver = self.build_with_solvers()
+        with self.answers("wave"):
+            self.run_tool("Add Pose...", [solver])
+        self.cmds.setAttr(self.spine + ".rotateZ", 40)
+        with self.answers("wave"):
+            self.run_tool("Capture Pose...", [solver])
+        with self.answers("wave"):
+            self.run_tool("Mirror Solver Pose...", [solver])
+        self.assertEqual(self.pose_names("hero:armPose_00_R_CON"), ["wave"])
+
+    def test_show_and_hide_pose_solvers_make_and_remove_the_ghosts(self):
+        solver = self.build_with_solvers()
+        self.run_tool("Show Pose Solvers", [solver])
+        self.assertTrue(self.cmds.ls("hero:*_ghost"))
+        self.run_tool("Hide Pose Solvers", None)   # no selection: the active rig's namespace
+        self.assertFalse(self.cmds.ls("hero:*_ghost"))
+
+    def test_save_and_load_solver_poses_through_the_file_dialog(self):
+        solver = self.build_with_solvers()
+        path = os.path.join(self.temp, "arm.rigposes.json").replace("\\", "/")
+        with self.answers("wave"):
+            self.run_tool("Add Pose...", [solver])
+        with self.answers(path):
+            self.run_tool("Save Solver Poses...", [solver])
+        self.assertTrue(os.path.isfile(path))
+        with self.answers("wave"):
+            self.run_tool("Remove Pose...", [solver])
+        self.assertEqual(self.pose_names(solver), [])
+        with self.answers(path):
+            self.run_tool("Load Solver Poses...", [solver])
+        self.assertEqual(self.pose_names(solver), ["wave"])
+
+    def test_print_pose_solver_reports_the_solver_through_the_log(self):
+        solver = self.build_with_solvers()
+        with self.assertLogs("bmaya", level="INFO") as logged:   # not stdout: a GUI session routes the log to Maya
+            self.run_tool("Print Pose Solver", [solver])
+        self.assertIn("armPose_00_L_CON", logged.output[0])
+        self.assertIn("spine_00_M_MOD.end", logged.output[0])
+
+    def test_print_remap_needs_a_remap_in_the_scene(self):
+        with self.assertRaisesRegex(RuntimeError, "No remap"):
+            self.run_tool("Print Remap", None)
+
+    def test_create_pose_solvers_builds_them_from_a_template_file(self):
+        entry = {"name": "armPose_00_L_CON", "kernel": "linear", "targets": ["arm_00_L_MOD.start"],
+                 "drivers": [{"source": "spine_00_M_MOD.end"}]}
+        path = os.path.join(self.temp, "solvers.json").replace("\\", "/")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(dict(TEMPLATE, poseSolvers=[entry]), handle)
+        with self.answers(path):
+            self.run_tool("Create Pose Solvers...", None)
+        self.assertEqual(self.cmds.ls("hero:armPose_00_L_CON", type="rigPoseSolver"), ["hero:armPose_00_L_CON"])
+
+    def test_the_pose_solver_tools_need_a_solver_in_the_scene(self):
+        for name in ("Add Pose...", "Remove Pose...", "Print Pose Solver", "Save Solver Poses..."):
+            with self.subTest(name):
+                with self.assertRaisesRegex(RuntimeError, "No pose solver"):
+                    self.run_tool(name, None)
+
+    def test_cancelled_pose_solver_dialogs_do_nothing(self):
+        solver = self.build_with_solvers()
+        with self.answers(None, None, None):
+            self.run_tool("Add Pose...", [solver])
+            self.run_tool("Save Solver Poses...", [solver])
+            self.run_tool("Load Solver Poses...", [solver])
+        self.assertEqual(self.pose_names(solver), [])
+        self.assertFalse([name for name in os.listdir(self.temp) if name.endswith(".rigposes.json")])
 
     def test_cancelled_file_dialog_does_nothing(self):
         with self.answers(None):

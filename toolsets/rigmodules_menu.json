@@ -318,6 +318,78 @@
         },
         {
             "type": "submenu",
+            "label": "pose solvers",
+            "items": [
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.add_pose",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.capture_pose",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.remove_pose",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.rename_pose",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.mirror_solver_pose",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.show",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.hide",
+                    "enabled": true
+                },
+                {
+                    "type": "separator"
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.save_poses",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.load_poses",
+                    "enabled": true
+                },
+                {
+                    "type": "separator"
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.print_solver",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.print_remap",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.create_solvers",
+                    "enabled": true
+                }
+            ]
+        },
+        {
+            "type": "submenu",
             "label": "clip",
             "items": [
                 {
