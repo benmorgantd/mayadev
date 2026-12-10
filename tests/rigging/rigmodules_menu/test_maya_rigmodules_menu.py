@@ -814,11 +814,10 @@ class MenuScripts(unittest.TestCase):
 
     def test_print_pose_solver_reports_the_solver_through_the_log(self):
         solver = self.build_with_solvers()
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with self.assertLogs("bmaya", level="INFO") as logged:   # not stdout: a GUI session routes the log to Maya
             self.run_tool("Print Pose Solver", [solver])
-        self.assertIn("armPose_00_L_CON", out.getvalue())
-        self.assertIn("spine_00_M_MOD.end", out.getvalue())
+        self.assertIn("armPose_00_L_CON", logged.output[0])
+        self.assertIn("spine_00_M_MOD.end", logged.output[0])
 
     def test_print_remap_needs_a_remap_in_the_scene(self):
         with self.assertRaisesRegex(RuntimeError, "No remap"):
