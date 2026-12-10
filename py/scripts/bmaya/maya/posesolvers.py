@@ -9,8 +9,10 @@ import maya.cmds as cmds
 import rigmodules.query
 
 import bmaya.core.asset
+import bmaya.core.driver_catalog
 import bmaya.core.posesolvers
 import bmaya.maya.activerig
+import bmaya.maya.posesolvertools
 
 
 def active_namespace() -> str | None:
@@ -33,9 +35,42 @@ def poses_folder(namespace: str) -> str:
     return ""
 
 
+def read_rig_choices(namespace: str) -> bmaya.core.posesolvers.RigChoices:
+    """What the New Solver pickers offer for the rig in a namespace. Sockets are the candidate drivers
+    (`getRigConstraintCandidates`) that are not controls, asked of one control per module so each module's sockets show
+    from another module; child plugs come from the module types (RigModules has no query for them); channels are every
+    control's channels. A part that cannot be read is left out: the dialog's pickers are editable."""
+    rigs = rigmodules.query.get_rigs(namespace)
+    if not rigs:
+        return bmaya.core.posesolvers.RigChoices()
+    controls = rigmodules.query.get_rig_controls(rigs[0].rig_root)
+    leaf = bmaya.core.driver_catalog.leaf_name
+    first_of_module: dict[str, object] = {}
+    for control in controls:
+        first_of_module.setdefault(control.module, control)
+    candidate_ids: set[str] = set()
+    for control in first_of_module.values():
+        try:
+            candidate_ids.update(candidate.id for candidate in rigmodules.query.get_constraint_candidates(control.node))
+        except RuntimeError:
+            continue
+    entries = bmaya.core.driver_catalog.build_entries(namespace, sorted(candidate_ids), controls)
+    sockets = tuple(entry.id for entry in entries if entry.kind == bmaya.core.driver_catalog.KIND_SOCKET)
+    plugs = bmaya.core.posesolvers.child_plug_ids((leaf(control.module), control.module_type) for control in first_of_module.values())
+    channels: list[str] = []
+    try:
+        for node, found in rigmodules.query.get_channels([control.node for control in controls]).items():
+            channels.extend(f"{leaf(node)}.{channel.name}" for channel in found)
+    except RuntimeError:
+        pass
+    return bmaya.core.posesolvers.RigChoices(sockets, tuple(plugs), tuple(channels))
+
+
 def make_session() -> bmaya.core.posesolvers.PoseSolverSession:
     """A session on this Maya. It follows the active rig tracker (a listener is held weakly, so a closed window's
     session is not kept alive by it)."""
-    session = bmaya.core.posesolvers.PoseSolverSession(cmds, active_namespace=active_namespace, poses_folder=poses_folder)
+    session = bmaya.core.posesolvers.PoseSolverSession(cmds, active_namespace=active_namespace, poses_folder=poses_folder,
+                                                        rig_choices=read_rig_choices,
+                                                        create_solvers=bmaya.maya.posesolvertools.create_pose_solvers)
     bmaya.maya.activerig.ActiveRigTracker.changed.connect(session.follow_active_rig)
     return session

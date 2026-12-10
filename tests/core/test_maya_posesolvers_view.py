@@ -6,6 +6,7 @@ timer running only while shown. The real commands, the dock and the draw are che
 Run with tests/core/run.bat (the Maya half), or: mayapy -m unittest discover -s tests/core -p "test_maya_*.py"
 """
 
+import json
 import os
 import sys
 import unittest
@@ -280,6 +281,144 @@ class Ghosts(WindowTest):
         self.window.deleteLater()
         QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete.value)
         self.assertEqual(self.commands.ghosts, [])
+
+
+CHOICES_SOCKETS = ("armFk_00_L_MOD.start", "spine_00_M_MOD.end")
+CHOICES_PLUGS = ("deltoidHelper_00_L_MOD.start", "armFk_00_L_MOD.start")
+CHOICES_CHANNELS = ("armFk_00_L_CTRL.rotateZ",)
+
+
+class NewSolverTest(unittest.TestCase):
+    """The New Solver dialog and the note and clipboard after it, on an empty rig (the case it exists for)."""
+
+    def setUp(self):
+        import bmaya.core.posesolvers as posesolvers
+        import bmaya.maya_ui.posesolvers as view
+        from fake_posesolver_commands import FakeCommands
+        self.view, self.posesolvers = view, posesolvers
+        self.commands = FakeCommands()
+        choices = posesolvers.RigChoices(CHOICES_SOCKETS, CHOICES_PLUGS, CHOICES_CHANNELS)
+        self.session = posesolvers.PoseSolverSession(self.commands, active_namespace=lambda: "hero",
+                                                     rig_choices=lambda namespace: choices)
+        self.window = view.PoseSolversWindow(self.session)
+        self.addCleanup(self.window.deleteLater)
+
+    def fill(self, dialog, name=None, sources=(("armFk_00_L_MOD.start", ""),), targets=("deltoidHelper_00_L_MOD.start",)):
+        for source, space in sources:
+            dialog.source_combo.setCurrentText(source)
+            dialog.space_combo.setCurrentText(space)
+            dialog.add_driver_button.click()
+        for target in targets:
+            dialog.target_combo.setCurrentText(target)
+            dialog.add_target_button.click()
+        if name is not None:
+            dialog.name_edit.setText(name)
+            dialog.name_edit.textEdited.emit(name)
+
+    def test_an_empty_rig_says_so_and_new_solver_is_on(self):
+        self.assertTrue(self.window.empty_label.isVisibleTo(self.window))
+        self.assertTrue(self.window.new_button.isEnabled())
+        self.assertFalse(self.window.note_row.isVisibleTo(self.window))
+
+    def test_no_rig_turns_the_button_off(self):
+        window = self.view.PoseSolversWindow(self.posesolvers.PoseSolverSession(self.commands))
+        self.addCleanup(window.deleteLater)
+        self.assertFalse(window.new_button.isEnabled())
+
+    def test_the_dialog_starts_with_a_valid_default_name_and_the_rigs_pickers(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.name_edit.text(), "poseFix_00_M_CON")
+        self.posesolvers.validate_solver_name(dialog.name_edit.text())
+        self.assertEqual([dialog.source_combo.itemText(i) for i in range(dialog.source_combo.count())], list(CHOICES_SOCKETS))
+        self.assertEqual([dialog.target_combo.itemText(i) for i in range(dialog.target_combo.count())], list(CHOICES_PLUGS))
+        self.assertTrue(dialog.space_combo.isEnabled())
+
+    def test_float_mode_offers_channels_and_no_space(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        dialog.mode_combo.setCurrentText("float")
+        self.assertEqual([dialog.source_combo.itemText(i) for i in range(dialog.source_combo.count())], list(CHOICES_CHANNELS))
+        self.assertFalse(dialog.space_combo.isEnabled())
+
+    def test_the_first_target_suggests_a_name_until_the_user_types_one(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        self.fill(dialog)
+        self.assertEqual(dialog.name_edit.text(), "deltoidHelperFix_00_L_CON")
+        other = self.window.make_new_solver_dialog()
+        self.addCleanup(other.deleteLater)
+        self.fill(other, name="mine_00_M_CON")
+        self.assertEqual(other.name_edit.text(), "mine_00_M_CON")
+
+    def test_a_bad_name_stays_open_with_the_reason_and_calls_nothing(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        self.fill(dialog, name="Shoulder_0_L")
+        dialog.create_button.click()
+        self.assertEqual(dialog.result(), 0)
+        self.assertIn("not a solver name", dialog.error_label.text())
+        self.assertEqual(self.commands.called("createRigPoseSolvers"), [])
+
+    def test_a_missing_target_stays_open(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        self.fill(dialog, targets=())
+        dialog.create_button.click()
+        self.assertIn("target", dialog.error_label.text())
+
+    def test_a_typed_but_not_added_id_counts(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        dialog.source_combo.setCurrentText("armFk_00_L_MOD.start")
+        dialog.target_combo.setCurrentText("deltoidHelper_00_L_MOD.start")
+        dialog.create_button.click()
+        self.assertEqual(dialog.result(), 1)
+
+    def test_creating_makes_the_solver_selects_it_and_shows_the_note(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        self.fill(dialog, sources=(("armFk_00_L_MOD.start", "spine_00_M_MOD.end"),))
+        dialog.create_button.click()
+        self.assertEqual(dialog.result(), 1)
+        self.window.create_solver_from(dialog)
+        (_, flags), = self.commands.called("createRigPoseSolvers")
+        self.assertEqual(flags["namespace"], "hero")
+        self.assertEqual(json.loads(flags["solvers"]), [{"name": "deltoidHelperFix_00_L_CON", "drivers": [
+            {"source": "armFk_00_L_MOD.start", "space": "spine_00_M_MOD.end"}], "targets": ["deltoidHelper_00_L_MOD.start"]}])
+        tree = self.window.solver_tree
+        self.assertEqual([tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())], ["deltoidHelperFix_00_L_CON"])
+        self.assertEqual(self.session.solver.node, "hero:deltoidHelperFix_00_L_CON")
+        self.assertFalse(self.window.empty_label.isVisibleTo(self.window))
+        self.assertTrue(self.window.note_row.isVisibleTo(self.window))
+        self.assertIn("scene only", self.window.note_label.text())
+
+    def test_copy_template_entry_puts_the_exact_json_on_the_clipboard(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        self.fill(dialog)
+        self.window.create_solver_from(dialog)
+        self.window.copy_entry_button.click()
+        text = QtWidgets.QApplication.clipboard().text()
+        self.assertEqual(json.loads(text), self.session.created.entry)
+        self.assertEqual(text, self.session.created.text)
+
+    def test_the_button_opens_the_dialog_and_accepting_creates(self):
+        self.window.new_button.click()
+        dialog = self.window.new_dialog
+        self.addCleanup(dialog.deleteLater)
+        self.fill(dialog)
+        dialog.create_button.click()
+        self.assertEqual(self.session.solver.node, "hero:deltoidHelperFix_00_L_CON")
+
+    def test_a_refusal_from_the_command_goes_to_the_status_line(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        self.fill(dialog)
+        self.commands.fail_with = "bad plug"
+        self.window.create_solver_from(dialog)
+        self.assertEqual(self.window.status_label.text(), "bad plug")
+        self.assertFalse(self.window.note_row.isVisibleTo(self.window))
 
 
 if __name__ == "__main__":

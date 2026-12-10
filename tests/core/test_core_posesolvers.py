@@ -6,6 +6,7 @@ RigModules plugin in Maya (see docs/pose-solvers.md).
 Run with tests/core/run.bat, or: python -m unittest discover -s tests/core -p "test_core_*.py"
 """
 
+import json
 import os
 import sys
 import unittest
@@ -405,6 +406,186 @@ class Ghosts(unittest.TestCase):
     def test_show_with_no_solvers_is_refused(self):
         with self.assertRaises(posesolvers.PoseSolverError):
             posesolvers.PoseSolverSession(FakeCommands()).show_ghosts()
+
+
+class NewSolverEntry(unittest.TestCase):
+    """The entry a New Solver makes and the checks that refuse a bad one before any command is sent."""
+
+    D = posesolvers.DriverSpec
+
+    def build(self, name="shoulderFix_00_L_CON", mode="matrix", drivers=None, targets=("deltoidHelper_00_L_MOD.start",), **kwargs):
+        drivers = [self.D("armFk_00_L_MOD.start", "spine_00_M_MOD.end")] if drivers is None else drivers
+        return posesolvers.build_solver_entry(name, mode, drivers, targets, **kwargs)
+
+    def test_a_matrix_entry_is_the_templates_example_and_leaves_the_default_mode_out(self):
+        self.assertEqual(self.build(), {"name": "shoulderFix_00_L_CON",
+                                        "drivers": [{"source": "armFk_00_L_MOD.start", "space": "spine_00_M_MOD.end"}],
+                                        "targets": ["deltoidHelper_00_L_MOD.start"]})
+
+    def test_a_float_entry_names_its_mode_and_drivers_are_channels(self):
+        entry = self.build(mode="float", drivers=[self.D("armFk_00_L_CTRL.rotateZ")])
+        self.assertEqual(entry, {"name": "shoulderFix_00_L_CON", "mode": "float", "drivers": [{"source": "armFk_00_L_CTRL.rotateZ"}],
+                                 "targets": ["deltoidHelper_00_L_MOD.start"]})
+
+    def test_a_namespace_on_an_id_is_dropped_and_an_empty_space_is_left_out(self):
+        entry = self.build(drivers=[self.D("hero:armFk_00_L_MOD.start", " ")], targets=["hero:deltoidHelper_00_L_MOD.start"])
+        self.assertEqual(entry["drivers"], [{"source": "armFk_00_L_MOD.start"}])
+        self.assertEqual(entry["targets"], ["deltoidHelper_00_L_MOD.start"])
+
+    def test_the_entry_text_is_json_that_reads_back(self):
+        entry = self.build()
+        self.assertEqual(json.loads(posesolvers.entry_text(entry)), entry)
+
+    def test_names_follow_the_naming_convention(self):
+        for good in ("a_00_M_CON", "shoulderFix_00_L_CON", "spine1_07_R_CON", "x_100_M_CON"):
+            self.assertEqual(posesolvers.validate_solver_name(f" {good} "), good)
+        for bad in ("", "Shoulder_00_L_CON", "shoulder_0_L_CON", "shoulder_000_L_CON", "shoulder_00_X_CON", "shoulder_00_L_MOD",
+                    "shoulder_fix_00_L_CON", "shoulder_00_L", "1shoulder_00_L_CON", "shoulderFix_00_L_CON_"):
+            with self.assertRaises(posesolvers.PoseSolverError, msg=bad):
+                posesolvers.validate_solver_name(bad)
+
+    def test_a_taken_name_is_refused(self):
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "already"):
+            self.build(taken_names=["shoulderFix_00_L_CON"])
+
+    def test_the_default_name_is_valid_and_counts_past_taken_ones(self):
+        self.assertEqual(posesolvers.default_solver_name(), "poseFix_00_M_CON")
+        self.assertEqual(posesolvers.default_solver_name(["poseFix_00_M_CON", "poseFix_01_M_CON"]), "poseFix_02_M_CON")
+        posesolvers.validate_solver_name(posesolvers.default_solver_name())
+
+    def test_a_name_is_suggested_from_the_first_target(self):
+        name = posesolvers.suggest_solver_name("deltoidHelper_00_L_MOD.start")
+        self.assertEqual(name, "deltoidHelperFix_00_L_CON")
+        posesolvers.validate_solver_name(name)
+        self.assertEqual(posesolvers.suggest_solver_name("nonsense"), "poseFix_00_M_CON")
+        self.assertEqual(posesolvers.suggest_solver_name("a_00_L_MOD.start", ["aFix_00_L_CON"]), "aFix_01_L_CON")
+
+    def test_a_bad_mode_and_missing_drivers_or_targets_are_refused(self):
+        with self.assertRaises(posesolvers.PoseSolverError):
+            self.build(mode="rbf")
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "driver"):
+            self.build(drivers=[])
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "target"):
+            self.build(targets=[])
+
+    def test_ids_must_have_the_shape_the_template_reads(self):
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "socket"):
+            self.build(drivers=[self.D("armFk.start")])
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "space"):
+            self.build(drivers=[self.D("armFk_00_L_MOD.start", "spine")])
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "child plug"):
+            self.build(targets=["deltoidHelper_00_L_MOD"])
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "channel"):
+            self.build(mode="float", drivers=[self.D("armFk_00_L_MOD.start")])
+
+    def test_a_float_driver_has_no_space(self):
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "space"):
+            self.build(mode="float", drivers=[self.D("armFk_00_L_CTRL.rotateZ", "spine_00_M_MOD.end")])
+
+    def test_a_module_cannot_drive_its_own_child_plug(self):
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "own child plug"):
+            self.build(drivers=[self.D("deltoidHelper_00_L_MOD.end")])
+
+    def test_repeats_and_plugs_another_solver_has_are_refused(self):
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "twice"):
+            self.build(targets=["a_00_L_MOD.start", "a_00_L_MOD.start"])
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "twice"):
+            self.build(drivers=[self.D("armFk_00_L_MOD.start"), self.D("armFk_00_L_MOD.start", "spine_00_M_MOD.end")])
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "another solver"):
+            self.build(taken_targets=["deltoidHelper_00_L_MOD.start"])
+
+    def test_child_plugs_come_from_the_module_types(self):
+        ids = posesolvers.child_plug_ids([("arm_00_L_MOD", "TwoBoneIk"), ("layout_00_M_MOD", "Layout"), ("spine_00_M_MOD", "FkChain")])
+        self.assertEqual(ids, ["arm_00_L_MOD.ik", "arm_00_L_MOD.ikStart", "arm_00_L_MOD.pole", "arm_00_L_MOD.settings",
+                               "arm_00_L_MOD.start", "spine_00_M_MOD.start"])
+
+
+class NewSolverSession(unittest.TestCase):
+    ENTRY = dict(name="deltoidFix_00_L_CON", mode="matrix", drivers=[posesolvers.DriverSpec("armFk_00_L_MOD.start")],
+                 targets=["deltoidHelper_00_L_MOD.start"])
+
+    def test_an_empty_scene_makes_a_solver_on_the_active_rig_and_selects_it(self):
+        commands = FakeCommands()
+        session = posesolvers.PoseSolverSession(commands, active_namespace=lambda: "hero")
+        self.assertIsNone(session.solver)
+        changes = []
+        session.changed.connect(lambda: changes.append(1))
+        created = session.create_solver(**self.ENTRY)
+        self.assertEqual(created.node, "hero:deltoidFix_00_L_CON")
+        self.assertEqual(session.solver.node, created.node)
+        self.assertEqual(session.namespace, "hero")
+        self.assertTrue(changes)
+        (_, flags), = commands.called("createRigPoseSolvers")
+        self.assertEqual(flags["namespace"], "hero")
+        self.assertEqual(json.loads(flags["solvers"]), [created.entry])
+        self.assertIsNone(flags["templateFile"])
+        self.assertEqual(session.created, created)
+
+    def test_it_is_one_undo_chunk_and_redraws_the_ghosts_when_they_show(self):
+        commands = FakeCommands()
+        commands.add_solver(LEFT)
+        session = posesolvers.PoseSolverSession(commands, active_namespace=lambda: "hero")
+        session.show_ghosts()
+        commands.calls.clear()
+        commands.chunks.clear()
+        session.create_solver(**self.ENTRY)
+        self.assertEqual(commands.chunks, [("open", "New solver"), ("close",)])
+        self.assertEqual([call for call, _, _ in commands.calls], ["createRigPoseSolvers", "showRigPoseSolvers"])
+
+    def test_a_shared_create_function_is_used_when_given(self):
+        commands = FakeCommands()
+        seen = []
+
+        def create(solvers, namespace):
+            seen.append((solvers, namespace))
+            return commands.createRigPoseSolvers(solvers=json.dumps(solvers), namespace=namespace)
+
+        session = posesolvers.PoseSolverSession(commands, active_namespace=lambda: "hero", create_solvers=create)
+        session.create_solver(**self.ENTRY)
+        self.assertEqual(seen[0][1], "hero")
+        self.assertEqual(seen[0][0][0]["name"], "deltoidFix_00_L_CON")
+
+    def test_a_bad_entry_sends_nothing(self):
+        commands = FakeCommands()
+        session = posesolvers.PoseSolverSession(commands, active_namespace=lambda: "hero")
+        with self.assertRaises(posesolvers.PoseSolverError):
+            session.create_solver(**{**self.ENTRY, "name": "bad"})
+        self.assertEqual(commands.called("createRigPoseSolvers"), [])
+
+    def test_no_rig_is_refused(self):
+        session = posesolvers.PoseSolverSession(FakeCommands())
+        self.assertIsNone(session.create_namespace())
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "no RigModules rig"):
+            session.create_solver(**self.ENTRY)
+
+    def test_the_rigs_taken_names_and_targets_are_checked_but_another_rigs_are_not(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        self.assertIn("shoulderFix_00_L_CON", session.taken_names())
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "already"):
+            session.create_solver(**{**self.ENTRY, "name": "shoulderFix_00_L_CON"})
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "another solver"):
+            session.create_solver(**{**self.ENTRY, "targets": ["deltoid_00_L_MOD.start"]})
+        commands.add_solver("other2:thing_00_M_CON", targets=["deltoidHelper_00_L_MOD.start"])
+        session.refresh()
+        session.create_solver(**self.ENTRY)   # the other rig has that plug: it is not this rig's
+
+    def test_a_picked_namespace_is_where_it_goes(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        session.select_namespace("other")
+        self.assertEqual(session.create_namespace(), "other")
+
+    def test_the_created_note_goes_when_the_solver_does(self):
+        commands = FakeCommands()
+        session = posesolvers.PoseSolverSession(commands, active_namespace=lambda: "hero")
+        created = session.create_solver(**self.ENTRY)
+        del commands.solvers[created.node]   # an undo
+        session.poll()
+        self.assertIsNone(session.created)
+
+    def test_the_pickers_come_from_the_injected_reader(self):
+        choices = posesolvers.RigChoices(sockets=("a_00_L_MOD.start",))
+        session = posesolvers.PoseSolverSession(FakeCommands(), rig_choices=lambda namespace: choices)
+        self.assertEqual(session.rig_choices("hero"), choices)
 
 
 if __name__ == "__main__":

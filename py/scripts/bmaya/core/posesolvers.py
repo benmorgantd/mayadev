@@ -15,7 +15,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 import bmaya.core.observable
@@ -162,6 +162,160 @@ def parse_solver(node: str, text: str) -> SolverInfo:
                       targets=tuple(_id_of(entry) for entry in data.get("targets") or ()), poses=tuple(poses))
 
 
+# ---- a new solver: the entry for the rig template's poseSolvers list ------------------------------------------
+# RigModules docs/naming.md (the name), docs/templates.md#pose-solvers (the keys) and docs/pose-solver.md. The rules here are
+# the ones the template checks first; the plugin still has the last word (a missing module, a plug that takes no constraint).
+
+MATRIX, FLOAT = "matrix", "float"
+MODES = (MATRIX, FLOAT)
+DEFAULT_SOLVER_BASE, DEFAULT_SOLVER_SIDE = "poseFix", "M"
+_INDEX = r"(?:\d\d|[1-9]\d{2,})"   # at least two digits, no leading zero past two: 00, 07, 100
+_NAME = r"[a-z][A-Za-z0-9]*_" + _INDEX + r"_[LRM]_"
+SOLVER_NAME = re.compile(r"^(?P<base>[a-z][A-Za-z0-9]*)_(?P<index>" + _INDEX + r")_(?P<side>[LRM])_CON$")
+_MODULE_ID = re.compile(r"^(?P<module>" + _NAME + r"MOD)\.(?P<name>[A-Za-z][A-Za-z0-9_]*)$")
+_PLUG_ID = re.compile(r"^(?P<module>" + _NAME + r"MOD)\.(?P<name>[A-Za-z][A-Za-z0-9]*)$")
+_CHANNEL_ID = re.compile(r"^(?P<control>" + _NAME + r"CTRL)\.(?P<name>[A-Za-z][A-Za-z0-9]*)$")
+
+# The child plugs of each module type that has a control, from RigModules docs/modules.md. RigModules has no query that lists a
+# module's child plugs, so this is a table; the picker is editable, so a plug it lacks (a ReverseFoot's) can be typed.
+CHILD_PLUGS_BY_MODULE_TYPE = {
+    "FkChain": ("start",), "FkHierarchy": ("start",), "SingleJoint": ("start",), "Aim": ("target", "up"),
+    "TwoBoneIk": ("start", "ik", "pole", "settings", "ikStart"), "Ribbon": ("start", "end"),
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class DriverSpec:
+    """One driver of a new solver. In matrix mode source is a socket or control id `module.name` and space an optional
+    `module.name` whose frame the motion is measured in. In float mode source is `control.channel` and space is empty."""
+
+    source: str
+    space: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class RigChoices:
+    """What the New Solver pickers offer, read from the active rig: socket ids (matrix drivers and spaces), child plug ids
+    (targets) and control channel ids (float drivers), each `thing.name` with no namespace, as a template writes them."""
+
+    sockets: tuple[str, ...] = ()
+    child_plugs: tuple[str, ...] = ()
+    channels: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class CreatedSolver:
+    """A solver the window made: its node, and the `poseSolvers` entry that would rebuild it from a template."""
+
+    node: str
+    entry: dict
+
+    @property
+    def text(self) -> str:
+        return entry_text(self.entry)
+
+
+def validate_solver_name(name: str, taken: Iterable[str] = ()) -> str:
+    """The solver's name, stripped, when it is `<camelCase>_<##>_<L|R|M>_CON` and not in taken. Raises PoseSolverError."""
+    name = name.strip()
+    if not SOLVER_NAME.match(name):
+        raise PoseSolverError(f"{name or 'The name'!r} is not a solver name: it is <camelCaseName>_<##>_<L|R|M>_CON, "
+                              "such as shoulderFix_00_L_CON (two digit index, a side letter, CON).")
+    if name in set(taken):
+        raise PoseSolverError(f"There is already a solver named {name}.")
+    return name
+
+
+def default_solver_name(taken: Iterable[str] = (), base: str = DEFAULT_SOLVER_BASE, side: str = DEFAULT_SOLVER_SIDE) -> str:
+    """base_00_side_CON, or the first index that taken does not have."""
+    taken = set(taken)
+    index = 0
+    while f"{base}_{index:02d}_{side}_CON" in taken:
+        index += 1
+    return f"{base}_{index:02d}_{side}_CON"
+
+
+def suggest_solver_name(target: str, taken: Iterable[str] = ()) -> str:
+    """A name from a target id: 'deltoidHelper_00_L_MOD.start' suggests deltoidHelperFix_00_L_CON. Anything else gets the default."""
+    match = _PLUG_ID.match(target.strip())
+    if match is None:
+        return default_solver_name(taken)
+    base, _, rest = match.group("module").partition("_")
+    side = rest.split("_")[1]
+    return default_solver_name(taken, f"{base}Fix", side)
+
+
+def module_of(entry_id: str) -> str:
+    """The module or control of an id: 'armFk_00_L_MOD.start' is 'armFk_00_L_MOD'."""
+    return entry_id.rpartition(".")[0]
+
+
+def _check_id(pattern: re.Pattern, value: str, what: str, example: str) -> str:
+    value = value.strip()
+    if ":" in value:
+        value = value.rpartition(":")[2]   # a namespace is not part of a template id
+    if not pattern.match(value):
+        raise PoseSolverError(f"{value or what!r} is not a {what}: write it as {example}.")
+    return value
+
+
+def build_solver_entry(name: str, mode: str, drivers: Sequence[DriverSpec], targets: Sequence[str],
+                       taken_names: Iterable[str] = (), taken_targets: Iterable[str] = ()) -> dict:
+    """The `poseSolvers` entry for a new solver: {name, [mode], drivers, targets}, checked. A matrix solver leaves mode out, as
+    the template's default; no `mirror` (createRigPoseSolvers does not accept it: make both sides). taken_names and
+    taken_targets are what the rig's other solvers already have (a plug is the target of one solver at most). Raises
+    PoseSolverError, naming what to fix, before anything is sent to Maya."""
+    name = validate_solver_name(name, taken_names)
+    if mode not in MODES:
+        raise PoseSolverError(f"The mode is {MATRIX} or {FLOAT}, not {mode!r}.")
+    if not drivers:
+        raise PoseSolverError("Add at least one driver.")
+    if not targets:
+        raise PoseSolverError("Add at least one target.")
+    clean_targets: list[str] = []
+    for target in targets:
+        target = _check_id(_PLUG_ID, target, "child plug", "deltoidHelper_00_L_MOD.start")
+        if target in clean_targets:
+            raise PoseSolverError(f"{target} is a target twice.")
+        if target in set(taken_targets):
+            raise PoseSolverError(f"{target} is already the target of another solver: a plug has one pose solver at most.")
+        clean_targets.append(target)
+    entries: list[dict] = []
+    seen: list[str] = []
+    for driver in drivers:
+        if mode == MATRIX:
+            source = _check_id(_MODULE_ID, driver.source, "socket or control id", "armFk_00_L_MOD.start")
+            record = {"source": source}
+            if driver.space.strip():
+                record["space"] = _check_id(_MODULE_ID, driver.space, "space socket", "spine_00_M_MOD.end")
+            if module_of(source) in {module_of(target) for target in clean_targets}:
+                raise PoseSolverError(f"{source} is on a target's own module: a module cannot drive its own child plug.")
+        else:
+            if driver.space.strip():
+                raise PoseSolverError("A float driver has no space.")
+            record = {"source": _check_id(_CHANNEL_ID, driver.source, "control channel", "armFk_00_L_CTRL.rotateZ")}
+        if record["source"] in seen:
+            raise PoseSolverError(f"{record['source']} is a driver twice.")
+        seen.append(record["source"])
+        entries.append(record)
+    entry: dict = {"name": name}
+    if mode != MATRIX:
+        entry["mode"] = mode
+    entry["drivers"] = entries
+    entry["targets"] = clean_targets
+    return entry
+
+
+def entry_text(entry: dict) -> str:
+    """The entry as JSON text, ready to paste into a template's poseSolvers list."""
+    return json.dumps(entry, indent=2)
+
+
+def child_plug_ids(modules: Iterable[tuple[str, str]]) -> list[str]:
+    """Target ids for (module name, module type) pairs, from CHILD_PLUGS_BY_MODULE_TYPE, sorted. A type it lacks gives none."""
+    return sorted(f"{module}.{plug}" for module, module_type in modules for plug in CHILD_PLUGS_BY_MODULE_TYPE.get(module_type, ()))
+
+
 class PoseSolverSession:
     """The solvers of a scene and the editing of one solver's poses.
 
@@ -177,10 +331,15 @@ class PoseSolverSession:
     """
 
     def __init__(self, commands: Any, *, active_namespace: Callable[[], str | None] = lambda: None,
-                 poses_folder: Callable[[str], str] = lambda namespace: "") -> None:
+                 poses_folder: Callable[[str], str] = lambda namespace: "",
+                 rig_choices: Callable[[str], RigChoices] = lambda namespace: RigChoices(),
+                 create_solvers: Callable[[list[dict], str], list[str]] | None = None) -> None:
         self.commands = commands
         self.active_namespace = active_namespace
         self.poses_folder = poses_folder
+        self.rig_choices = rig_choices
+        self._create_solvers = create_solvers or self._create_with_commands
+        self.created: CreatedSolver | None = None   # the last solver made here, until it is gone
         self.changed = bmaya.core.observable.Event()
         self.weights_changed = bmaya.core.observable.Event()
         self.selection_changed = bmaya.core.observable.Event()   # the selected poses changed, nothing else did
@@ -251,6 +410,8 @@ class PoseSolverSession:
             self.solver = None
         names = {pose.name for pose in self.solver.poses} if self.solver else set()
         self.selected = [name for name in self.selected if name in names]
+        if self.created is not None and self.created.node not in self.nodes:
+            self.created = None   # undone, or the scene changed
         return previous
 
     def poll(self) -> None:
@@ -463,6 +624,56 @@ class PoseSolverSession:
         solver = self._need_solver()
         return self._edit("Load poses", lambda: self.commands.loadRigSolverPoses(solver.node, file=file.replace("\\", "/")),
                           lambda result: [])
+
+    # --- a new solver
+
+    def _create_with_commands(self, solvers: list[dict], namespace: str) -> list[str]:
+        return list(self.commands.createRigPoseSolvers(solvers=json.dumps(solvers), namespace=namespace) or [])
+
+    def create_namespace(self) -> str | None:
+        """The rig a new solver goes on: the one the user picked, else the active rig, else the one shown. None when the
+        scene has no rig."""
+        if self.pinned and self.namespace in self.namespaces:
+            return self.namespace
+        active = self.active_namespace()
+        return active if active is not None else (self.namespace if self.nodes else None)
+
+    def taken_names(self) -> list[str]:
+        """The names of the solvers of the rig a new one goes on, without namespace."""
+        namespace = self.create_namespace()
+        return [split_node(node)[1] for node in self.solvers_of(namespace)] if namespace is not None else []
+
+    def taken_targets(self) -> list[str]:
+        """The target ids of those solvers: a plug is the target of one solver at most."""
+        namespace = self.create_namespace()
+        targets: list[str] = []
+        for node in self.solvers_of(namespace) if namespace is not None else ():
+            try:
+                targets.extend(self._read(node).targets)
+            except RuntimeError:
+                continue
+        return targets
+
+    def build_entry(self, name: str, mode: str, drivers: Sequence[DriverSpec], targets: Sequence[str]) -> dict:
+        """The checked poseSolvers entry for these choices, against this rig's other solvers. Sends nothing."""
+        if self.create_namespace() is None:
+            raise PoseSolverError("There is no RigModules rig in the scene to put a solver on.")
+        return build_solver_entry(name, mode, drivers, targets, self.taken_names(), self.taken_targets())
+
+    def create_solver(self, name: str, mode: str, drivers: Sequence[DriverSpec], targets: Sequence[str]) -> CreatedSolver:
+        """Makes the solver on the rig with createRigPoseSolvers (the same code path as Create Pose Solvers), selects it,
+        and keeps its entry in `created`. It exists in the scene only: a rebuild from the template loses it, so the view
+        offers the entry's text to paste into the template. Not written to any file."""
+        entry = self.build_entry(name, mode, drivers, targets)
+        namespace = self.create_namespace()
+        nodes = self._edit("New solver", lambda: self._create_solvers([entry], namespace))
+        if not nodes:
+            raise PoseSolverError("createRigPoseSolvers returned no solver.")
+        self.created = CreatedSolver(nodes[0], entry)
+        if namespace != self.namespace and namespace in self.namespaces:
+            self.select_namespace(namespace)
+        self.select_solver(nodes[0])   # emits changed, so created is set first
+        return self.created
 
     # --- the display
 

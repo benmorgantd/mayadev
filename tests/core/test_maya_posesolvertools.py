@@ -214,5 +214,47 @@ class SolverTools(unittest.TestCase):
         self.assertIsNone(tools.create_pose_solvers_interactive(self.prompter(None)))
 
 
+    def test_create_pose_solvers_is_the_shared_call(self):
+        self.cmds.createRigPoseSolvers.return_value = ["hero:a_00_M_CON"]
+        entry = {"name": "a_00_M_CON"}
+        self.assertEqual(tools.create_pose_solvers([entry], "hero"), ["hero:a_00_M_CON"])
+        self.cmds.createRigPoseSolvers.assert_called_with(solvers=json.dumps([entry]), namespace="hero")
+
+
+class RigChoices(unittest.TestCase):
+    """read_rig_choices over a stand-in for rigmodules.query: sockets are the candidates that are not controls, asked once
+    per module; child plugs come from the module types; channels from every control."""
+
+    def test_the_pickers_are_read_from_the_rig(self):
+        import bmaya.core.posesolvers as core
+        import bmaya.maya.posesolvers as glue
+
+        def control(node, module, module_type):
+            return mock.Mock(node=node, module=module, module_type=module_type, side="Left", usage="u")
+
+        controls = [control("hero:armFk_00_L_CTRL", "hero:armFk_00_L_MOD", "FkChain"),
+                    control("hero:armFk_01_L_CTRL", "hero:armFk_00_L_MOD", "FkChain"),
+                    control("hero:spine_00_M_CTRL", "hero:spine_00_M_MOD", "TwoBoneIk")]
+        candidates = {"hero:armFk_00_L_CTRL": ["spine_00_M_MOD.end", "spine_00_M_MOD.spine_00_M"],
+                      "hero:spine_00_M_CTRL": ["armFk_00_L_MOD.start"]}
+        query = mock.Mock()
+        query.get_rigs.return_value = [mock.Mock(rig_root="hero:rigRoot")]
+        query.get_rig_controls.return_value = controls
+        query.get_constraint_candidates.side_effect = lambda node: [mock.Mock(id=i) for i in candidates[node]]
+        channel = mock.Mock()
+        channel.name = "rotateZ"
+        query.get_channels.return_value = {"hero:armFk_00_L_CTRL": [channel]}
+        with mock.patch.object(glue.rigmodules, "query", query):
+            choices = glue.read_rig_choices("hero")
+        self.assertEqual(query.get_constraint_candidates.call_count, 2)   # one control per module
+        self.assertEqual(choices.sockets, ("armFk_00_L_MOD.start", "spine_00_M_MOD.end"))
+        self.assertEqual(choices.child_plugs, ("armFk_00_L_MOD.start", "spine_00_M_MOD.ik", "spine_00_M_MOD.ikStart",
+                                               "spine_00_M_MOD.pole", "spine_00_M_MOD.settings", "spine_00_M_MOD.start"))
+        self.assertEqual(choices.channels, ("armFk_00_L_CTRL.rotateZ",))
+        query.get_rigs.return_value = []
+        with mock.patch.object(glue.rigmodules, "query", query):
+            self.assertEqual(glue.read_rig_choices("hero"), core.RigChoices())
+
+
 if __name__ == "__main__":
     unittest.main()

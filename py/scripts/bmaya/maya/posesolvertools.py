@@ -293,6 +293,18 @@ def read_solver_list(path: str) -> tuple[list, bool]:
     raise RuntimeError(f"{path} holds neither a list of pose solvers nor a template with a poseSolvers list.")
 
 
+def create_pose_solvers(solvers: list, namespace: str, template_file: str | None = None) -> list[str]:
+    """Builds pose solvers on the rig in a namespace from poseSolvers entries, with createRigPoseSolvers, and logs them. A
+    template's path lets a relative poseFile resolve from its asset folder. The solvers exist in the scene only: the rig's
+    template is not changed. Shared by Create Pose Solvers and the Pose Solvers window's New Solver. Returns the node names."""
+    kwargs = {"solvers": json.dumps(solvers), "namespace": namespace}
+    if template_file:
+        kwargs["templateFile"] = template_file.replace("\\", "/")
+    made = cmds.createRigPoseSolvers(**kwargs) or []
+    bmaya.core.log.info(f"Created {len(made)} pose solver(s): {', '.join(made)}")
+    return made
+
+
 def create_pose_solvers_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> list[str] | None:
     """Builds pose solvers on the active rig from a JSON file the user picks: a template, or a list of poseSolvers
     entries. A template also gives the command its templateFile, so a relative poseFile resolves from its asset
@@ -304,9 +316,4 @@ def create_pose_solvers_interactive(prompter: bmaya.core.prompts.Prompter | None
     if not path:
         return None
     solvers, is_template = read_solver_list(path)
-    kwargs = {"solvers": json.dumps(solvers), "namespace": namespace}
-    if is_template:
-        kwargs["templateFile"] = path.replace("\\", "/")
-    made = cmds.createRigPoseSolvers(**kwargs) or []
-    bmaya.core.log.info(f"Created {len(made)} pose solver(s): {', '.join(made)}")
-    return made
+    return create_pose_solvers(solvers, namespace, path if is_template else None)

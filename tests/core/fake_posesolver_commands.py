@@ -114,6 +114,16 @@ class FakeCommands:
         self._record("loadRigSolverPoses", node, file=file)
         return "idMismatch" if "other" in file else "ok"
 
+    def createRigPoseSolvers(self, solvers=None, namespace=None, templateFile=None):
+        self._record("createRigPoseSolvers", solvers=solvers, namespace=namespace, templateFile=templateFile)
+        made = []
+        for entry in json.loads(solvers):
+            node = f"{namespace}:{entry['name']}" if namespace else entry["name"]
+            self.add_solver(node, mode=entry.get("mode", "matrix"), status="", drivers=[d["source"] for d in entry["drivers"]],
+                            targets=entry["targets"])
+            made.append(node)
+        return made
+
     def showRigPoseSolvers(self, namespace=None):
         self._record("showRigPoseSolvers", namespace=namespace)
         if namespace not in self.ghosts:

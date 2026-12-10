@@ -41,6 +41,168 @@ def _tree(columns: list[str]) -> QtWidgets.QTreeWidget:
     return tree
 
 
+class NewSolverDialog(QtWidgets.QDialog):
+    """Asks for a new pose solver: its name, mode, drivers and targets. It checks them with the session before it closes, so
+    a bad name or id shows here and nothing reaches Maya. values() is what the session's create_solver takes.
+
+    The pickers list the active rig's sockets, child plugs and control channels, and are editable: an id the rig does not
+    list (RigModules has no query for child plugs, so they come from the module types) can be typed."""
+
+    def __init__(self, session: bmaya.core.posesolvers.PoseSolverSession, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        theme.apply(self)
+        self.setWindowTitle("New Pose Solver")
+        self.setMinimumWidth(460)
+        self.session = session
+        namespace = session.create_namespace()
+        self.choices = session.rig_choices(namespace) if namespace is not None else bmaya.core.posesolvers.RigChoices()
+        self._name_edited = False
+        self.drivers: list[bmaya.core.posesolvers.DriverSpec] = []
+
+        layout = QtWidgets.QVBoxLayout(self)
+        form = QtWidgets.QFormLayout()
+        self.name_edit = QtWidgets.QLineEdit(bmaya.core.posesolvers.default_solver_name(session.taken_names()))
+        self.name_edit.setToolTip("<camelCaseName>_<##>_<L|R|M>_CON, such as shoulderFix_00_L_CON. It names the solver node and its template entry.")
+        self.mode_combo = QtWidgets.QComboBox()
+        self.mode_combo.addItems(list(bmaya.core.posesolvers.MODES))
+        self.mode_combo.setToolTip("matrix: drivers are sockets or controls, measured as motion since rest. float: drivers are control channels.")
+        form.addRow("Name", self.name_edit)
+        form.addRow("Mode", self.mode_combo)
+        layout.addLayout(form)
+
+        layout.addWidget(QtWidgets.QLabel("Drivers"))
+        self.driver_list = QtWidgets.QListWidget()
+        self.driver_list.setMaximumHeight(90)
+        layout.addWidget(self.driver_list)
+        row = QtWidgets.QHBoxLayout()
+        self.source_combo = self._combo("A socket such as armFk_00_L_MOD.start (matrix), or a control channel such as armFk_00_L_CTRL.rotateZ (float).")
+        self.space_combo = self._combo("Optional: a socket whose frame the motion is measured in, such as spine_00_M_MOD.end. Matrix mode only.")
+        self.space_combo.lineEdit().setPlaceholderText("space (optional)")
+        self.add_driver_button = _button("Add driver", "plus", "Add this driver to the solver.")
+        self.remove_driver_button = _button("", "minus", "Remove the selected driver.")
+        row.addWidget(self.source_combo, 2)
+        row.addWidget(self.space_combo, 2)
+        row.addWidget(self.add_driver_button)
+        row.addWidget(self.remove_driver_button)
+        layout.addLayout(row)
+
+        layout.addWidget(QtWidgets.QLabel("Targets"))
+        self.target_list = QtWidgets.QListWidget()
+        self.target_list.setMaximumHeight(90)
+        layout.addWidget(self.target_list)
+        row = QtWidgets.QHBoxLayout()
+        self.target_combo = self._combo("A child plug that gets a fixup, such as deltoidHelper_00_L_MOD.start. A plug has one solver at most.")
+        self.add_target_button = _button("Add target", "plus", "Add this child plug to the solver.")
+        self.remove_target_button = _button("", "minus", "Remove the selected target.")
+        row.addWidget(self.target_combo, 1)
+        row.addWidget(self.add_target_button)
+        row.addWidget(self.remove_target_button)
+        layout.addLayout(row)
+
+        self.error_label = QtWidgets.QLabel()
+        self.error_label.setWordWrap(True)
+        self.error_label.setProperty("error", True)
+        layout.addWidget(self.error_label)
+        self.buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        self.create_button = self.buttons.addButton("Create", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+        self.create_button.setProperty("primary", True)
+        layout.addWidget(self.buttons)
+
+        self.target_combo.addItems(self.choices.child_plugs)
+        self.target_combo.setCurrentIndex(-1)
+        self.name_edit.textEdited.connect(self._on_name_edited)
+        self.mode_combo.currentTextChanged.connect(self._on_mode)
+        self.add_driver_button.clicked.connect(self.add_driver)
+        self.remove_driver_button.clicked.connect(self.remove_driver)
+        self.add_target_button.clicked.connect(self.add_target)
+        self.remove_target_button.clicked.connect(self.remove_target)
+        self.buttons.accepted.connect(self.try_accept)
+        self.buttons.rejected.connect(self.reject)
+        self._on_mode(self.mode_combo.currentText())
+
+    @staticmethod
+    def _combo(tip: str) -> QtWidgets.QComboBox:
+        combo = QtWidgets.QComboBox()
+        combo.setEditable(True)
+        combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+        combo.setToolTip(tip)
+        return combo
+
+    @property
+    def mode(self) -> str:
+        return self.mode_combo.currentText()
+
+    @property
+    def targets(self) -> list[str]:
+        return [self.target_list.item(i).text() for i in range(self.target_list.count())]
+
+    def _on_name_edited(self) -> None:
+        self._name_edited = True
+
+    def _on_mode(self, mode: str) -> None:
+        """Float drivers are control channels with no space, and the driver list of the other mode is dropped."""
+        is_matrix = mode == bmaya.core.posesolvers.MATRIX
+        self.drivers = []
+        self.driver_list.clear()
+        self.source_combo.clear()
+        self.source_combo.addItems(self.choices.sockets if is_matrix else self.choices.channels)
+        self.source_combo.setCurrentIndex(-1)
+        self.space_combo.clear()
+        if is_matrix:
+            self.space_combo.addItems(self.choices.sockets)
+            self.space_combo.setCurrentIndex(-1)
+        self.space_combo.setEnabled(is_matrix)
+
+    def add_driver(self) -> None:
+        source = self.source_combo.currentText().strip()
+        space = self.space_combo.currentText().strip() if self.space_combo.isEnabled() else ""
+        if not source:
+            return
+        self.drivers.append(bmaya.core.posesolvers.DriverSpec(source, space))
+        self.driver_list.addItem(f"{source}   (space {space})" if space else source)
+        self.source_combo.setCurrentIndex(-1)
+        self.source_combo.clearEditText()
+        self.space_combo.setCurrentIndex(-1)
+        self.space_combo.clearEditText()
+
+    def remove_driver(self) -> None:
+        row = self.driver_list.currentRow()
+        if row >= 0:
+            del self.drivers[row]
+            self.driver_list.takeItem(row)
+
+    def add_target(self) -> None:
+        target = self.target_combo.currentText().strip()
+        if not target:
+            return
+        self.target_list.addItem(target)
+        self.target_combo.setCurrentIndex(-1)
+        self.target_combo.clearEditText()
+        if not self._name_edited and self.target_list.count() == 1:
+            self.name_edit.setText(bmaya.core.posesolvers.suggest_solver_name(target, self.session.taken_names()))
+
+    def remove_target(self) -> None:
+        row = self.target_list.currentRow()
+        if row >= 0:
+            self.target_list.takeItem(row)
+
+    def values(self) -> dict:
+        """The arguments of PoseSolverSession.create_solver."""
+        return {"name": self.name_edit.text(), "mode": self.mode, "drivers": list(self.drivers), "targets": self.targets}
+
+    def try_accept(self) -> None:
+        """Closes with the choices when the session accepts them, else shows what is wrong and stays open."""
+        self.add_driver()
+        self.add_target()
+        try:
+            self.session.build_entry(**self.values())
+        except RuntimeError as error:   # PoseSolverError is one
+            self.error_label.setText(str(error))
+            return
+        self.error_label.setText("")
+        self.accept()
+
+
 class PoseSolversWindow(QtWidgets.QWidget):
     """The window over a PoseSolverSession. Errors go to the log and the status line, never to Qt."""
 
@@ -62,13 +224,14 @@ class PoseSolversWindow(QtWidgets.QWidget):
         toolbar = QtWidgets.QHBoxLayout()
         self.namespace_combo = QtWidgets.QComboBox()
         self.namespace_combo.setToolTip("The rig whose pose solvers are listed. It follows the active rig until you pick one.")
+        self.new_button = _button("New solver", "plus", "Make a pose solver on this rig: a name, drivers and targets. It lives in the scene only; Copy template entry gives the JSON to paste into the rig template.")
         self.ghosts_button = _button("Ghosts", "eye", "Show the ghosts and the pose display: move a ghost, then Capture to record it as the fixup. Hidden when the window closes.")
         self.ghosts_button.setCheckable(True)
         self.save_button = _button("Save", "save", "Write the selected solver's poses to a pose file (not undoable).")
         self.load_button = _button("Load", "load", "Replace the selected solver's poses with a pose file's.")
         self.refresh_button = _button("", "rotate", "Read the scene again.")
         toolbar.addWidget(self.namespace_combo, 1)
-        for button in (self.ghosts_button, self.save_button, self.load_button, self.refresh_button):
+        for button in (self.new_button, self.ghosts_button, self.save_button, self.load_button, self.refresh_button):
             toolbar.addWidget(button)
         layout.addLayout(toolbar)
 
@@ -78,7 +241,25 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.solver_tree = _tree(["Solver", "Mode", "Status"])
         self.solver_tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         self.solver_tree.setMinimumHeight(70)
-        splitter.addWidget(self.solver_tree)
+        solver_box = QtWidgets.QWidget()
+        solver_layout = QtWidgets.QVBoxLayout(solver_box)
+        solver_layout.setContentsMargins(0, 0, 0, 0)
+        solver_layout.addWidget(self.solver_tree, 1)
+        self.empty_label = QtWidgets.QLabel("This rig has no pose solvers. New solver makes one.")
+        self.empty_label.setProperty("muted", True)
+        self.empty_label.setWordWrap(True)
+        solver_layout.addWidget(self.empty_label)
+        self.note_row = QtWidgets.QWidget()
+        note_layout = QtWidgets.QHBoxLayout(self.note_row)
+        note_layout.setContentsMargins(0, 0, 0, 0)
+        self.note_label = QtWidgets.QLabel()
+        self.note_label.setWordWrap(True)
+        self.note_label.setProperty("muted", True)
+        self.copy_entry_button = _button("Copy template entry", None, "Put the solver's poseSolvers entry (JSON) on the clipboard, to paste into the rig template.")
+        note_layout.addWidget(self.note_label, 1)
+        note_layout.addWidget(self.copy_entry_button)
+        solver_layout.addWidget(self.note_row)
+        splitter.addWidget(solver_box)
 
         pose_box = QtWidgets.QWidget()
         pose_layout = QtWidgets.QVBoxLayout(pose_box)
@@ -115,7 +296,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         row.addWidget(self.capture_button)
         detail_layout.addLayout(row)
         splitter.addWidget(detail_box)
-        splitter.setSizes([90, 220, 160])
+        splitter.setSizes([110, 220, 160])
 
         self.status_label = QtWidgets.QLabel()
         self.status_label.setProperty("muted", True)
@@ -123,6 +304,8 @@ class PoseSolversWindow(QtWidgets.QWidget):
         layout.addWidget(self.status_label)
 
         self.namespace_combo.activated.connect(self._on_namespace)
+        self.new_button.clicked.connect(self._on_new)
+        self.copy_entry_button.clicked.connect(self._on_copy_entry)
         self.ghosts_button.clicked.connect(self._on_ghosts)
         self.save_button.clicked.connect(self._on_save)
         self.load_button.clicked.connect(self._on_load)
@@ -176,6 +359,13 @@ class PoseSolversWindow(QtWidgets.QWidget):
                     current = item
             if current is not None:
                 self.solver_tree.setCurrentItem(current)
+            self.empty_label.setVisible(self.solver_tree.topLevelItemCount() == 0)
+            self.new_button.setEnabled(session.create_namespace() is not None)
+            created = session.created
+            self.note_row.setVisible(created is not None)
+            if created is not None:
+                self.note_label.setText(f"{bmaya.core.posesolvers.split_node(created.node)[1]} exists in this scene only: a rebuild "
+                                        "from the template loses it. Copy its entry and paste it into the rig template's poseSolvers.")
 
             self.pose_tree.clear()
             self.bars = {}
@@ -302,6 +492,27 @@ class PoseSolversWindow(QtWidgets.QWidget):
     def _on_poses_selected(self) -> None:
         if not self._loading:
             self.session.select_poses(self.selected_names())
+
+    def make_new_solver_dialog(self) -> NewSolverDialog:
+        return NewSolverDialog(self.session, parent=self)
+
+    def _on_new(self) -> None:
+        """Opens the New Solver dialog (not blocking); accepting it makes the solver."""
+        self.new_dialog = self.make_new_solver_dialog()
+        self.new_dialog.accepted.connect(lambda: self.create_solver_from(self.new_dialog))
+        self.new_dialog.open()
+
+    def create_solver_from(self, dialog: NewSolverDialog) -> None:
+        created = self.run(self.session.create_solver, **dialog.values())
+        if created:
+            self.say(f"Created {created.node}. It is in this scene only: copy its template entry to keep it.")
+
+    def _on_copy_entry(self) -> None:
+        created = self.session.created
+        if created is None:
+            return
+        QtWidgets.QApplication.clipboard().setText(created.text)
+        self.say(f"Copied the poseSolvers entry of {created.node} to the clipboard.")
 
     def _on_add(self) -> None:
         name = self.prompter.ask_text("Add Pose", "Name of the new pose (an empty slot: capture it with the rig posed):")
