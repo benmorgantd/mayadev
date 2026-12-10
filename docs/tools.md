@@ -171,6 +171,7 @@ Most tools act on the **active rig**, so nobody selects a rig root ([below](#the
 |---|---|
 | Active Rig Panel | Opens the [active rig panel](#the-active-rig-panel), docked beside the Attribute Editor (`bmaya.maya_ui.rigpanel.show_window`) |
 | Library Browser | Opens the [library browser](#the-library-browser), docked the same way (`bmaya.maya_ui.librarybrowser.show_window`) |
+| Pose Solvers | Opens the [Pose Solvers editor](pose-solvers.md), docked the same way (`bmaya.maya_ui.posesolvers.show_window`): a rig's pose solvers and their poses with live weights, Add, Combo, Rename, Remove, Mirror to, Capture, Go to Pose, ghosts, Save and Load |
 | Asset Editor | Opens the [Asset Editor](#the-asset-editor), docked the same way (`bmaya.maya_ui.asseteditor.show_window`) |
 
 #### asset

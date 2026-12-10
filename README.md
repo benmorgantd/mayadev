@@ -76,6 +76,7 @@ docs/                   these pages
 | [docs/clips.md](docs/clips.md) | FBX clips, bone maps, `animproperties` |
 | [docs/tools.md](docs/tools.md) | Registry, menus, every menu tool, the active rig |
 | [docs/rigmodules.md](docs/rigmodules.md) | What mayadev uses from RigModules |
+| [docs/pose-solvers.md](docs/pose-solvers.md) | The Pose Solvers editor window: layers, design answers, assumed command behaviour |
 | [docs/framework.md](docs/framework.md) | Logger, progress, events, batch, Qt, doc generator |
 | [docs/status.md](docs/status.md) | Code status and known problems |
 | [tests/README.md](tests/README.md) | Running and writing tests |

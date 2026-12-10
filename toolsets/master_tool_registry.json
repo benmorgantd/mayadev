@@ -182,6 +182,18 @@
             "enabled": true
         },
         {
+            "id": "rigmodules.panels.pose_solvers",
+            "name": "Pose Solvers",
+            "short_name": "Pose Solvers",
+            "call": {
+                "module": "bmaya.maya_ui.posesolvers",
+                "function": "show_window",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
             "id": "rigmodules.control.select_all",
             "name": "Select All Controls",
             "short_name": "Sel Ctrls",

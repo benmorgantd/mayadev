@@ -70,7 +70,7 @@ class MenuLayout(unittest.TestCase):
     def test_every_tool_is_in_the_menu_once(self):
         ids = [item.tool for item in _layout().tool_items()]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 58)
+        self.assertEqual(len(ids), 59)
 
     def test_the_markers_submenu(self):
         # RigModules D73: make a foot's six markers, mirror them, and save and load the asset's markers file.

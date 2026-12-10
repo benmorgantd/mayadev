@@ -1,0 +1,411 @@
+"""bmaya.core.posesolvers in plain Python over a fake `cmds`: the solver list and namespaces, the parsed pose kinds, the
+edits and the command each sends, one undo chunk per edit with the ghosts shown again inside it, Go to pose, save and
+load, and the ghosts hidden on close. Whether the real commands accept these calls is not checked here: that needs the
+RigModules plugin in Maya (see docs/pose-solvers.md).
+
+Run with tests/core/run.bat, or: python -m unittest discover -s tests/core -p "test_core_*.py"
+"""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import bmaya.core.posesolvers as posesolvers  # noqa: E402
+from fake_posesolver_commands import FakeCommands  # noqa: E402
+
+LEFT, RIGHT, SPINE = "hero:shoulderFix_00_L_CON", "hero:shoulderFix_00_R_CON", "hero:spineFix_00_M_CON"
+
+
+def scene(**kwargs):
+    commands = FakeCommands()
+    commands.add_solver(LEFT)
+    commands.add_solver(RIGHT)
+    commands.add_solver(SPINE, status="idMismatch")
+    commands.add_solver("other:shoulderFix_00_L_CON")
+    return commands, posesolvers.PoseSolverSession(commands, **kwargs)
+
+
+class Names(unittest.TestCase):
+
+    def test_split_node(self):
+        self.assertEqual(posesolvers.split_node("a:b:c_CON"), ("a:b", "c_CON"))
+        self.assertEqual(posesolvers.split_node("|grp|hero:x_CON"), ("hero", "x_CON"))
+        self.assertEqual(posesolvers.split_node("x_CON"), ("", "x_CON"))
+
+    def test_twin_swaps_the_side_token_and_keeps_the_namespace(self):
+        self.assertEqual(posesolvers.twin_name(LEFT), RIGHT)
+        self.assertEqual(posesolvers.twin_name(RIGHT), LEFT)
+        self.assertEqual(posesolvers.twin_name("shoulderFix_00_R_CON"), "shoulderFix_00_L_CON")
+
+    def test_a_center_solver_has_no_twin(self):
+        self.assertIsNone(posesolvers.twin_name(SPINE))
+
+    def test_format_values(self):
+        self.assertEqual(posesolvers.format_values({"translate": [0, 0.4, 0], "rotate": [0, 10.0, 0]}), "translate 0, 0.4, 0  rotate 0, 10, 0")
+        self.assertEqual(posesolvers.format_values(0.25), "0.25")
+
+
+class Reading(unittest.TestCase):
+
+    def test_kinds_weights_and_status(self):
+        commands = FakeCommands()
+        solver = commands.add_solver(LEFT, status="idMismatch")
+        solver.poses = [{"name": "raise", "drivers": {"d": {"rotate": [0, 0, 90]}}, "controlPose": {"c": {"rotateZ": 90}}},
+                        {"name": "fwd", "drivers": {"d": 1.0}},
+                        {"name": "both", "combo": ["raise", "fwd"], "fixups": {"t": {"translate": [0, 1, 0]}}},
+                        {"name": "slot"}]
+        solver.weights = {"raise": 0.5, "both": 0.25}
+        info = posesolvers.PoseSolverSession(commands).solver
+        self.assertEqual([(p.name, p.kind, p.weight) for p in info.poses],
+                         [("raise", "base", 0.5), ("fwd", "base", 0.0), ("both", "combo", 0.25), ("slot", "undefined", 0.0)])
+        self.assertEqual(info.pose("both").combo, ("raise", "fwd"))
+        self.assertTrue(info.pose("raise").can_go_to)
+        self.assertFalse(info.pose("fwd").can_go_to)
+        self.assertEqual(info.base_poses, ("raise", "fwd"))
+        self.assertEqual((info.mode, info.drivers, info.targets), ("matrix", ("armFk_00_L_MOD.start",), ("deltoid_00_L_MOD.start",)))
+        self.assertTrue(info.has_problem)
+
+    def test_ok_and_empty_status_are_healthy(self):
+        for status in ("ok", ""):
+            commands = FakeCommands()
+            commands.add_solver(LEFT, status=status)
+            self.assertFalse(posesolvers.PoseSolverSession(commands).solver.has_problem)
+
+    def test_bad_json_is_a_solver_error(self):
+        with self.assertRaises(posesolvers.PoseSolverError):
+            posesolvers.parse_solver("x", "not json")
+
+    def test_no_solvers(self):
+        session = posesolvers.PoseSolverSession(FakeCommands())
+        self.assertIsNone(session.solver)
+        self.assertEqual(session.namespaces, [])
+        with self.assertRaises(posesolvers.PoseSolverError):
+            session.add_pose("raise")
+
+
+class Namespaces(unittest.TestCase):
+
+    def test_namespaces_are_those_with_solvers(self):
+        commands, session = scene()
+        self.assertEqual(session.namespaces, ["hero", "other"])
+
+    def test_starts_in_the_active_rigs_namespace(self):
+        commands, session = scene(active_namespace=lambda: "other")
+        self.assertEqual(session.namespace, "other")
+        self.assertEqual(session.solver.node, "other:shoulderFix_00_L_CON")
+
+    def test_an_active_rig_with_no_solvers_falls_back_to_the_first_namespace(self):
+        commands, session = scene(active_namespace=lambda: "nosolvers")
+        self.assertEqual(session.namespace, "hero")
+        self.assertEqual(session.solver.node, LEFT)    # sorted: the L solver is first
+
+    def test_a_chosen_namespace_is_kept_until_the_active_rig_changes(self):
+        active = ["hero"]
+        commands, session = scene(active_namespace=lambda: active[0])
+        session.select_namespace("other")
+        active[0] = "hero"
+        session.poll()
+        self.assertEqual(session.namespace, "other")
+        session.follow_active_rig()
+        self.assertEqual(session.namespace, "hero")
+
+    def test_the_ghosts_follow_a_namespace_change(self):
+        commands, session = scene()
+        session.show_ghosts()
+        session.select_namespace("other")
+        self.assertEqual(commands.ghosts, ["other"])
+
+    def test_the_root_namespace(self):
+        commands = FakeCommands()
+        commands.add_solver("shoulderFix_00_L_CON")
+        commands.add_solver("shoulderFix_00_R_CON")
+        session = posesolvers.PoseSolverSession(commands)
+        self.assertEqual(session.namespace, "")
+        self.assertEqual(session.twin(), "shoulderFix_00_R_CON")
+
+
+class Editing(unittest.TestCase):
+
+    def setUp(self):
+        self.commands, self.session = scene()
+        self.events = []
+        self.session.changed.connect(lambda: self.events.append("changed"))
+
+    def test_add_makes_an_undefined_slot_and_selects_it(self):
+        self.assertEqual(self.session.add_pose("raise90"), "raise90")
+        self.assertEqual(self.commands.called("setRigPose"), [((LEFT,), {"pose": "raise90", "capture": False, "combo": None, "fixups": None, "controlPose": None})])
+        self.assertEqual(self.session.selected, ["raise90"])
+        self.assertEqual(self.session.pose.kind, "undefined")
+        self.assertEqual(self.events, ["changed"])
+
+    def test_capture_sets_the_location_and_the_controls(self):
+        self.session.add_pose("raise90")
+        self.session.capture()
+        self.assertEqual(self.commands.called("setRigPose")[-1][1]["capture"], True)
+        self.assertEqual(self.session.pose.kind, "base")
+        self.assertTrue(self.session.pose.can_go_to)
+
+    def test_capture_of_a_combo_names_its_parents_again(self):
+        for name in ("a", "b"):
+            self.session.add_pose(name)
+            self.session.capture(name)
+        self.session.add_pose("ab", combo=["a", "b"])
+        self.session.capture("ab")
+        self.assertEqual(self.commands.called("setRigPose")[-1][1]["combo"], ["a", "b"])
+
+    def test_add_a_combo_captures_with_its_parents(self):
+        for name in ("a", "b"):
+            self.session.add_pose(name)
+            self.session.capture(name)
+        self.session.add_pose("ab", combo=["a", "b"])
+        flags = self.commands.called("setRigPose")[-1][1]
+        self.assertEqual((flags["capture"], flags["combo"]), (True, ["a", "b"]))
+        self.assertEqual(self.session.pose.kind, "combo")
+
+    def test_combo_rules_are_checked_before_any_command(self):
+        for name in ("a", "b", "c"):
+            self.session.add_pose(name)
+            self.session.capture(name)
+        self.session.add_pose("slot")
+        before = len(self.commands.calls)
+        for combo in (["a"], ["a", "a"], ["a", "slot"], ["a", "nope"], ["a", "b", "c", "a", "b"]):
+            with self.assertRaises(posesolvers.PoseSolverError, msg=combo):
+                self.session.add_pose("bad", combo=combo)
+        self.assertEqual(len(self.commands.calls), before)
+
+    def test_a_combo_of_a_combo_is_refused(self):
+        for name in ("a", "b"):
+            self.session.add_pose(name)
+            self.session.capture(name)
+        self.session.add_pose("ab", combo=["a", "b"])
+        with self.assertRaises(posesolvers.PoseSolverError):
+            self.session.add_pose("abc", combo=["a", "ab"])
+
+    def test_names_are_checked(self):
+        self.session.add_pose("raise90")
+        for bad in ("raise90", "  ", ""):
+            with self.assertRaises(posesolvers.PoseSolverError):
+                self.session.add_pose(bad)
+        self.assertEqual(len(self.commands.called("setRigPose")), 1)
+
+    def test_a_name_is_stripped(self):
+        self.assertEqual(self.session.add_pose("  raise90 "), "raise90")
+
+    def test_remove(self):
+        self.session.add_pose("a")
+        self.session.remove_pose("a")
+        self.assertEqual(self.commands.called("removeRigPose"), [((LEFT,), {"pose": "a"})])
+        self.assertEqual(self.session.solver.poses, ())
+        self.assertEqual(self.session.selected, [])
+
+    def test_a_parent_of_a_combo_is_refused_before_the_command(self):
+        for name in ("a", "b"):
+            self.session.add_pose(name)
+            self.session.capture(name)
+        self.session.add_pose("ab", combo=["a", "b"])
+        with self.assertRaises(posesolvers.PoseSolverError):
+            self.session.remove_pose("a")
+        self.assertEqual(self.commands.called("removeRigPose"), [])
+
+    def test_remove_several_takes_combos_first_in_one_chunk(self):
+        for name in ("a", "b"):
+            self.session.add_pose(name)
+            self.session.capture(name)
+        self.session.add_pose("ab", combo=["a", "b"])
+        self.commands.chunks.clear()
+        self.assertEqual(self.session.remove_poses(["a", "b", "ab"]), ["ab", "a", "b"])
+        self.assertEqual([flags["pose"] for _, flags in self.commands.called("removeRigPose")], ["ab", "a", "b"])
+        self.assertEqual(self.commands.chunks, [("open", "Remove poses"), ("close",)])
+
+    def test_removing_a_parent_but_not_its_combo_is_refused(self):
+        for name in ("a", "b"):
+            self.session.add_pose(name)
+            self.session.capture(name)
+        self.session.add_pose("ab", combo=["a", "b"])
+        with self.assertRaises(posesolvers.PoseSolverError):
+            self.session.remove_poses(["a", "b"])
+
+    def test_rename_follows_the_pose_and_its_combos(self):
+        for name in ("a", "b"):
+            self.session.add_pose(name)
+            self.session.capture(name)
+        self.session.add_pose("ab", combo=["a", "b"])
+        self.assertEqual(self.session.rename_pose("armUp", "a"), "armUp")
+        self.assertEqual(self.session.selected, ["armUp"])
+        self.assertEqual(self.session.solver.pose("ab").combo, ("armUp", "b"))
+
+    def test_rename_to_a_taken_name_or_the_same_name_sends_nothing(self):
+        self.session.add_pose("a")
+        self.session.add_pose("b")
+        with self.assertRaises(posesolvers.PoseSolverError):
+            self.session.rename_pose("b", "a")
+        self.assertEqual(self.session.rename_pose("a", "a"), "a")
+        self.assertEqual(self.commands.called("renameRigPose"), [])
+
+    def test_mirror_goes_to_the_twin(self):
+        self.session.add_pose("a")
+        self.session.capture("a")
+        self.assertEqual(self.session.twin(), RIGHT)
+        self.assertEqual(self.session.mirror_pose("a"), RIGHT)
+        self.assertEqual(self.commands.called("mirrorRigSolverPose"), [((LEFT,), {"pose": "a", "toSolver": RIGHT})])
+        self.assertEqual([p["name"] for p in self.commands.solvers[RIGHT].poses], ["a"])
+
+    def test_mirror_without_a_twin_in_the_scene_is_refused(self):
+        self.session.select_solver(SPINE)
+        self.session.add_pose("a")
+        with self.assertRaises(posesolvers.PoseSolverError):
+            self.session.mirror_pose("a")
+        self.session.select_solver("other:shoulderFix_00_L_CON")
+        self.assertIsNone(self.session.twin())    # other:..._R_ is not in the scene
+
+    def test_a_command_error_propagates_closes_the_chunk_and_changes_nothing(self):
+        self.commands.fail_with = "boom"
+        self.commands.chunks.clear()
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            self.session.add_pose("a")
+        self.assertEqual(self.commands.chunks, [("open", "Add pose"), ("close",)])
+        self.assertEqual(self.session.solver.poses, ())
+        self.assertEqual(self.events, [])
+
+    def test_no_pose_selected_for_capture(self):
+        with self.assertRaises(posesolvers.PoseSolverError):
+            self.session.capture()
+
+
+class Undo(unittest.TestCase):
+
+    def test_an_edit_is_one_chunk_with_the_ghosts_shown_inside_it(self):
+        commands, session = scene()
+        session.show_ghosts()
+        commands.calls.clear()
+        commands.chunks.clear()
+        session.add_pose("a")
+        names = [call[0] for call in commands.calls]
+        self.assertEqual(names, ["setRigPose", "showRigPoseSolvers"])
+        self.assertEqual(commands.chunks, [("open", "Add pose"), ("close",)])
+
+    def test_with_the_ghosts_hidden_an_edit_does_not_show_them(self):
+        commands, session = scene()
+        session.add_pose("a")
+        self.assertEqual(commands.called("showRigPoseSolvers"), [])
+
+    def test_save_is_not_undoable_and_makes_no_chunk(self):
+        commands, session = scene()
+        commands.chunks.clear()
+        self.assertEqual(session.save("C:\\a\\poses\\x.rigposes.json"), "C:/a/poses/x.rigposes.json")
+        self.assertEqual(commands.chunks, [])
+        self.assertEqual(commands.called("saveRigSolverPoses"), [((LEFT,), {"file": "C:/a/poses/x.rigposes.json"})])
+
+    def test_load_is_one_chunk_and_returns_the_result(self):
+        commands, session = scene()
+        commands.chunks.clear()
+        self.assertEqual(session.load("C:/a/x.rigposes.json"), "ok")
+        self.assertEqual(session.load("C:/a/other.rigposes.json"), "idMismatch")
+        self.assertEqual(commands.chunks[:2], [("open", "Load poses"), ("close",)])
+
+    def test_an_undo_outside_the_window_is_picked_up_by_poll(self):
+        commands, session = scene()
+        session.add_pose("a")
+        commands.solvers[LEFT].poses = []      # what Ctrl + Z does
+        events = []
+        session.changed.connect(lambda: events.append("changed"))
+        session.poll()
+        self.assertEqual(events, ["changed"])
+        self.assertEqual(session.solver.poses, ())
+        self.assertEqual(session.selected, [])
+
+
+class Polling(unittest.TestCase):
+
+    def test_a_weight_change_emits_only_weights_changed(self):
+        commands, session = scene()
+        session.add_pose("a")
+        session.capture("a")
+        events = []
+        session.changed.connect(lambda: events.append("changed"))
+        session.weights_changed.connect(lambda: events.append("weights"))
+        session.poll()
+        self.assertEqual(events, [])
+        commands.solvers[LEFT].weights["a"] = 0.4
+        session.poll()
+        self.assertEqual(events, ["weights"])
+        self.assertEqual(session.solver.pose("a").weight, 0.4)
+
+    def test_a_deleted_solver_is_dropped(self):
+        commands, session = scene()
+        del commands.solvers[LEFT]
+        session.poll()
+        self.assertEqual(session.solver.node, RIGHT)
+        commands.solvers.clear()
+        session.poll()
+        self.assertIsNone(session.solver)
+
+    def test_the_selected_solver_stays_selected(self):
+        commands, session = scene()
+        session.select_solver(RIGHT)
+        session.poll()
+        self.assertEqual(session.solver.node, RIGHT)
+
+    def test_solver_infos_lists_the_namespace_and_skips_an_unreadable_solver(self):
+        commands, session = scene()
+        self.assertEqual([info.node for info in session.solver_infos()], [LEFT, RIGHT, SPINE])
+        original = commands.getRigPoseSolver
+        commands.getRigPoseSolver = lambda node: (_ for _ in ()).throw(RuntimeError("gone")) if node == SPINE else original(node)
+        self.assertEqual([info.node for info in session.solver_infos()], [LEFT, RIGHT])
+
+
+class GoToPose(unittest.TestCase):
+
+    def setUp(self):
+        self.commands, self.session = scene()
+        self.session.add_pose("a")
+        self.session.capture("a")
+
+    def test_writes_the_stored_channels_under_the_namespace_in_one_chunk(self):
+        self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"] = 0
+        self.commands.chunks.clear()
+        self.assertEqual(self.session.go_to_pose(), 1)
+        self.assertEqual(self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"], 90)
+        self.assertEqual(self.commands.chunks, [("open", "Go to pose"), ("close",)])
+
+    def test_missing_controls_are_an_error_and_nothing_is_set(self):
+        with self.assertRaises(posesolvers.PoseSolverError):
+            self.session.go_to_pose()
+        self.assertEqual(self.commands.called("setAttr"), [])
+
+    def test_a_pose_with_no_stored_controls_is_refused(self):
+        self.session.add_pose("slot")
+        with self.assertRaises(posesolvers.PoseSolverError):
+            self.session.go_to_pose("slot")
+
+
+class Ghosts(unittest.TestCase):
+
+    def test_show_hide_and_close(self):
+        commands, session = scene()
+        self.assertFalse(session.ghosts_visible)
+        self.assertEqual(session.show_ghosts(), ["hero:ghost"])
+        self.assertTrue(session.ghosts_visible)
+        self.assertEqual(commands.ghosts, ["hero"])
+        session.hide_ghosts()
+        self.assertEqual(commands.ghosts, [])
+        session.show_ghosts()
+        session.close()
+        self.assertEqual(commands.ghosts, [])
+        self.assertFalse(session.ghosts_visible)
+
+    def test_close_without_ghosts_calls_nothing(self):
+        commands, session = scene()
+        session.close()
+        self.assertEqual(commands.called("hideRigPoseSolvers"), [])
+
+    def test_show_with_no_solvers_is_refused(self):
+        with self.assertRaises(posesolvers.PoseSolverError):
+            posesolvers.PoseSolverSession(FakeCommands()).show_ghosts()
+
+
+if __name__ == "__main__":
+    unittest.main()

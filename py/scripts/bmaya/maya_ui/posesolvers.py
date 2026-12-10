@@ -1,0 +1,389 @@
+"""The Pose Solvers editor window (RigModules D98): author a rig's pose solver poses. Qt only; the model is
+bmaya.core.posesolvers.PoseSolverSession and bmaya.maya.posesolvers makes the one that talks to Maya.
+
+Left to right in the docked window, top to bottom here: the toolbar (the rig's namespace, Ghosts, Save, Load, Refresh),
+the solver list, the pose list with a live weight bar per pose and its buttons, and the detail of the selected pose.
+The window reads the session on a timer while it shows, so the weight bars move as the rig does and an undo shows.
+"""
+
+from __future__ import annotations
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
+import bmaya.core.log
+import bmaya.core.posesolvers
+import bmaya.core.prompts
+from bmaya.maya_ui import host, theme
+
+OBJECT_NAME = "bmayaPoseSolvers"
+POLL_MS = 250
+BAR_STEPS = 1000
+FILE_FILTER = "Pose files (*.rigposes.json);;All files (*)"
+ROOT_NAMESPACE_LABEL = "(root)"
+KIND_LABELS = {bmaya.core.posesolvers.BASE: "Base", bmaya.core.posesolvers.COMBO: "Combo", bmaya.core.posesolvers.UNDEFINED: "Undefined"}
+NAME_ROLE = QtCore.Qt.ItemDataRole.UserRole
+
+
+def _button(text: str, icon: str | None, tip: str) -> QtWidgets.QPushButton:
+    button = QtWidgets.QPushButton(text)
+    if icon:
+        button.setIcon(theme.icon(icon))
+    button.setToolTip(tip)
+    return button
+
+
+def _tree(columns: list[str]) -> QtWidgets.QTreeWidget:
+    tree = QtWidgets.QTreeWidget()
+    tree.setColumnCount(len(columns))
+    tree.setHeaderLabels(columns)
+    tree.setRootIsDecorated(False)
+    tree.setUniformRowHeights(True)
+    return tree
+
+
+class PoseSolversWindow(QtWidgets.QWidget):
+    """The window over a PoseSolverSession. Errors go to the log and the status line, never to Qt."""
+
+    def __init__(self, session: bmaya.core.posesolvers.PoseSolverSession, parent: QtWidgets.QWidget | None = None,
+                 prompter: bmaya.core.prompts.Prompter | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Pose Solvers")
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.session = session
+        self._prompter = prompter
+        self._loading = False
+        self.bars: dict[str, QtWidgets.QProgressBar] = {}
+        # A docked window is destroyed with its workspace control, often with no closeEvent: the ghosts go either way.
+        self.destroyed.connect(lambda *args: session.close())
+
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+
+        toolbar = QtWidgets.QHBoxLayout()
+        self.namespace_combo = QtWidgets.QComboBox()
+        self.namespace_combo.setToolTip("The rig whose pose solvers are listed. It follows the active rig until you pick one.")
+        self.ghosts_button = _button("Ghosts", "eye", "Show the ghosts and the pose display: move a ghost, then Capture to record it as the fixup. Hidden when the window closes.")
+        self.ghosts_button.setCheckable(True)
+        self.save_button = _button("Save", "save", "Write the selected solver's poses to a pose file (not undoable).")
+        self.load_button = _button("Load", "load", "Replace the selected solver's poses with a pose file's.")
+        self.refresh_button = _button("", "rotate", "Read the scene again.")
+        toolbar.addWidget(self.namespace_combo, 1)
+        for button in (self.ghosts_button, self.save_button, self.load_button, self.refresh_button):
+            toolbar.addWidget(button)
+        layout.addLayout(toolbar)
+
+        splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        layout.addWidget(splitter, 1)
+
+        self.solver_tree = _tree(["Solver", "Mode", "Status"])
+        self.solver_tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+        self.solver_tree.setMinimumHeight(70)
+        splitter.addWidget(self.solver_tree)
+
+        pose_box = QtWidgets.QWidget()
+        pose_layout = QtWidgets.QVBoxLayout(pose_box)
+        pose_layout.setContentsMargins(0, 0, 0, 0)
+        self.pose_tree = _tree(["Pose", "Kind", "Weight"])
+        self.pose_tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.pose_tree.setMinimumHeight(110)
+        pose_layout.addWidget(self.pose_tree, 1)
+        row = QtWidgets.QHBoxLayout()
+        self.add_button = _button("Add", "plus", "Add an undefined pose slot (weight 0). Capture it with the rig posed.")
+        self.combo_button = _button("Combo", "plus", "Add a combo of the 2 to 4 base poses selected, captured with the rig posed at the combination.")
+        self.rename_button = _button("Rename", "pencil", "Rename the pose. Combos that name it follow.")
+        self.remove_button = _button("Remove", "minus", "Remove the selected poses.")
+        self.mirror_button = _button("Mirror to", "mirror", "Copy the pose to the other side's solver, reflected across X.")
+        for button in (self.add_button, self.combo_button, self.rename_button, self.remove_button, self.mirror_button):
+            row.addWidget(button)
+        pose_layout.addLayout(row)
+        splitter.addWidget(pose_box)
+
+        detail_box = QtWidgets.QWidget()
+        detail_layout = QtWidgets.QVBoxLayout(detail_box)
+        detail_layout.setContentsMargins(0, 0, 0, 0)
+        self.detail_title = QtWidgets.QLabel()
+        detail_layout.addWidget(self.detail_title)
+        self.detail_tree = _tree(["", "Value"])
+        self.detail_tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
+        self.detail_tree.setMinimumHeight(70)
+        detail_layout.addWidget(self.detail_tree, 1)
+        row = QtWidgets.QHBoxLayout()
+        self.go_button = _button("Go to Pose", "pose", "Set the controls to the pose stored with it. Nothing is keyed.")
+        self.capture_button = _button("Capture", "target", "Store the drivers as they are now as the pose's location, and the ghosts as its fixups.")
+        self.capture_button.setProperty("primary", True)
+        row.addWidget(self.go_button)
+        row.addWidget(self.capture_button)
+        detail_layout.addLayout(row)
+        splitter.addWidget(detail_box)
+        splitter.setSizes([90, 220, 160])
+
+        self.status_label = QtWidgets.QLabel()
+        self.status_label.setProperty("muted", True)
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        self.namespace_combo.activated.connect(self._on_namespace)
+        self.ghosts_button.clicked.connect(self._on_ghosts)
+        self.save_button.clicked.connect(self._on_save)
+        self.load_button.clicked.connect(self._on_load)
+        self.refresh_button.clicked.connect(lambda: self.run(self.session.refresh))
+        self.solver_tree.itemSelectionChanged.connect(self._on_solver_selected)
+        self.pose_tree.itemSelectionChanged.connect(self._on_poses_selected)
+        self.pose_tree.itemDoubleClicked.connect(lambda *args: self._on_rename())
+        self.add_button.clicked.connect(self._on_add)
+        self.combo_button.clicked.connect(self._on_combo)
+        self.rename_button.clicked.connect(self._on_rename)
+        self.remove_button.clicked.connect(self._on_remove)
+        self.mirror_button.clicked.connect(self._on_mirror)
+        self.go_button.clicked.connect(self._on_go)
+        self.capture_button.clicked.connect(self._on_capture)
+
+        self.timer = QtCore.QTimer(self)
+        self.timer.setInterval(POLL_MS)
+        self.timer.timeout.connect(self._on_tick)
+        self.session.changed.connect(self.reload)
+        self.session.selection_changed.connect(self.reload_selection)
+        self.session.weights_changed.connect(self.reload_weights)
+        self.reload()
+
+    # --- showing the session
+
+    @property
+    def prompter(self) -> bmaya.core.prompts.Prompter:
+        return self._prompter or bmaya.core.prompts.current()
+
+    def reload(self) -> None:
+        """Shows the namespaces, the solvers, the poses and the detail. Setting a widget here is not the user changing it."""
+        self._loading = True
+        try:
+            session = self.session
+            self.namespace_combo.clear()
+            for namespace in session.namespaces:
+                self.namespace_combo.addItem(namespace or ROOT_NAMESPACE_LABEL, namespace)
+            self.namespace_combo.setCurrentIndex(max(self.namespace_combo.findData(session.namespace), 0))
+
+            self.solver_tree.clear()
+            current = None
+            for info in session.solver_infos():
+                item = QtWidgets.QTreeWidgetItem([info.name, info.mode, info.status or "ok"])
+                item.setData(0, NAME_ROLE, info.node)
+                if info.has_problem:
+                    for column in range(3):
+                        item.setForeground(column, QtGui.QBrush(QtGui.QColor(theme.DARK.error)))
+                    item.setToolTip(2, f"{info.status}: the pose file does not match this solver's drivers and targets, or the solve failed.")
+                self.solver_tree.addTopLevelItem(item)
+                if session.solver and info.node == session.solver.node:
+                    current = item
+            if current is not None:
+                self.solver_tree.setCurrentItem(current)
+
+            self.pose_tree.clear()
+            self.bars = {}
+            solver = session.solver
+            for pose in solver.poses if solver else ():
+                item = QtWidgets.QTreeWidgetItem([pose.name, KIND_LABELS[pose.kind], ""])
+                item.setData(0, NAME_ROLE, pose.name)
+                self.pose_tree.addTopLevelItem(item)
+                bar = QtWidgets.QProgressBar()
+                bar.setRange(0, BAR_STEPS)
+                bar.setTextVisible(True)
+                bar.setFormat("%v")
+                self.pose_tree.setItemWidget(item, 2, bar)
+                self.bars[pose.name] = bar
+                if pose.name in session.selected:
+                    item.setSelected(True)
+            self.reload_weights()
+        finally:
+            self._loading = False
+        self.reload_selection()
+
+    def reload_weights(self) -> None:
+        solver = self.session.solver
+        for pose in solver.poses if solver else ():
+            bar = self.bars.get(pose.name)
+            if bar is not None:
+                bar.setValue(round(min(max(pose.weight, 0.0), 1.0) * BAR_STEPS))
+                bar.setFormat(f"{pose.weight:.2f}")
+
+    def reload_selection(self) -> None:
+        """The detail and the buttons for the selected poses."""
+        session = self.session
+        solver, pose = session.solver, session.pose
+        selected = session.selected
+        self.detail_tree.clear()
+        self.detail_title.setText("")
+        if solver is not None and pose is not None:
+            self.detail_title.setText(f"{pose.name}  ({KIND_LABELS[pose.kind]})")
+            if pose.kind == bmaya.core.posesolvers.COMBO:
+                drivers = {}   # a combo has no location of its own: its weight is its parents' product
+            else:
+                drivers = {key: bmaya.core.posesolvers.format_values(value) for key, value in pose.drivers.items()}
+            self._group("Drivers", drivers)
+            self._group("Combo parents", {parent: "" for parent in pose.combo})
+            self._group("Fixups", {key: bmaya.core.posesolvers.format_values(value) for key, value in pose.fixups.items()})
+            self.detail_tree.expandAll()
+            self.detail_tree.resizeColumnToContents(0)
+        has_solver = solver is not None
+        base_selected = [name for name in selected if solver and solver.pose(name) and solver.pose(name).kind == bmaya.core.posesolvers.BASE]
+        twin = session.twin()
+        self.save_button.setEnabled(has_solver)
+        self.load_button.setEnabled(has_solver)
+        self.ghosts_button.setEnabled(bool(session.namespaces))
+        self.ghosts_button.setChecked(session.ghosts_visible)
+        self.add_button.setEnabled(has_solver)
+        self.combo_button.setEnabled(bool(has_solver and len(base_selected) == len(selected) and
+                                          bmaya.core.posesolvers.MIN_COMBO_PARENTS <= len(selected) <= bmaya.core.posesolvers.MAX_COMBO_PARENTS))
+        self.rename_button.setEnabled(len(selected) == 1)
+        self.remove_button.setEnabled(bool(selected))
+        self.mirror_button.setEnabled(bool(pose is not None and twin is not None and len(selected) == 1))
+        self.mirror_button.setText(f"Mirror to {bmaya.core.posesolvers.split_node(twin)[1]}" if twin else "Mirror to")
+        self.mirror_button.setToolTip("Copy the pose to the other side's solver, reflected across X." if twin else
+                                      "Needs the other side's solver (_L_ and _R_ in the names) in the scene.")
+        self.capture_button.setEnabled(pose is not None and len(selected) == 1)
+        self.go_button.setEnabled(bool(pose is not None and pose.can_go_to and len(selected) == 1))
+        self.go_button.setToolTip("Set the controls to the pose stored with it. Nothing is keyed." if pose is None or pose.can_go_to
+                                  else "This pose has no stored control pose: capture it with the rig posed first.")
+
+    def _group(self, title: str, rows: dict[str, str]) -> None:
+        if not rows:
+            return
+        parent = QtWidgets.QTreeWidgetItem([title, ""])
+        font = parent.font(0)
+        font.setBold(True)
+        parent.setFont(0, font)
+        self.detail_tree.addTopLevelItem(parent)
+        for key, value in rows.items():
+            parent.addChild(QtWidgets.QTreeWidgetItem([key, value]))
+
+    # --- the user's actions
+
+    def run(self, action, *args, **kwargs):
+        """Runs a session call. A refusal or a Maya error goes to the log and the status line. Returns the result, or None."""
+        try:
+            result = action(*args, **kwargs)
+            self.status_label.setText("")
+            self.status_label.setProperty("error", False)
+            return result
+        except RuntimeError as error:   # PoseSolverError is one
+            bmaya.core.log.error(str(error))
+            self.status_label.setText(str(error))
+            self.status_label.setProperty("error", True)
+            self.style().unpolish(self.status_label)
+            self.style().polish(self.status_label)
+            return None
+
+    def say(self, text: str) -> None:
+        self.status_label.setProperty("error", False)
+        self.status_label.setText(text)
+
+    def selected_names(self) -> list[str]:
+        return [item.data(0, NAME_ROLE) for item in self.pose_tree.selectedItems()]
+
+    def _on_tick(self) -> None:
+        self.run(self.session.poll)
+
+    def _on_namespace(self, index: int) -> None:
+        self.run(self.session.select_namespace, self.namespace_combo.itemData(index))
+
+    def _on_ghosts(self, checked: bool) -> None:
+        if checked:
+            self.run(self.session.show_ghosts)
+        else:
+            self.run(self.session.hide_ghosts)
+        self.ghosts_button.setChecked(self.session.ghosts_visible)
+
+    def _on_solver_selected(self) -> None:
+        if self._loading:
+            return
+        items = self.solver_tree.selectedItems()
+        if items and (self.session.solver is None or items[0].data(0, NAME_ROLE) != self.session.solver.node):
+            self.run(self.session.select_solver, items[0].data(0, NAME_ROLE))
+
+    def _on_poses_selected(self) -> None:
+        if not self._loading:
+            self.session.select_poses(self.selected_names())
+
+    def _on_add(self) -> None:
+        name = self.prompter.ask_text("Add Pose", "Name of the new pose (an empty slot: capture it with the rig posed):")
+        if name:
+            self.run(self.session.add_pose, name)
+
+    def _on_combo(self) -> None:
+        parents = self.selected_names()
+        name = self.prompter.ask_text("Add Combo Pose", f"Name of the combo of {', '.join(parents)}.\nPose the rig at the combination first: it is captured now.")
+        if name:
+            self.run(self.session.add_pose, name, parents)
+
+    def _on_rename(self) -> None:
+        pose = self.session.pose
+        if pose is None or len(self.session.selected) != 1:
+            return
+        name = self.prompter.ask_text("Rename Pose", f"New name for {pose.name}:", pose.name)
+        if name:
+            self.run(self.session.rename_pose, name, pose.name)
+
+    def _on_remove(self) -> None:
+        names = self.selected_names()
+        if names and self.prompter.confirm("Remove Poses", f"Remove {', '.join(names)}? Undo brings them back.", "Remove"):
+            self.run(self.session.remove_poses, names)
+
+    def _on_mirror(self) -> None:
+        pose = self.session.pose
+        twin = self.run(self.session.mirror_pose)
+        if twin:
+            self.say(f"Mirrored {pose.name} to {twin}.")
+
+    def _on_go(self) -> None:
+        count = self.run(self.session.go_to_pose)
+        if count:
+            self.say(f"Set {count} control channel(s). Nothing is keyed.")
+
+    def _on_capture(self) -> None:
+        name = self.run(self.session.capture)
+        if name:
+            self.say(f"Captured {name}.")
+
+    def _on_save(self) -> None:
+        file = self.prompter.ask_file("Save Pose Solver Poses", FILE_FILTER, save=True, folder=self.session.default_folder())
+        if file:
+            path = self.run(self.session.save, file)
+            if path:
+                self.say(f"Saved {path}.")
+
+    def _on_load(self) -> None:
+        file = self.prompter.ask_file("Load Pose Solver Poses", FILE_FILTER, save=False, folder=self.session.default_folder())
+        if not file:
+            return
+        result = self.run(self.session.load, file)
+        if result == bmaya.core.posesolvers.LOAD_ID_MISMATCH:
+            self.status_label.setProperty("error", True)
+            self.status_label.setText("Loaded, but the file's drivers and targets are not this solver's: ids it lacks were dropped "
+                                      "and the solver reports idMismatch.")
+            self.style().unpolish(self.status_label)
+            self.style().polish(self.status_label)
+        elif result:
+            self.say("Loaded.")
+
+    # --- showing and closing
+
+    def showEvent(self, event: QtGui.QShowEvent) -> None:
+        super().showEvent(event)
+        self.run(self.session.refresh)
+        self.timer.start()
+
+    def hideEvent(self, event: QtGui.QHideEvent) -> None:
+        super().hideEvent(event)
+        self.timer.stop()
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        self.timer.stop()
+        self.session.close()
+        super().closeEvent(event)
+
+
+def show_window() -> QtWidgets.QWidget:
+    """Opens the Pose Solvers window, docked beside the Attribute Editor in a GUI Maya."""
+    import bmaya.maya.posesolvers   # here, so the window's tests need no RigModules package
+
+    window = PoseSolversWindow(bmaya.maya.posesolvers.make_session(), parent=host.parent_window())
+    return host.show(window, object_name=OBJECT_NAME, dock=True, width=420, height=760)

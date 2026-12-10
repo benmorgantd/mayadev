@@ -1,0 +1,127 @@
+"""A fake `cmds` for the pose solver editor's tests: solvers held in a dict, the RigModules pose commands implemented as
+docs/commands.md describes them, and every call recorded in `calls`. Plain Python, shared by the model and view tests."""
+
+import json
+
+
+class FakeSolver:
+    def __init__(self, mode="matrix", status="ok", drivers=("armFk_00_L_MOD.start",), targets=("deltoid_00_L_MOD.start",)):
+        self.mode = mode
+        self.status = status
+        self.drivers = list(drivers)
+        self.targets = list(targets)
+        self.poses = []          # the pose file's entries
+        self.weights = {}
+
+
+class FakeCommands:
+    def __init__(self):
+        self.solvers = {}
+        self.calls = []
+        self.attrs = {}          # plug -> value
+        self.ghosts = []         # namespaces whose ghosts show
+        self.chunks = []         # ("open", name) / ("close",)
+        self.fail_with = None    # a RuntimeError message the next pose command raises
+
+    def add_solver(self, node, **kwargs):
+        self.solvers[node] = FakeSolver(**kwargs)
+        return self.solvers[node]
+
+    def _record(self, command, /, *args, **flags):
+        self.calls.append((command, args, flags))
+        if self.fail_with:
+            message, self.fail_with = self.fail_with, None
+            raise RuntimeError(message)
+
+    def called(self, name):
+        return [(args, flags) for call, args, flags in self.calls if call == name]
+
+    # scene
+    def ls(self, type=None):
+        return list(self.solvers) if type == "rigPoseSolver" else []
+
+    def objExists(self, plug):
+        return plug in self.attrs
+
+    def setAttr(self, plug, value):
+        self.calls.append(("setAttr", (plug, value), {}))
+        self.attrs[plug] = value
+
+    def undoInfo(self, openChunk=False, closeChunk=False, chunkName=""):
+        self.chunks.append(("open", chunkName) if openChunk else ("close",))
+
+    # RigModules
+    def getRigPoseSolver(self, node):
+        if node not in self.solvers:
+            raise RuntimeError(f"No object matches name: {node}")
+        solver = self.solvers[node]
+        return json.dumps({"name": node, "mode": solver.mode, "status": solver.status,
+                           "drivers": [{"source": d} for d in solver.drivers], "targets": list(solver.targets),
+                           "weights": solver.weights, "poses": {"version": 1, "poses": solver.poses}})
+
+    def setRigPose(self, node, pose=None, capture=False, combo=None, fixups=None, controlPose=None):
+        self._record("setRigPose", node, pose=pose, capture=capture, combo=combo, fixups=fixups, controlPose=controlPose)
+        solver = self.solvers[node]
+        existing = next((p for p in solver.poses if p["name"] == pose), None)
+        if existing and not capture:
+            raise RuntimeError(f"{pose} is already a pose")
+        if combo and not capture:
+            raise RuntimeError("combo needs capture")
+        entry = existing or {"name": pose}
+        if existing is None:
+            solver.poses.append(entry)
+        if capture:
+            if combo:
+                entry["combo"] = list(combo)
+                entry["fixups"] = {solver.targets[0]: {"translate": [0, 0.1, 0]}}
+            else:
+                entry["drivers"] = {solver.drivers[0]: {"rotate": [0, 0, 90]}}
+                entry["controlPose"] = {"armFk_00_L_CTRL": {"rotateZ": 90}}
+        solver.weights[pose] = 1.0 if capture else 0.0
+        return pose
+
+    def removeRigPose(self, node, pose=None):
+        self._record("removeRigPose", node, pose=pose)
+        solver = self.solvers[node]
+        if any(pose in p.get("combo", []) for p in solver.poses):
+            raise RuntimeError("a combo names it")
+        solver.poses = [p for p in solver.poses if p["name"] != pose]
+        solver.weights.pop(pose, None)
+
+    def renameRigPose(self, node, pose=None, name=None):
+        self._record("renameRigPose", node, pose=pose, name=name)
+        solver = self.solvers[node]
+        for entry in solver.poses:
+            if entry["name"] == pose:
+                entry["name"] = name
+            if pose in entry.get("combo", []):
+                entry["combo"] = [name if c == pose else c for c in entry["combo"]]
+        solver.weights[name] = solver.weights.pop(pose, 0.0)
+        return name
+
+    def mirrorRigSolverPose(self, node, pose=None, toSolver=None):
+        self._record("mirrorRigSolverPose", node, pose=pose, toSolver=toSolver)
+        source = next(p for p in self.solvers[node].poses if p["name"] == pose)
+        target = self.solvers[toSolver]
+        target.poses = [p for p in target.poses if p["name"] != pose] + [json.loads(json.dumps(source))]
+        return pose
+
+    def saveRigSolverPoses(self, node, file=None):
+        self._record("saveRigSolverPoses", node, file=file)
+        return file
+
+    def loadRigSolverPoses(self, node, file=None):
+        self._record("loadRigSolverPoses", node, file=file)
+        return "idMismatch" if "other" in file else "ok"
+
+    def showRigPoseSolvers(self, namespace=None):
+        self._record("showRigPoseSolvers", namespace=namespace)
+        if namespace not in self.ghosts:
+            self.ghosts.append(namespace)
+        return [f"{namespace}:ghost"]
+
+    def hideRigPoseSolvers(self, namespace=None):
+        self._record("hideRigPoseSolvers", namespace=namespace)
+        if namespace in self.ghosts:
+            self.ghosts.remove(namespace)
+        return []

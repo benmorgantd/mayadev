@@ -642,6 +642,14 @@ _ICONS = {
     # an arrow up out of a tray
     "load": ("text", _strokes(((8, 10), (8, 2)), ((4.5, 5.5), (8, 2), (11.5, 5.5)),
                               ((2.5, 10.5), (2.5, 13.5), (13.5, 13.5), (13.5, 10.5)))),
+    # an eye: the lens and the pupil
+    "eye": ("text", _strokes(((1.5, 8), (5, 4.5), (8, 4), (11, 4.5), (14.5, 8), (11, 11.5), (8, 12), (5, 11.5), (1.5, 8)),
+                             ((7, 7), (9, 7), (9, 9), (7, 9), (7, 7)))),
+    # cross hairs around a square: capture what is under them
+    "target": ("text", _strokes(((8, 1.5), (8, 5)), ((8, 11), (8, 14.5)), ((1.5, 8), (5, 8)), ((11, 8), (14.5, 8)),
+                                ((5.5, 5.5), (10.5, 5.5), (10.5, 10.5), (5.5, 10.5), (5.5, 5.5)))),
+    # a pencil, tip at the lower left
+    "pencil": ("text", _strokes(((3, 13), (3.5, 10), (11, 2.5), (13.5, 5), (6, 12.5), (3, 13)), ((9, 4.5), (11.5, 7)))),
     # a folder with its tab
     "folder": ("text", _strokes(((2, 4.5), (6.5, 4.5), (8, 6.5), (14, 6.5), (14, 13), (2, 13), (2, 4.5)))),
 }
@@ -664,7 +672,7 @@ def icon_folder(palette: Palette = DARK) -> pathlib.Path:
 def icon(name: str, palette: Palette = DARK) -> QtGui.QIcon:
     """A theme icon for widgets that set one in code (button.setIcon(theme.icon("key"))). The names are the keys of
     _ICONS: chevron_down, chevron_right, chevron_up, check, dot (the last two are white, for the accent colour), and,
-    in the text colour, plus, minus, mirror, rotate, scale, translate, key, pose, module, save, load and folder."""
+    in the text colour, plus, minus, mirror, rotate, scale, translate, key, pose, module, save, load, eye, target, pencil and folder."""
     return QtGui.QIcon(str(icon_folder(palette) / f"{name}.png"))
 
 
