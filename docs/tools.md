@@ -319,6 +319,25 @@ The window is widgets and connections only. `bmaya.maya.librarybrowser.LibrarySe
 | Key All Controls | `rigmodules.pose.key_rig`: keys every channel on every control of the active rig |
 | Key Selected Modules | `rigmodules.pose.key_modules`: keys the controls of the modules the selection names (a selected module node, or the module of a selected control). Raises when the selection names none |
 
+#### pose solvers
+
+Authoring and files for the RBF pose solvers (RigModules [`pose-solver.md`](../../RigModules/docs/pose-solver.md), D98), in `bmaya.maya.posesolvertools`. Each tool is one RigModules command. The solver it acts on is the selected `rigPoseSolver` node, else the only solver of the active rig, else a choice between the active rig's solvers. A pose is chosen from the solver's own list, and a name is typed in a small prompt. Results go to the log. Nothing is keyed.
+
+| Tool | Does |
+|---|---|
+| Add Pose... | `cmds.setRigPose`: an empty pose slot under the name you type, held at weight 0 |
+| Capture Pose... | `cmds.setRigPose(capture=True)`: the drivers as posed and the ghosts' offsets, into a pose you choose (or a new one) |
+| Remove Pose... | `cmds.removeRigPose` |
+| Rename Pose... | `cmds.renameRigPose` |
+| Mirror Solver Pose... | `cmds.mirrorRigSolverPose` onto the opposite-side solver (`_L_` and `_R_` swapped in its name), else onto a solver you choose |
+| Show Pose Solvers / Hide Pose Solvers | `cmds.showRigPoseSolvers` and `hideRigPoseSolvers` for the namespace of the selected solver, else of the active rig |
+| Save Solver Poses... / Load Solver Poses... | `cmds.saveRigSolverPoses` and `loadRigSolverPoses`, with a file dialog for a `*.rigposes.json`. A load whose ids differ from the solver's warns |
+| Print Pose Solver | `cmds.getRigPoseSolver`: drivers, targets, status and live weights, to the log |
+| Print Remap | `cmds.getRigRemap`: a `rigRemap`'s channels as the template's JSON, with the ramp as sculpted now |
+| Create Pose Solvers... | `cmds.createRigPoseSolvers` on the active rig from a JSON file: a template (its `poseSolvers` list, and its path for a relative `poseFile`) or a bare list |
+
+The Pose Solvers editor window is a separate tool and is not in this submenu yet.
+
 #### clip
 
 Clips are FBX files ([`clips.md`](clips.md)).

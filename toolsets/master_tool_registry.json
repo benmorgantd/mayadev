@@ -830,6 +830,154 @@
             },
             "icon": null,
             "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.add_pose",
+            "name": "Add Pose...",
+            "short_name": "Add Pose",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "add_pose_interactive",
+                "kwargs": {
+                    "capture": false
+                }
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.capture_pose",
+            "name": "Capture Pose...",
+            "short_name": "Capture Pose",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "add_pose_interactive",
+                "kwargs": {
+                    "capture": true
+                }
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.remove_pose",
+            "name": "Remove Pose...",
+            "short_name": "Remove Pose",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "remove_pose_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.rename_pose",
+            "name": "Rename Pose...",
+            "short_name": "Rename Pose",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "rename_pose_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.mirror_solver_pose",
+            "name": "Mirror Solver Pose...",
+            "short_name": "Mirror Solver Pose",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "mirror_pose_to_solver_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.show",
+            "name": "Show Pose Solvers",
+            "short_name": "Show Solvers",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "show_pose_solvers_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.hide",
+            "name": "Hide Pose Solvers",
+            "short_name": "Hide Solvers",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "hide_pose_solvers_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.save_poses",
+            "name": "Save Solver Poses...",
+            "short_name": "Save Solver Poses",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "save_solver_poses_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.load_poses",
+            "name": "Load Solver Poses...",
+            "short_name": "Load Solver Poses",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "load_solver_poses_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.print_solver",
+            "name": "Print Pose Solver",
+            "short_name": "Print Solver",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "print_pose_solver_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.print_remap",
+            "name": "Print Remap",
+            "short_name": "Print Remap",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "print_remap_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.create_solvers",
+            "name": "Create Pose Solvers...",
+            "short_name": "Create Solvers",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "create_pose_solvers_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
         }
     ]
 }
