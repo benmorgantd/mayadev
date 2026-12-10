@@ -1569,7 +1569,7 @@ class AssetTools(unittest.TestCase):
                     {"moduleType": "FkChain", "name": "neckCopy_00_M_MOD", "shapeType": "Box", "side": "Center",
                      "moduleArgs": {"joints": [["Center", "n"]]}}],
                 "constraints": [{"name": "neckFollow_00_M_CON", "target": "neckCopy_00_M_MOD.start",
-                                 "drivers": [{"socket": "parent:fkChain_00_M_MOD.index_1", "label": "Body"}]}]}
+                                 "drivers": [{"driver": "parent:fkChain_00_M_MOD.index_1", "label": "Body"}]}]}
         self.tools.new_rig(HERO, self.write_template(body, "body.json"), "body")
         self.tools.new_rig(HERO, self.write_template(face, "face.json"), "face", skeleton="face",
                            parent=bmaya.core.asset.RigRef("body"))
