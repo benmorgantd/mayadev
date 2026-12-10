@@ -12,12 +12,45 @@ A docked window (RigModules menu, panels, **Pose Solvers**; `bmaya.maya_ui.poses
 
 ## The window
 
-- **Toolbar:** the rig's namespace, **Ghosts** (a toggle: `showRigPoseSolvers` / `hideRigPoseSolvers`), **Save**, **Load**, Refresh.
+- **Toolbar:** the rig's namespace, **New solver** (below), **Ghosts** (a toggle: `showRigPoseSolvers` / `hideRigPoseSolvers`), **Save**, **Load**, Refresh.
 - **Solvers:** name, mode, status. A status that is an id mismatch or an error is red.
 - **Poses:** name, kind (Base, Combo, Undefined) and a live weight bar. **Add** (an undefined slot), **Combo** (the 2 to 4 selected base poses, captured now), **Rename** (also a double click), **Remove** (confirms; several at once, combos first), **Mirror to** (named for the other side's solver, off with none in the scene).
 - **Detail** of the first selected pose: drivers, combo parents and fixups as read from the solver. **Go to Pose** and **Capture**.
 - The window reads the scene every 250 ms while it shows, so the bars move with the rig and an undo, a redo or an edit made elsewhere shows.
 - Every edit shows the ghosts again when they are on (the pose display is a snapshot). Closing, or destroying, the window hides them.
+
+## New solver
+
+**New solver** makes a pose solver on the active rig (the picked namespace, if you picked one) without hand-writing a template. It is the way from an empty window to a solver whose poses can be authored. The dialog asks for:
+
+| Field | What it takes |
+|---|---|
+| **Name** | `<camelCaseName>_<##>_<L\|R\|M>_CON`, such as `shoulderFix_00_L_CON` (RigModules `docs/naming.md`). It starts as the first free `poseFix_00_M_CON`, and the first target you add suggests one (`deltoidHelperFix_00_L_CON`) until you type your own. A name that is not in the convention, or that the rig's solvers already have, is refused in the dialog |
+| **Mode** | `matrix` (drivers are sockets or controls, measured as motion since rest) or `float` (drivers are control channels) |
+| **Drivers** | One or more. Matrix: a socket id like `armFk_00_L_MOD.start`, and an optional `space` socket whose frame the motion is measured in. Float: a `control.channel` id like `armFk_00_L_CTRL.rotateZ`, and no space |
+| **Targets** | One or more child plugs, like `deltoidHelper_00_L_MOD.start`. A plug is the target of one solver at most, and a module cannot drive its own child plug: both are refused in the dialog |
+
+The pickers list the rig's real sockets (the candidates `getRigConstraintCandidates` gives, asked of one control per module) and control channels (`rigmodules.query.get_channels`). They are editable, so an id can be typed. RigModules has no query for a module's child plugs, so the target picker comes from a table of the module types' plugs (`bmaya.core.posesolvers.CHILD_PLUGS_BY_MODULE_TYPE`, from `docs/modules.md`): a plug it lacks (a ReverseFoot's) is typed. Ids carry no namespace, as in a template; one typed with a namespace has it dropped.
+
+Create builds the entry (`bmaya.core.posesolvers.build_solver_entry`, checked before anything is sent) and calls `createRigPoseSolvers` through `bmaya.maya.posesolvertools.create_pose_solvers`, the function Create Pose Solvers (menu) uses too. It is one undo step with the ghosts shown again. The new solver is selected in the list. No `mirror` key is made: the command does not accept it, so make each side's solver.
+
+**It is in the scene only.** A solver made here is not in the rig's template, so a rebuild from the template loses it. After creating, the window says so and offers **Copy template entry**: the solver's exact `poseSolvers` entry as JSON on the clipboard, to paste into the template's `poseSolvers` list by hand. Nothing here writes a template file.
+
+```json
+{
+  "name": "deltoidHelperFix_00_L_CON",
+  "drivers": [
+    { "source": "armFk_00_L_MOD.start", "space": "spine_00_M_MOD.end" }
+  ],
+  "targets": [
+    "deltoidHelper_00_L_MOD.start"
+  ]
+}
+```
+
+## Not built yet: the rig template editor
+
+Solvers created from the window are scene-only, and pasting the entry into the template is a manual step. A tool that **writes the rig template** (so a solver, and later other rig data, is authored once and kept) is an important design of its own, and has **not been designed**. This window deliberately stops short of it. Such a tool would have to settle at least: what it writes (one entry, or the whole template, and which file of which asset variant); how it round-trips with the JSON the builder reads (key order, comments, formatting, keys it does not know, a `poseFile` path relative to the asset); how it interacts with `mirror` and `parentStructure` (a mirrored entry has one source of truth, and a solver's targets depend on the module graph); undo and versioning (a file write is not an undo step, and asset saves keep local versions); and how it stays consistent with the scene it also changes (the template, the built rig and a solver made by hand disagree until a rebuild).
 
 ## Design answers
 
@@ -32,6 +65,8 @@ A docked window (RigModules menu, panels, **Pose Solvers**; `bmaya.maya_ui.poses
 ## What each command is assumed to do
 
 The RigModules docs are the source. These are the places they do not say enough, so the code assumes and a GUI Maya with the plugin has to confirm (none of this was run against the real plugin):
+
+0. `createRigPoseSolvers` returns the new solver's node names, `namespace:name` as `ls` shows them, and `getRigConstraintCandidates` ids have no namespace (the docs' example). The New Solver pickers rely on both.
 
 1. `getRigPoseSolver` returns `drivers` and `targets` as lists whose items are an id string, or an object with `id`, `source`, `name` or `target`. The docs show `[...]`.
 2. `poses` is `{"version": 1, "poses": [...]}` with each pose `{name, drivers, fixups, combo, controlPose}`; a pose's kind is read from that (a `combo` list is a combo, a non-empty `drivers` is base, otherwise undefined). `weights` maps pose name to a number, and a pose missing from it is 0.
