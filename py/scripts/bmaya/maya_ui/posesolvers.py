@@ -74,8 +74,8 @@ class NewSolverDialog(QtWidgets.QDialog):
         theme.apply(self)
         self.editing = solver is not None
         self.setWindowTitle(f"Edit Pose Solver: {solver.name}" if solver else "New Pose Solver")
-        self.setMinimumWidth(460)
-        self.resize(520, 520)
+        # No setMinimumWidth or setMinimumSize here: a dialog with an explicit minimum size stops its layout from setting the
+        # dialog's minimum, so the dialog could be made (and opened) shorter than its rows need, clipping the combos and buttons.
         self.session = session
         self.solver = solver
         namespace = solver.namespace if solver else session.create_namespace()
@@ -176,6 +176,13 @@ class NewSolverDialog(QtWidgets.QDialog):
         if solver:
             self._refresh_sources()
             self._refresh_targets()
+        # Open at the size the rows need (the layout's own minimum keeps it from being made smaller), and a bit more so the
+        # driver and target lists show several entries.
+        hint = self.sizeHint()
+        self.resize(max(self.DEFAULT_WIDTH, hint.width()), max(self.DEFAULT_HEIGHT, hint.height()))
+
+    DEFAULT_WIDTH = 560
+    DEFAULT_HEIGHT = 600
 
     @staticmethod
     def _combo(tip: str) -> filtercombo.FilterCombo:

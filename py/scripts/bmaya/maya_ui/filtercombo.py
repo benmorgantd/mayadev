@@ -51,6 +51,9 @@ class FilterCombo(QtWidgets.QComboBox):
         self.allow_free_text = allow_free_text
         self.setEditable(True)
         self.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+        # Without this the combo is as wide as its longest item, and a row of them makes the dialog hundreds of pixels wider than it needs.
+        self.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(16)
         self.addItems(list(items))
         self.setCurrentIndex(-1)
         self.filter_model = _FilterModel(self)

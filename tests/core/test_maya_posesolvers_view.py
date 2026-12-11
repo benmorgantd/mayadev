@@ -336,6 +336,19 @@ class NewSolverTest(unittest.TestCase):
         self.assertFalse(dialog.taken_label.isVisibleTo(dialog))
         self.assertTrue(dialog.space_combo.isEnabled())
 
+    def test_the_dialog_opens_no_smaller_than_its_rows_need(self):
+        # An explicit setMinimumWidth stopped the layout from setting the dialog's minimum, so the dialog opened too short and clipped the combos.
+        for dialog in (self.window.make_new_solver_dialog(), self.window.make_edit_solver_dialog()):
+            self.addCleanup(dialog.deleteLater)
+            needed = dialog.layout().minimumSize()
+            self.assertGreaterEqual(dialog.width(), needed.width())
+            self.assertGreaterEqual(dialog.height(), needed.height())
+            dialog.show()
+            self.addCleanup(dialog.close)
+            dialog.resize(50, 50)   # the layout must hold the dialog at its minimum once it is shown
+            self.assertGreaterEqual(dialog.height(), needed.height())
+            self.assertGreaterEqual(dialog.width(), needed.width())
+
     def test_float_mode_offers_channels_and_no_space(self):
         dialog = self.window.make_new_solver_dialog()
         self.addCleanup(dialog.deleteLater)
