@@ -566,6 +566,23 @@ class EditSolverTest(unittest.TestCase):
         self.assertEqual(text.toPlainText(), bar.details)
         self.addCleanup(bar.details_dialog.close)
 
+    def test_the_notice_icon_fills_its_whole_button(self):
+        from bmaya.maya_ui import widgets
+        for kind in ("info", "warning"):
+            bar = widgets.NoticeBar("Title", kind)
+            self.addCleanup(bar.deleteLater)
+            button = bar.button
+            size = widgets.ICON_BUTTON_SIZE
+            self.assertGreaterEqual(size, 32)
+            self.assertEqual((button.width(), button.height()), (size, size))
+            self.assertEqual(button.iconSize().width(), size)   # the icon is drawn at the button's own size
+            image = button.icon().pixmap(size, size).toImage()
+            xs =[x for x in range(image.width()) for y in range(image.height()) if image.pixelColor(x, y).alpha() > 40]
+            ys = [y for x in range(image.width()) for y in range(image.height()) if image.pixelColor(x, y).alpha() > 40]
+            covered = (max(xs) - min(xs) + 1) / image.width()
+            self.assertGreater(covered, 0.85, kind)   # the glyph spans almost the whole icon
+            self.assertGreater((max(ys) - min(ys) + 1) / image.height(), 0.8, kind)
+
     def test_the_actions_follow_the_selection(self):
         self.assertTrue(self.window.edit_solver_action.isEnabled())
         self.assertTrue(self.window.delete_solver_action.isEnabled())

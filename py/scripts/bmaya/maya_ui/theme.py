@@ -163,6 +163,14 @@ QToolButton
     padding: 3px;
 }
 
+/* A tool button that is only its icon, drawn to the button's whole size (set iconOnly and a fixed size and icon size) */
+QToolButton[iconOnly="true"]
+{
+    padding: 0px;
+    border: none;
+    min-height: 0px;
+}
+
 /* ---- sections (bmaya.maya_ui.widgets.CollapsibleSection) ---- */
 
 QFrame#collapsibleSection
@@ -621,15 +629,15 @@ def _filled_dot(painter: QtGui.QPainter, size: int, color: QtGui.QColor, x: floa
 def _info(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
     """A circle with an i: the dot above a short stem."""
     k = size / 16
-    painter.drawEllipse(QtCore.QRectF(2 * k, 2 * k, 12 * k, 12 * k))
-    _strokes(((8, 7.3), (8, 11.3)))(painter, size, color)
-    _filled_dot(painter, size, color, 8, 5, 0.95)
+    painter.drawEllipse(QtCore.QRectF(1.1 * k, 1.1 * k, 13.8 * k, 13.8 * k))   # nearly the whole grid: the icon fills its button
+    _strokes(((8, 7), (8, 11.8)))(painter, size, color)
+    _filled_dot(painter, size, color, 8, 4.6, 1.1)
 
 
 def _warning(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
     """A triangle with an exclamation mark: the stem above a dot."""
-    _strokes(((8, 2.5), (14.2, 13.2), (1.8, 13.2), (8, 2.5)), ((8, 6.3), (8, 9.5)))(painter, size, color)
-    _filled_dot(painter, size, color, 8, 11.3, 0.95)
+    _strokes(((8, 1.4), (15, 14.2), (1, 14.2), (8, 1.4)), ((8, 6), (8, 10)))(painter, size, color)
+    _filled_dot(painter, size, color, 8, 12, 1.1)
 
 
 # icon name -> (colour field of the palette, painter function). The shapes are in a 16 x 16 grid.

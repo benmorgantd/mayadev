@@ -25,6 +25,7 @@ from bmaya.maya_ui import theme
 
 SPIN_LIMIT = 1_000_000_000
 ERROR_STYLE = f"color: {theme.DARK.error};"
+ICON_BUTTON_SIZE = 32   # a NoticeBar's icon button, in pixels
 
 
 def menu_action(menu: QtWidgets.QMenu, text: str) -> QtGui.QAction:
@@ -50,8 +51,10 @@ class NoticeBar(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.button = QtWidgets.QToolButton()
         self.button.setAutoRaise(True)
-        self.button.setIcon(theme.sized_icon(kind, 18))
-        self.button.setIconSize(QtCore.QSize(18, 18))
+        self.button.setProperty("iconOnly", True)   # the theme drops the button's padding, so the icon is the whole button
+        self.button.setFixedSize(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE)
+        self.button.setIconSize(QtCore.QSize(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE))
+        self.button.setIcon(theme.sized_icon(kind, ICON_BUTTON_SIZE))   # drawn at 2x for this size: sharp, not a small icon stretched
         self.button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.button.clicked.connect(self.show_details)
         self.label = QtWidgets.QLabel()
