@@ -541,6 +541,7 @@ class PoseSolverSession:
         self.solver: SolverInfo | None = None
         self.selected: list[str] = []         # the selected pose names, the first is the one the detail shows
         self.ghosts_namespace: str | None = None   # the namespace whose ghosts this session shows
+        self.skipped_plugs = 0                # the channels the last go_to_pose could not set (locked or driven)
         self.refresh()
 
     # --- reading the scene
@@ -654,6 +655,9 @@ class PoseSolverSession:
     def select_solver(self, node: str) -> None:
         if node not in self.nodes:
             raise PoseSolverError(f"There is no pose solver {node}.")
+        namespace = split_node(node)[0]
+        if namespace != self.namespace:
+            self.select_namespace(namespace)   # pins it, so the next scan does not snap back to the old one
         self.solver = self._read(node)
         self.selected = []
         self.changed.emit()
@@ -679,19 +683,26 @@ class PoseSolverSession:
         return pose
 
     def _edit(self, label: str, action: Callable[[], Any], reselect: Callable[[Any], list[str]] | None = None) -> Any:
-        """One undo step: the action, then the ghosts shown again, then the state read again."""
+        """One undo step: the action, then the ghosts shown again, then the state read again. The action has been done
+        when the ghosts cannot be shown again, so the state is read and changed is emitted before that error is raised."""
         self.commands.undoInfo(openChunk=True, chunkName=label)
+        ghost_error: RuntimeError | None = None
         try:
             result = action()
             if self.ghosts_namespace is not None:
-                self.commands.showRigPoseSolvers(namespace=self.ghosts_namespace)
-                self.style_ghosts()
+                try:
+                    self.commands.showRigPoseSolvers(namespace=self.ghosts_namespace)
+                    self.style_ghosts()
+                except RuntimeError as error:
+                    ghost_error = error
         finally:
             self.commands.undoInfo(closeChunk=True)
         self._scan()
         if reselect is not None:
             self.selected = [name for name in reselect(result) if self.solver and self.solver.pose(name)]
         self.changed.emit()
+        if ghost_error is not None:
+            raise ghost_error
         return result
 
     def add_pose(self, name: str, combo: Sequence[str] = ()) -> str:
@@ -1016,7 +1027,8 @@ class PoseSolverSession:
         This is the one place the editor writes plugs: RigModules has no command that takes a pose's stored channels
         (`loadRigPose` reads a markup-keyed file, not this snapshot), so it sets the channels the snapshot names, on
         the controls of this solver's namespace. Nothing is keyed. A control or channel that is gone is skipped, and
-        none found is an error.
+        none found is an error. A channel that cannot be set (locked or driven) is skipped and counted in `skipped_plugs`,
+        which the caller says; all of them skipped is an error.
         """
         solver = self._need_solver()
         pose = self._need_pose(name)
@@ -1024,16 +1036,23 @@ class PoseSolverSession:
             raise PoseSolverError(f"{pose.name} has no stored control pose: capture it with the rig posed first.")
         prefix = f"{solver.namespace}:" if solver.namespace else ""
         count = 0
+        self.skipped_plugs = 0
         self.commands.undoInfo(openChunk=True, chunkName="Go to pose")
         try:
             for control, channels in pose.control_pose.items():
                 for channel, value in channels.items():
                     plug = f"{prefix}{control}.{channel}"
                     if self.commands.objExists(plug):
-                        self.commands.setAttr(plug, value)
+                        try:
+                            self.commands.setAttr(plug, value)
+                        except RuntimeError:   # locked, or fed by a connection
+                            self.skipped_plugs += 1
+                            continue
                         count += 1
         finally:
             self.commands.undoInfo(closeChunk=True)
+        if not count and self.skipped_plugs:
+            raise PoseSolverError(f"None of the {self.skipped_plugs} channels of {pose.name} could be set: they are locked or driven.")
         if not count:
             raise PoseSolverError(f"None of the controls of {pose.name} are in the scene under '{solver.namespace}'.")
         self.poll()

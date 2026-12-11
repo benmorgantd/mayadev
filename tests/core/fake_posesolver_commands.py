@@ -29,6 +29,7 @@ class FakeCommands:
         self.solvers = {}
         self.calls = []
         self.attrs = {}          # plug -> value
+        self.locked = set()      # plugs setAttr refuses, as it does a locked or connected channel
         self.ghosts = []         # namespaces whose ghosts show
         self.chunks = []         # ("open", name) / ("close",)
         self.ghost_names = []    # ghost nodes showRigPoseSolvers makes, without namespace and _ghost
@@ -75,6 +76,8 @@ class FakeCommands:
 
     def setAttr(self, plug, value):
         self.calls.append(("setAttr", (plug, value), {}))
+        if plug in self.locked:
+            raise RuntimeError(f"setAttr: The attribute '{plug}' is locked or connected and cannot be modified.")
         self.attrs[plug] = value
 
     def undoInfo(self, openChunk=False, closeChunk=False, chunkName=""):

@@ -114,6 +114,15 @@ class Namespaces(unittest.TestCase):
         session.follow_active_rig()
         self.assertEqual(session.namespace, "hero")
 
+    def test_selecting_a_solver_of_another_namespace_moves_and_pins_the_namespace(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        session.select_solver("other:shoulderFix_00_L_CON")
+        self.assertEqual(session.namespace, "other")
+        self.assertTrue(session.pinned)
+        session.poll()   # the scan does not snap back to the active rig's namespace
+        self.assertEqual(session.namespace, "other")
+        self.assertEqual(session.solver.node, "other:shoulderFix_00_L_CON")
+
     def test_the_ghosts_follow_a_namespace_change(self):
         commands, session = scene()
         session.show_ghosts()
@@ -310,6 +319,22 @@ class Editing(unittest.TestCase):
         self.assertEqual(self.session.solver.poses, ())
         self.assertEqual(self.events, [])
 
+    def test_a_ghost_that_cannot_be_shown_again_still_rescans_and_emits_then_reports(self):
+        self.session.show_ghosts()
+        self.events.clear()
+
+        def refuse(namespace=None):
+            raise RuntimeError("showRigPoseSolvers failed")
+
+        self.commands.showRigPoseSolvers = refuse
+        self.commands.chunks.clear()
+        with self.assertRaisesRegex(RuntimeError, "showRigPoseSolvers failed"):
+            self.session.add_pose("a")
+        self.assertEqual(self.commands.chunks, [("open", "Add pose"), ("close",)])
+        self.assertEqual(self.events, ["changed"])
+        self.assertEqual(self.session.selected, ["a"])    # the pose was added: the window shows it
+        self.assertIsNotNone(self.session.solver.pose("a"))
+
     def test_no_pose_selected_for_capture(self):
         with self.assertRaises(posesolvers.PoseSolverError):
             self.session.capture()
@@ -409,6 +434,24 @@ class GoToPose(unittest.TestCase):
         self.commands.chunks.clear()
         self.assertEqual(self.session.go_to_pose(), 1)
         self.assertEqual(self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"], 90)
+        self.assertEqual(self.commands.chunks, [("open", "Go to pose"), ("close",)])
+
+    def test_a_locked_channel_is_skipped_and_counted(self):
+        self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"] = 0
+        self.commands.attrs["hero:armFk_00_L_CTRL.rotateY"] = 0
+        self.session.solver.poses[0].control_pose["armFk_00_L_CTRL"]["rotateY"] = 5
+        self.commands.locked.add("hero:armFk_00_L_CTRL.rotateY")
+        self.assertEqual(self.session.go_to_pose(), 1)
+        self.assertEqual(self.session.skipped_plugs, 1)
+        self.assertEqual(self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"], 90)
+        self.assertEqual(self.commands.chunks[-1], ("close",))
+
+    def test_all_channels_locked_is_an_error_and_the_chunk_is_closed(self):
+        self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"] = 0
+        self.commands.locked.add("hero:armFk_00_L_CTRL.rotateZ")
+        self.commands.chunks.clear()
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "locked or driven"):
+            self.session.go_to_pose()
         self.assertEqual(self.commands.chunks, [("open", "Go to pose"), ("close",)])
 
     def test_missing_controls_are_an_error_and_nothing_is_set(self):

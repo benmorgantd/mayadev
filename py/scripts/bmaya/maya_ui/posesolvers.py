@@ -989,7 +989,9 @@ class PoseSolversWindow(QtWidgets.QWidget):
     def _on_go(self) -> None:
         count = self.run(self.session.go_to_pose)
         if count:
-            self.say(f"Set {count} control channel(s). Nothing is keyed.")
+            skipped = self.session.skipped_plugs
+            self.say(f"Set {count} control channel(s). Nothing is keyed."
+                     + (f" {skipped} locked or driven channel(s) were skipped." if skipped else ""))
 
     def _on_capture(self) -> None:
         name = self.run(self.session.capture)
