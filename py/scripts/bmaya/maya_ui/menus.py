@@ -10,6 +10,7 @@ from bmaya.core import tool_registry
 from bmaya.core.tool_registry import Layout, LayoutItem, Registry, Separator, Submenu, ToolItem
 import bmaya.maya.constants
 from bmaya.maya_ui import host
+import bmaya.maya_ui.helpmenu
 from bmaya.maya_ui.qtbase import SimpleWindow, Tree, TreeItem
 
 ROLE_TYPE = QtCore.Qt.ItemDataRole.UserRole
@@ -126,14 +127,18 @@ class ToolMenuEditorWindow(SimpleWindow):
         """Constructs the window's main pull-down file interactions."""
         menu_bar = self.menuBar()
 
-        file_menu = menu_bar.addMenu("File")
-        self.action_load_registry = file_menu.addAction("Load Master Registry...")
+        # helpmenu builds each menu and action with a parent: addMenu(text) and addAction(text) are found deleted in a GUI Maya
+        file_menu = bmaya.maya_ui.helpmenu.add_menu(menu_bar, "File")
+        self.action_load_registry = bmaya.maya_ui.helpmenu.add_action(file_menu, "Load Master Registry...")
         file_menu.addSeparator()
-        self.action_open_layout = file_menu.addAction("Open Menu Layout...")
-        self.action_save_layout = file_menu.addAction("Save Menu Layout")
-        self.action_save_layout_as = file_menu.addAction("Save Menu Layout As...")
+        self.action_open_layout = bmaya.maya_ui.helpmenu.add_action(file_menu, "Open Menu Layout...")
+        self.action_save_layout = bmaya.maya_ui.helpmenu.add_action(file_menu, "Save Menu Layout")
+        self.action_save_layout_as = bmaya.maya_ui.helpmenu.add_action(file_menu, "Save Menu Layout As...")
         file_menu.addSeparator()
-        self.action_exit = file_menu.addAction("Exit")
+        self.action_exit = bmaya.maya_ui.helpmenu.add_action(file_menu, "Exit")
+        bmaya.maya_ui.helpmenu.add_help_menu(menu_bar, [
+            bmaya.maya_ui.helpmenu.HelpLink("Tool registry and menu layouts", bmaya.maya_ui.helpmenu.mayadev_doc("tools.md")),
+            bmaya.maya_ui.helpmenu.HelpLink("Architecture: the registration pass", bmaya.maya_ui.helpmenu.mayadev_doc("architecture.md"))])
 
     def _build_ui_layout(self) -> None:
         """Generates the main split window view layouts for tools and menu hierarchies."""

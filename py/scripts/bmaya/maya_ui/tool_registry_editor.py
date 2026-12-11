@@ -14,6 +14,7 @@ from bmaya.core import log
 from bmaya.core import tool_registry
 from bmaya.core.tool_registry_edit import RegistryEditSession, STATUS_OK
 from bmaya.maya_ui import host
+import bmaya.maya_ui.helpmenu
 from bmaya.maya_ui.qtbase import SimpleWindow
 from bmaya.maya_ui.widgets import ERROR_STYLE, SignatureForm
 
@@ -81,12 +82,15 @@ class ToolManagerWindow(SimpleWindow):
         """Constructs the window's main pull-down menus."""
         menu_bar = self.menuBar()
 
-        file_menu = menu_bar.addMenu("File")
-        self.action_open = file_menu.addAction("Open Registry...")
-        self.action_save = file_menu.addAction("Save Registry")
-        self.action_save_as = file_menu.addAction("Save Registry As...")
+        # helpmenu builds each menu and action with a parent: addMenu(text) and addAction(text) are found deleted in a GUI Maya
+        file_menu = bmaya.maya_ui.helpmenu.add_menu(menu_bar, "File")
+        self.action_open = bmaya.maya_ui.helpmenu.add_action(file_menu, "Open Registry...")
+        self.action_save = bmaya.maya_ui.helpmenu.add_action(file_menu, "Save Registry")
+        self.action_save_as = bmaya.maya_ui.helpmenu.add_action(file_menu, "Save Registry As...")
         file_menu.addSeparator()
-        self.action_exit = file_menu.addAction("Exit")
+        self.action_exit = bmaya.maya_ui.helpmenu.add_action(file_menu, "Exit")
+        bmaya.maya_ui.helpmenu.add_help_menu(menu_bar, [
+            bmaya.maya_ui.helpmenu.HelpLink("Tool registry and menu layouts", bmaya.maya_ui.helpmenu.mayadev_doc("tools.md"))])
 
     def _build_ui_layout(self) -> None:
         """Generates the main interactive interface widgets and split layouts."""

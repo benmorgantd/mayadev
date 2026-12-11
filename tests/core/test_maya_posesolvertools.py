@@ -222,7 +222,7 @@ class SolverTools(unittest.TestCase):
 
 
 class RigChoices(unittest.TestCase):
-    """read_rig_choices over a stand-in for rigmodules.query: sockets are the candidates that are not controls, asked once
+    """read_rig_choices over a stand-in for rigmodules.query: drivers are every candidate, controls and sockets, asked once
     per module; child plugs come from the module types; channels from every control."""
 
     def test_the_pickers_are_read_from_the_rig(self):
@@ -247,7 +247,7 @@ class RigChoices(unittest.TestCase):
         with mock.patch.object(glue.rigmodules, "query", query):
             choices = glue.read_rig_choices("hero")
         self.assertEqual(query.get_constraint_candidates.call_count, 2)   # one control per module
-        self.assertEqual(choices.sockets, ("armFk_00_L_MOD.start", "spine_00_M_MOD.end"))
+        self.assertEqual(choices.sockets, ("armFk_00_L_MOD.start", "spine_00_M_MOD.end", "spine_00_M_MOD.spine_00_M"))   # a control is a driver too
         self.assertEqual(choices.child_plugs, ("armFk_00_L_MOD.start", "spine_00_M_MOD.ik", "spine_00_M_MOD.ikStart",
                                                "spine_00_M_MOD.pole", "spine_00_M_MOD.settings", "spine_00_M_MOD.start"))
         self.assertEqual(choices.channels, ("armFk_00_L_CTRL.rotateZ",))
