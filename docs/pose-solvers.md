@@ -1,6 +1,6 @@
 # Pose Solvers editor
 
-A docked window (RigModules menu, panels, **Pose Solvers**; `bmaya.maya_ui.posesolvers.show_window`) for authoring the poses of a rig's pose solvers (RigModules D98, its design `rbf-and-remap.md` section 8.2 and its page `docs/pose-solver.md`). It calls only RigModules commands, plus one write of control channels for Go to Pose (below).
+A docked window (RigModules menu, panels, **Pose Solvers**; `bmaya.maya_ui.posesolvers.show_window`) for authoring the poses of a rig's pose solvers (RigModules D98, its design `rbf-and-remap.md` section 8.2 and its page `docs/pose-solver.md`). It calls only RigModules commands (`getRigPoseSolverCandidates` and `setRigPose(fromControls=True)` among them), plus one write of control channels for Go to Pose (below).
 
 ## Layers
 
@@ -12,23 +12,32 @@ A docked window (RigModules menu, panels, **Pose Solvers**; `bmaya.maya_ui.poses
 
 ## The window
 
-- **Menu bar.** **Tools** holds what is needed now and then: Save Poses, Load Poses, Mirror All Poses to Twin, Copy Poses to Solver, Solver Settings, Copy Template Entry, Create Solvers from File (a template or a list of `poseSolvers` entries, scene only), Check Solver, Print Solver and Print Remap (to the log and the status line). Each is described under *Mirroring, copying and settings* below. **Help** opens this page and the RigModules pages it relies on (`pose-solver.md`, `remap.md`, `templates.md`, `commands.md`) in the default app; an entry is off when the install has no copy of the page. The same Tools-and-Help layout is the rule for the editors (`.claude/rules/ui.md`).
-- **Toolbar:** the rig's namespace, **New solver** (below), **Ghosts** (a toggle: `showRigPoseSolvers` / `hideRigPoseSolvers`), **Zero** (every control of the rig back to rest, one undo step: the pose tools' Zero, on this rig whatever is selected) and Refresh.
+- **Menu bar.** **Tools** holds what is needed now and then: Select Target Controls (the controls of the selected solver's targets, to pose them), Save Poses, Load Poses, Mirror All Poses to Twin, Copy Poses to Solver, Solver Settings, Copy Template Entry, Create Solvers from File (a template or a list of `poseSolvers` entries, scene only), Check Solver, Print Solver and Print Remap (to the log and the status line). Each is described under *Mirroring, copying and settings* below. **Help** opens this page and the RigModules pages it relies on (`pose-solver.md`, `remap.md`, `templates.md`, `commands.md`) in the default app; an entry is off when the install has no copy of the page. The same Tools-and-Help layout is the rule for the editors (`.claude/rules/ui.md`).
+- **Toolbar:** the rig's namespace, **New solver** (below), **Ghosts** (optional, off to start: a toggle: `showRigPoseSolvers` / `hideRigPoseSolvers`), **Zero** (every control of the rig back to rest, one undo step: the pose tools' Zero, on this rig whatever is selected) and Refresh.
 - **Solvers:** name, mode, status. A status that is an id mismatch or an error is red.
 - **Poses:** name, kind (Base, Combo, Undefined) and a live weight bar. **Double click a pose to go to it** (Go to Pose). **Add** (an undefined slot), **Combo** (the 2 to 4 selected base poses, captured now), **Rename** (F2 too), **Remove** (confirms; several at once, combos first), **Mirror to** (named for the other side's solver, off with none in the scene).
 - **Detail** of the first selected pose: drivers, combo parents and fixups as read from the solver. **Go to Pose** and **Capture**.
 - The window reads the scene every 400 ms while it shows, so the bars move with the rig and an undo, a redo or an edit made elsewhere shows. A weight that moved less than the two decimals shown is not a change.
-- The ghosts are drawn as the `Pivot` shape (three flat double arrows, one per axis, so they show direction) at half opacity, not RigModules' orange sphere: the editor sets `shapeType` and `wireframeAlpha` on the `*_ghost` nodes when it shows them, and leaves a ghost alone once it is styled. Display only.
+- The ghosts are not needed to author a fixup (below); they stay for the pose display (the weight bars) and for a fixup moved by hand. They are drawn as the `Pivot` shape (three flat double arrows, one per axis, so they show direction) at half opacity, not RigModules' orange sphere: the editor sets `shapeType` and `wireframeAlpha` on the `*_ghost` nodes when it shows them, and leaves a ghost alone once it is styled. Display only.
 - Every edit shows the ghosts again when they are on (the pose display is a snapshot). Closing, or destroying, the window hides them.
 
 ## Capturing a pose
 
-One **Capture** does both halves, in one command (`setRigPose capture=True`): it reads the **drivers as they are now** (the pose's location) and **the ghosts' offsets** (its fixups). So:
+One **Capture** does both halves, in one command (`setRigPose capture=True, fromControls=True`): it reads the **drivers as they are now** (the pose's location) and **the targets' own controls** (its fixups: the control's offset from rest), then puts each moved control back to rest in the same undo step. So:
 
 1. **Add** a pose (an undefined slot), and select it.
 2. **Pose the rig** so the drivers are where this pose should be. A matrix pose needs the drivers off rest (capturing at rest is an error).
-3. With **Ghosts** on, **move the sphere** of each target to where the target should sit. A ghost you leave alone adds nothing, so a capture with no ghost move records the location only.
-4. **Capture.** To refine later, double click the pose (Go to Pose), move a ghost again and **Capture again**: the new move is added to the stored fixup, and the drivers are read again from the rig as it is then, so go to the pose first.
+3. **Pose the target's control** (translate, rotate, scale) to where the target should sit, as an animator would. **Tools > Select Target Controls** selects them. No ghost is needed. A target whose control is left at rest keeps its fixup, so a capture with no move records the location only.
+4. **Capture.** To refine later, double click the pose (Go to Pose), pose a control again and **Capture again**: the new offset is added to the stored fixup, and the drivers are read again from the rig as it is then, so go to the pose first.
+
+RigModules refuses the capture, and changes nothing, in two cases; the window shows each in the status line and the log, with the fix:
+
+| Refused | Fix |
+|---|---|
+| A target's ghost and its control are both moved | Put one back: set the ghost to 0 (or hide the ghosts), or put the control back to rest |
+| A moved control has a translate, rotate or scale channel that is locked, keyed or driven and off rest (it could not go back to rest) | Unkey or unlock the channel, or put the control back to rest and move the target's ghost instead (Ghosts on). A keyed control at rest is fine |
+
+**Ghosts stay, as an option.** The toggle, the style and the re-show after an edit were already there and cost nothing to keep: a ghost still shows the weight bars, and a fixup moved on a ghost is still read when its control is at rest. The window no longer tells the user to move one.
 
 The Capture button reads "Capture location" for an undefined pose and "Capture again" for a base pose, and a line under it says what to do for the selected pose's kind.
 
@@ -43,7 +52,7 @@ The Capture button reads "Capture location" for an undefined pose and "Capture a
 | **Drivers** | One or more. Matrix: any control or bind joint (socket) of the rig, such as `armFk_00_L_MOD.start` or the control entry `spine_00_M_MOD.spine_00_M`, and an optional **measure relative to** entry. Without it the driver's motion is measured from its rest in the world; with it, in that entry's frame, so the pose holds when that entry (the spine, say) moves. It does not switch the pose on or off by space. Float: a `control.channel` id like `armFk_00_L_CTRL.rotateZ`, and no space |
 | **Targets** | One or more child plugs, like `deltoidHelper_00_L_MOD.start`. A plug is the target of one solver at most, and a module cannot drive its own child plug: both are refused in the dialog |
 
-The pickers are searchable (type words in any order to filter the list; the arrow opens it whole) and list the rig's real controls and sockets (the candidates `getRigConstraintCandidates` gives, asked of one control per module) and control channels (`rigmodules.query.get_channels`). They are editable, so an id can be typed. RigModules has no query for a module's child plugs, so the target picker comes from a table of the module types' plugs (`bmaya.core.posesolvers.CHILD_PLUGS_BY_MODULE_TYPE`, from `docs/modules.md`): a plug it lacks (a ReverseFoot's) is typed. Ids carry no namespace, as in a template; one typed with a namespace has it dropped.
+The pickers are searchable (type words in any order to filter the list; the arrow opens it whole) and list the rig's real controls and sockets (the candidates `getRigConstraintCandidates` gives, asked of one control per module) and control channels (`rigmodules.query.get_channels`). They are editable, so an id can be typed. The target picker comes from `getRigPoseSolverCandidates`: only child plugs that have a control, and not the ones a solver corrects already (those are named under the picker). Once a target is added, the matrix driver picker offers only the drivers that would not make a dependency cycle with the targets (`getRigPoseSolverCandidates` with `target`). A driver typed anyway, or added before the target, is refused by Check and Create with the same reason, before `createRigPoseSolvers` is called. If the query fails the pickers are not filtered and the plugin has the last word. Ids carry no namespace, as in a template; one typed with a namespace has it dropped.
 
 Create builds the entry (`bmaya.core.posesolvers.build_solver_entry`, checked before anything is sent) and calls `createRigPoseSolvers` through `bmaya.maya.posesolvertools.create_pose_solvers`, the function Create Pose Solvers (menu) uses too. It is one undo step with the ghosts shown again. The new solver is selected in the list. No `mirror` key is made: the command does not accept it, so make each side's solver.
 
@@ -63,7 +72,7 @@ Create builds the entry (`bmaya.core.posesolvers.build_solver_entry`, checked be
 
 ## Check, mirror, copy and settings
 
-- **Check (dry run).** The New Solver dialog has a **Check** button: it runs the same checks Create makes (name, ids, a plug taken by another solver, a driver on a target's own module), then looks each id up in the rig's lists. What Create would refuse shows in red as a problem; an id the lists do not show (a driver, a space, a child plug) is a *note*, because the lists are incomplete (RigModules has no query for every plug) and the plugin has the last word. Check sends nothing to Maya. **Tools > Check Solver** does the same for the selected solver's drivers and targets and reports its status; a mismatch or error is a problem. It cannot find a dependency cycle through a *different* module (it needs RigModules' proposed `getRigPoseSolverCandidates`), nor a target plug with no control.
+- **Check (dry run).** The New Solver dialog has a **Check** button: it runs the same checks Create makes (name, ids, a plug taken by another solver, a driver on a target's own module), then looks each id up in the rig's lists. What Create would refuse shows in red as a problem; an id the lists do not show (a driver, a space, a child plug) is a *note*, because the lists are incomplete (RigModules has no query for every plug) and the plugin has the last word. Check creates nothing: it only reads (`getRigPoseSolverCandidates`, which also finds a target with no control and a dependency cycle, both problems). **Tools > Check Solver** does the same lookup of ids for the selected solver's drivers and targets and reports its status; a mismatch or error is a problem.
 - **Mirror All Poses to Twin.** Every pose of the selected solver to its other-side solver (`_L_` and `_R_` swapped), one `mirrorRigSolverPose` per pose in one undo step, base poses first so a combo finds its parents. Poses of the same name on the twin are replaced. The window then shows the twin. The command reflects across X and pairs drivers and targets by position, so the two solvers need the same mode and numbers of drivers and targets.
 - **Copy Poses to Solver.** The selected poses (every pose when none is selected) to a solver you pick from those with the same mode and numbers of drivers and targets, such as a second solver on a mirrored rig, or a centre solver. The copy is **always reflected across X**: `mirrorRigSolverPose` is the only copy RigModules has, so a copy to a solver that should not be reflected is not offered. A combo is copied only when its parents are copied with it or already on the other solver.
 - **Solver Settings.** The kernel (`gaussian`, `inverseQuadratic`, `linear`) and the radius (0 is **auto**, the mean nearest-pose distance times 1.5) of the selected solver, set on its `kernel` and `radius` attributes in one undo step. This changes the scene's node only: a rebuild reads the template's `kernel` and `radius` keys, so copy the values there to keep them.
@@ -73,7 +82,6 @@ Create builds the entry (`bmaya.core.posesolvers.build_solver_entry`, checked be
 These came out of the first trial in a GUI Maya and are waiting on RigModules changes or the template editor, so the window does not do them:
 
 - **Edit a solver's targets and drivers after creating it, and remove a solver.** RigModules has no command that deletes or edits a `rigPoseSolver` (proposed: `deleteRigPoseSolver` and `editRigPoseSolver`).
-- **Early validation of targets and drivers.** A target with no control, or a driver downstream of a target (a dependency cycle, as `getRigConstraintCandidates` already filters for constraints), is found when the solver is created. Proposed: `getRigPoseSolverCandidates`. Until then the targets still come from the module-type table and only the error names what is wrong.
 - **Any control as a target.** A fixup sits on a child plug, so a control with no child plug (a mid-chain FkChain control) cannot be a target. This is a pass of its own on RigModules, with a matrix input array if needed.
 - **A per-pose falloff** (softness per pose) and **setting a solver's kernel and radius in the template from the window.** The window sets the scene's node only (RigModules R4/R5).
 
@@ -102,7 +110,8 @@ The RigModules docs are the source. These are the places they do not say enough,
 3. `status` is `""` or `ok` when healthy; a status containing `mismatch`, `error`, `fail` or `invalid` is shown as a problem.
 4. `controlPose` keys are control names without the namespace, each a map of channel name to number, as in the pose file example.
 5. Solver node names from `cmds.ls` (short names, `ns:name`) are accepted by every command, and the side token of a solver name is `_L_` or `_R_` (the naming convention), so the twin is found by swapping it.
-6. `setRigPose` with `capture=True` on an existing undefined pose captures it, and with `combo` on an existing combo captures it again (the docs say an existing pose is captured again).
+6. `setRigPose` with `capture=True` (always with `fromControls=True`) on an existing undefined pose captures it, and with `combo` on an existing combo captures it again (the docs say an existing pose is captured again).
 7. `mirrorRigSolverPose` replaces a pose of the same name on the other solver (documented) and keeps the name, so the window selects the pose on the source solver afterwards.
 8. `showRigPoseSolvers` is safe to call again with ghosts already out (documented: a ghost that exists stays), and `hideRigPoseSolvers` with none is not an error.
 9. `saveRigSolverPoses` accepts a path in forward slashes and makes the folder; the window starts the dialog in `<asset folder>/poses` (D98).
+10. (Checked in a standalone mayapy against the d5c7d68 build, on RigModules' `layout_rig`; not in a GUI Maya.) `getRigPoseSolverCandidates` returns ids without a namespace and a `control` with it, and a failure of the query (an older plugin) leaves the pickers unfiltered. `setRigPose(fromControls=True)` words its two refusals as `docs/commands.md` and RigModules' source do ("both its control and its ghost are moved", "locked, keyed or driven"): the editor recognises them by those phrases and passes any other error on unchanged.

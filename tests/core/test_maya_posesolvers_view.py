@@ -285,7 +285,6 @@ class Ghosts(WindowTest):
 
 
 CHOICES_SOCKETS = ("armFk_00_L_MOD.start", "spine_00_M_MOD.end")
-CHOICES_PLUGS = ("deltoidHelper_00_L_MOD.start", "armFk_00_L_MOD.start")
 CHOICES_CHANNELS = ("armFk_00_L_CTRL.rotateZ",)
 
 
@@ -298,7 +297,7 @@ class NewSolverTest(unittest.TestCase):
         from fake_posesolver_commands import FakeCommands
         self.view, self.posesolvers = view, posesolvers
         self.commands = FakeCommands()
-        choices = posesolvers.RigChoices(CHOICES_SOCKETS, CHOICES_PLUGS, CHOICES_CHANNELS)
+        choices = posesolvers.RigChoices(CHOICES_SOCKETS, (), CHOICES_CHANNELS)
         self.session = posesolvers.PoseSolverSession(self.commands, active_namespace=lambda: "hero",
                                                      rig_choices=lambda namespace: choices)
         self.window = view.PoseSolversWindow(self.session)
@@ -332,7 +331,9 @@ class NewSolverTest(unittest.TestCase):
         self.assertEqual(dialog.name_edit.text(), "poseFix_00_M_CON")
         self.posesolvers.validate_solver_name(dialog.name_edit.text())
         self.assertEqual([dialog.source_combo.itemText(i) for i in range(dialog.source_combo.count())], list(CHOICES_SOCKETS))
-        self.assertEqual([dialog.target_combo.itemText(i) for i in range(dialog.target_combo.count())], list(CHOICES_PLUGS))
+        self.assertEqual([dialog.target_combo.itemText(i) for i in range(dialog.target_combo.count())], 
+                         sorted(self.commands.plugs))   # only the plugs that have a control, none taken on an empty rig
+        self.assertFalse(dialog.taken_label.isVisibleTo(dialog))
         self.assertTrue(dialog.space_combo.isEnabled())
 
     def test_float_mode_offers_channels_and_no_space(self):
@@ -427,7 +428,7 @@ class Round3(WindowTest):
 
     def setUp(self):
         super().setUp()
-        choices = self.posesolvers.RigChoices(CHOICES_SOCKETS, CHOICES_PLUGS, CHOICES_CHANNELS)
+        choices = self.posesolvers.RigChoices(CHOICES_SOCKETS, (), CHOICES_CHANNELS)
         self.session.active_namespace = lambda: "hero"
         self.session.rig_choices = lambda namespace: choices
         self.session.select_solver(LEFT)
@@ -444,8 +445,8 @@ class Round3(WindowTest):
         dialog.add_target_button.click()
         before = len(self.commands.calls)
         dialog.check_button.click()
+        self.assertEqual({call for call, _, _ in self.commands.calls[before:]}, {"getRigPoseSolverCandidates"})   # reads only
         self.assertEqual((dialog.check_label.text(), dialog.error_label.text()), ("No problems found.", ""))
-        self.assertEqual(len(self.commands.calls), before)
         self.assertEqual(self.session.nodes.count("hero:poseFix_00_M_CON"), 0)   # nothing was made
         dialog.name_edit.setText("bad")
         dialog.check_button.click()
@@ -463,8 +464,44 @@ class Round3(WindowTest):
         dialog.check_button.click()
         self.assertIn("Note: legFk_00_L_MOD.start", dialog.check_label.text())
 
+    def test_a_plug_a_solver_has_is_not_offered_and_is_named(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        offered = [dialog.target_combo.itemText(i) for i in range(dialog.target_combo.count())]
+        self.assertNotIn("deltoid_00_L_MOD.start", offered)
+        self.assertIn("deltoidHelper_00_L_MOD.start", offered)
+        self.assertIn("deltoid_00_L_MOD.start (", dialog.taken_label.text())
+        self.assertFalse(dialog.taken_label.isHidden())
+
+    def test_the_driver_picker_hides_a_driver_that_would_make_a_cycle(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["spine_00_M_MOD.end"]}
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        listed = lambda: [dialog.source_combo.itemText(i) for i in range(dialog.source_combo.count())]
+        self.assertIn("spine_00_M_MOD.end", listed())   # no target yet: nothing to filter by
+        dialog.target_combo.setCurrentText("deltoidHelper_00_L_MOD.start")
+        dialog.add_target_button.click()
+        self.assertNotIn("spine_00_M_MOD.end", listed())
+        self.assertIn("armFk_00_L_MOD.start", listed())
+        dialog.target_list.setCurrentRow(0)
+        dialog.remove_target_button.click()
+        self.assertIn("spine_00_M_MOD.end", listed())
+
+    def test_the_dialog_shows_a_cycle_the_picker_could_not_hide(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["armFk_00_L_MOD.start"]}
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        dialog.source_combo.setCurrentText("armFk_00_L_MOD.start")   # typed: the picker is editable
+        dialog.add_driver_button.click()
+        dialog.target_combo.setCurrentText("deltoidHelper_00_L_MOD.start")
+        dialog.add_target_button.click()
+        dialog.buttons.accepted.emit()
+        self.assertIn("dependency cycle", dialog.error_label.text())
+        self.assertNotEqual(dialog.result(), dialog.DialogCode.Accepted)
+        self.assertEqual(self.commands.called("createRigPoseSolvers"), [])
+
     def test_check_solver_reports_in_the_status_line(self):
-        listed = self.posesolvers.RigChoices(("armFk_00_L_MOD.start",), ("deltoid_00_L_MOD.start",), ())
+        listed = self.posesolvers.RigChoices(("armFk_00_L_MOD.start",), (), ())
         self.session.rig_choices = lambda namespace: listed
         self.action("Check Solver").trigger()
         self.assertIn("No problems found", self.window.status_label.text())
@@ -526,7 +563,7 @@ class Round2(WindowTest):
         titles = [action.text() for action in self.window.menu_bar.actions()]
         self.assertEqual(titles, ["Tools", "Help"])
         tools = [action.text() for action in self.window.tools_menu.actions() if not action.isSeparator()]
-        self.assertEqual(tools, ["Save Poses...", "Load Poses...", "Mirror All Poses to Twin", "Copy Poses to Solver...", "Solver Settings...",
+        self.assertEqual(tools, ["Select Target Controls", "Save Poses...", "Load Poses...", "Mirror All Poses to Twin", "Copy Poses to Solver...", "Solver Settings...",
                                 "Copy Template Entry", "Create Solvers from File...", "Check Solver", "Print Solver", "Print Remap"])
         helps = self.window.help_menu.actions()
         self.assertEqual(helps[0].text(), "Pose Solvers editor")
@@ -565,11 +602,38 @@ class Round2(WindowTest):
         self.select_pose("slot")
         self.assertEqual(self.window.capture_button.text(), "Capture location")
         self.assertIn("Pose the rig", self.window.capture_hint.text())
-        self.assertIn("Turn Ghosts on", self.window.capture_hint.text())
+        self.assertIn("target's control", self.window.capture_hint.text())   # no ghost needed, so no "turn Ghosts on"
+        self.assertNotIn("Ghosts", self.window.capture_hint.text())
         self.session.capture("slot")
         self.select_pose("slot")
         self.assertEqual(self.window.capture_button.text(), "Capture again")
         self.assertIn("Go to Pose", self.window.capture_hint.text())
+
+    def test_capture_reads_the_control_with_no_ghost_shown(self):
+        self.session.add_pose("slot")
+        self.select_pose("slot")
+        self.window.capture_button.click()
+        self.assertTrue(self.commands.called("setRigPose")[-1][1]["fromControls"])
+        self.assertEqual(self.commands.ghosts, [])
+        self.assertIn("Captured slot", self.window.status_label.text())
+
+    def test_a_refused_capture_tells_the_user_how_to_fix_it(self):
+        self.session.add_pose("slot")
+        self.select_pose("slot")
+        self.commands.fail_with = "'x_00_L_MOD.start': both its control and its ghost are moved. Put one of them back first."
+        self.window.capture_button.click()
+        self.assertIn("Put one back", self.window.status_label.text())
+        self.assertTrue(self.window.status_label.property("error"))
+        self.commands.fail_with = "moved on hero:x_00_L_CTRL.translateY, which is locked, keyed or driven, so it cannot go back to rest"
+        self.window.capture_button.click()
+        self.assertIn("Unkey or unlock", self.window.status_label.text())
+
+    def test_select_target_controls_is_in_the_tools_menu(self):
+        action = next(a for a in self.window.tools_menu.actions() if a.text() == "Select Target Controls")
+        self.assertTrue(action.isEnabled())
+        action.trigger()
+        self.assertEqual(self.commands.selection, ["hero:deltoid_00_L_CTRL"])
+        self.assertIn("Selected 1 target control", self.window.status_label.text())
 
     def test_print_solver_reports_to_the_status_line(self):
         self.add_captured("a")
@@ -600,7 +664,7 @@ class Round2(WindowTest):
 
     def test_the_new_solver_dialog_uses_filtering_combos(self):
         self.session.active_namespace = lambda: "hero"
-        self.session.rig_choices = lambda namespace: self.posesolvers.RigChoices(("armFk_00_L_MOD.start", "spine_00_M_MOD.spine_00_M"), ("x_00_L_MOD.start",), ())
+        self.session.rig_choices = lambda namespace: self.posesolvers.RigChoices(("armFk_00_L_MOD.start", "spine_00_M_MOD.spine_00_M"), (), ())
         dialog = self.window.make_new_solver_dialog()
         self.addCleanup(dialog.deleteLater)
         for combo in (dialog.source_combo, dialog.space_combo, dialog.target_combo):

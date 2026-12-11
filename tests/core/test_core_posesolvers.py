@@ -137,7 +137,7 @@ class Editing(unittest.TestCase):
 
     def test_add_makes_an_undefined_slot_and_selects_it(self):
         self.assertEqual(self.session.add_pose("raise90"), "raise90")
-        self.assertEqual(self.commands.called("setRigPose"), [((LEFT,), {"pose": "raise90", "capture": False, "combo": None, "fixups": None, "controlPose": None})])
+        self.assertEqual(self.commands.called("setRigPose"), [((LEFT,), {"pose": "raise90", "capture": False, "combo": None, "fixups": None, "controlPose": None, "fromControls": False})])
         self.assertEqual(self.session.selected, ["raise90"])
         self.assertEqual(self.session.pose.kind, "undefined")
         self.assertEqual(self.events, ["changed"])
@@ -148,6 +148,44 @@ class Editing(unittest.TestCase):
         self.assertEqual(self.commands.called("setRigPose")[-1][1]["capture"], True)
         self.assertEqual(self.session.pose.kind, "base")
         self.assertTrue(self.session.pose.can_go_to)
+
+    def test_capture_reads_the_targets_own_controls(self):
+        self.session.add_pose("a")
+        self.session.capture("a")
+        self.assertTrue(self.commands.called("setRigPose")[-1][1]["fromControls"])
+        self.assertFalse(self.commands.called("setRigPose")[0][1]["fromControls"])   # an undefined slot captures nothing
+
+    def test_capture_needs_no_ghost_shown(self):
+        self.session.add_pose("a")
+        self.session.capture("a")
+        self.assertEqual(self.commands.called("showRigPoseSolvers"), [])
+        self.assertFalse(self.session.ghosts_visible)
+
+    def test_a_control_and_ghost_both_moved_says_how_to_fix_it(self):
+        self.session.add_pose("a")
+        self.commands.fail_with = "setRigPose: 'deltoid_00_L_MOD.start': both its control and its ghost are moved. Put one of them back first."
+        with self.assertRaises(posesolvers.PoseSolverError) as caught:
+            self.session.capture("a")
+        text = str(caught.exception)
+        self.assertIn("ghost", text)
+        self.assertIn("Put one back", text)
+        self.assertIn("both its control and its ghost are moved", text)   # RigModules' own words stay
+        self.assertEqual(self.commands.chunks[-1], ("close",))   # the chunk is closed: nothing is left open
+
+    def test_a_moved_control_that_cannot_return_says_to_unkey_or_unlock(self):
+        self.session.add_pose("a")
+        self.commands.fail_with = ("the control of 'deltoid_00_L_MOD.start' is moved on hero:deltoid_00_L_CTRL.translateY, "
+                                   "which is locked, keyed or driven, so it cannot go back to rest after the capture")
+        with self.assertRaises(posesolvers.PoseSolverError) as caught:
+            self.session.capture("a")
+        self.assertIn("Unkey or unlock", str(caught.exception))
+        self.assertIn("translateY", str(caught.exception))
+
+    def test_another_capture_error_passes_through_unchanged(self):
+        self.session.add_pose("a")
+        self.commands.fail_with = "something else"
+        with self.assertRaisesRegex(RuntimeError, "^something else$"):
+            self.session.capture("a")
 
     def test_capture_of_a_combo_names_its_parents_again(self):
         for name in ("a", "b"):
@@ -163,7 +201,7 @@ class Editing(unittest.TestCase):
             self.session.capture(name)
         self.session.add_pose("ab", combo=["a", "b"])
         flags = self.commands.called("setRigPose")[-1][1]
-        self.assertEqual((flags["capture"], flags["combo"]), (True, ["a", "b"]))
+        self.assertEqual((flags["capture"], flags["combo"], flags["fromControls"]), (True, ["a", "b"], True))
         self.assertEqual(self.session.pose.kind, "combo")
 
     def test_combo_rules_are_checked_before_any_command(self):
@@ -494,10 +532,93 @@ class NewSolverEntry(unittest.TestCase):
         with self.assertRaisesRegex(posesolvers.PoseSolverError, "another solver"):
             self.build(taken_targets=["deltoidHelper_00_L_MOD.start"])
 
-    def test_child_plugs_come_from_the_module_types(self):
-        ids = posesolvers.child_plug_ids([("arm_00_L_MOD", "TwoBoneIk"), ("layout_00_M_MOD", "Layout"), ("spine_00_M_MOD", "FkChain")])
-        self.assertEqual(ids, ["arm_00_L_MOD.ik", "arm_00_L_MOD.ikStart", "arm_00_L_MOD.pole", "arm_00_L_MOD.settings",
-                               "arm_00_L_MOD.start", "spine_00_M_MOD.start"])
+    def test_candidates_are_read_from_the_json(self):
+        text = json.dumps({"targets": [{"id": "a_00_L_MOD.start", "control": "hero:a_00_L_CTRL", "solver": "s_00_L_CON", "loopsWith": ["x_00_M_MOD.end"]},
+                                       {"id": "b_00_L_MOD.start", "control": "hero:b_00_L_CTRL", "solver": "", "loopsWith": []}],
+                           "drivers": ["c_00_M_MOD.end"]})
+        targets, drivers = posesolvers.parse_candidates(text)
+        self.assertEqual(targets[0], posesolvers.TargetCandidate("a_00_L_MOD.start", "hero:a_00_L_CTRL", "s_00_L_CON", ("x_00_M_MOD.end",)))
+        self.assertEqual((targets[1].solver, targets[1].loops_with, drivers), ("", (), ("c_00_M_MOD.end",)))
+        self.assertIsNone(posesolvers.parse_candidates('{"targets": []}')[1])   # no target asked: no drivers key
+        for bad in ("nope", "[]", '{"targets": [{}]}'):
+            with self.assertRaises(posesolvers.PoseSolverError):
+                posesolvers.parse_candidates(bad)
+
+    def test_choices_split_free_and_taken_plugs(self):
+        choices = posesolvers.RigChoices(targets=(posesolvers.TargetCandidate("a.start"), posesolvers.TargetCandidate("b.start", solver="hero:s_00_L_CON")))
+        self.assertEqual((choices.child_plugs, choices.free_plugs, choices.taken_plugs), (("a.start", "b.start"), ("a.start",), {"b.start": "hero:s_00_L_CON"}))
+
+
+class Candidates(unittest.TestCase):
+    """getRigPoseSolverCandidates: the pickers' targets and drivers, the cycle and no-control refusals, selecting the controls."""
+
+    DRIVER = [posesolvers.DriverSpec("armFk_00_L_MOD.start")]
+
+    def setUp(self):
+        self.commands, self.session = scene(active_namespace=lambda: "hero")
+
+    def test_choices_ask_the_rig_for_its_targets_and_mark_the_taken_ones(self):
+        choices = self.session.choices("hero")
+        self.assertEqual(self.commands.called("getRigPoseSolverCandidates")[0][1]["namespace"], "hero")
+        self.assertIn("deltoidHelper_00_L_MOD.start", choices.free_plugs)
+        self.assertEqual(choices.taken_plugs["deltoid_00_L_MOD.start"], "shoulderFix_00_L_CON")   # a solver has it already
+        self.assertNotIn("deltoid_00_L_MOD.start", choices.free_plugs)
+        self.assertEqual(choices.targets[0].control, "hero:a_00_L_CTRL")
+
+    def test_a_plug_with_no_control_is_not_offered(self):
+        self.commands.plugs = ["deltoidHelper_00_L_MOD.start"]
+        self.assertNotIn("elbowHelper_00_L_MOD.start", self.session.choices("hero").child_plugs)
+
+    def test_choices_survive_a_query_that_fails(self):
+        self.commands.candidates_fail = "no such command"
+        self.assertEqual(self.session.choices("hero").targets, ())
+
+    def test_drivers_that_would_make_a_cycle_are_left_out(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["spine_00_M_MOD.end"]}
+        self.assertEqual(self.session.driver_candidates(["deltoidHelper_00_L_MOD.start"]), ("armFk_00_L_MOD.start", "spine_00_M_MOD.spine_00_M"))
+        self.assertEqual(self.commands.called("getRigPoseSolverCandidates")[-1][1]["target"], ["deltoidHelper_00_L_MOD.start"])
+        self.assertIsNone(self.session.driver_candidates([]))   # no target: no filter, no call
+        self.commands.candidates_fail = "x"
+        self.assertIsNone(self.session.driver_candidates(["deltoidHelper_00_L_MOD.start"]))
+
+    def test_a_cycle_is_refused_before_anything_is_created(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["armFk_00_L_MOD.start"]}
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "dependency cycle"):
+            self.session.create_solver("deltoidFix_00_L_CON", "matrix", self.DRIVER, ["deltoidHelper_00_L_MOD.start"])
+        self.assertEqual(self.commands.called("createRigPoseSolvers"), [])
+        self.assertEqual(self.commands.called("getRigPoseSolverCandidates")[-1][1]["driver"], ["armFk_00_L_MOD.start"])
+        report = self.session.check_entry("deltoidFix_00_L_CON", "matrix", self.DRIVER, ["deltoidHelper_00_L_MOD.start"])
+        self.assertFalse(report.ok)
+        self.assertIn("dependency cycle", report.text)
+
+    def test_a_target_with_no_control_is_refused_before_anything_is_created(self):
+        self.commands.plugs = []
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "no control"):
+            self.session.create_solver("deltoidFix_00_L_CON", "matrix", self.DRIVER, ["deltoidHelper_00_L_MOD.start"])
+        self.assertEqual(self.commands.called("createRigPoseSolvers"), [])
+
+    def test_a_float_solver_is_not_asked_about_drivers(self):
+        self.session.create_solver("deltoidFix_00_L_CON", "float", [posesolvers.DriverSpec("armFk_00_L_CTRL.rotateZ")],
+                                   ["deltoidHelper_00_L_MOD.start"])
+        self.assertIsNone(self.commands.called("getRigPoseSolverCandidates")[-1][1]["driver"])
+
+    def test_a_query_that_fails_leaves_the_decision_to_create(self):
+        self.commands.candidates_fail = "no such command"
+        node = self.session.create_solver("deltoidFix_00_L_CON", "matrix", self.DRIVER, ["deltoidHelper_00_L_MOD.start"])
+        self.assertTrue(node.node.endswith("deltoidFix_00_L_CON"))
+
+    def test_the_controls_of_the_selected_solver_are_selected(self):
+        self.session.select_solver(LEFT)
+        self.assertEqual(self.session.select_target_controls(), ["hero:deltoid_00_L_CTRL"])
+        self.assertEqual(self.commands.selection, ["hero:deltoid_00_L_CTRL"])
+        self.assertEqual(self.commands.called("select")[-1][1], {"replace": True})
+
+    def test_selecting_controls_with_none_found_is_an_error(self):
+        self.session.select_solver(LEFT)
+        self.commands.plugs = []
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "no target with a control"):
+            self.session.select_target_controls()
+        self.assertEqual(self.commands.selection, [])
 
 
 class NewSolverSession(unittest.TestCase):
@@ -530,7 +651,8 @@ class NewSolverSession(unittest.TestCase):
         commands.chunks.clear()
         session.create_solver(**self.ENTRY)
         self.assertEqual(commands.chunks, [("open", "New solver"), ("close",)])
-        self.assertEqual([call for call, _, _ in commands.calls], ["createRigPoseSolvers", "showRigPoseSolvers"])
+        self.assertEqual([call for call, _, _ in commands.calls],
+                         ["getRigPoseSolverCandidates", "createRigPoseSolvers", "showRigPoseSolvers"])   # the read is before the chunk
 
     def test_a_shared_create_function_is_used_when_given(self):
         commands = FakeCommands()
@@ -701,19 +823,20 @@ class Round3(unittest.TestCase):
     """The dry-run check, mirroring and copying poses, and the kernel and radius settings."""
 
     CHOICES = posesolvers.RigChoices(sockets=("armFk_00_L_MOD.start", "spine_00_M_MOD.end"),
-                                     child_plugs=("elbowHelper_00_L_MOD.start",), channels=("armFk_00_L_CTRL.rotateZ",))
+                                     channels=("armFk_00_L_CTRL.rotateZ",))
 
     def checking(self):
         commands, session = scene(rig_choices=lambda namespace: self.CHOICES, active_namespace=lambda: "hero")
         return commands, session
 
-    def test_a_check_of_good_choices_has_no_problems_and_sends_nothing(self):
+    def test_a_check_of_good_choices_has_no_problems_and_changes_nothing(self):
         commands, session = self.checking()
         calls = len(commands.calls)
         report = session.check_entry("poseFix_00_M_CON", "matrix", [posesolvers.DriverSpec("armFk_00_L_MOD.start")], ["elbowHelper_00_L_MOD.start"])
         self.assertTrue(report.ok)
         self.assertEqual((report.errors, report.notes, report.text), ((), (), "No problems found."))
-        self.assertEqual(len(commands.calls), calls)
+        self.assertEqual({call for call, _, _ in commands.calls[calls:]}, {"getRigPoseSolverCandidates"})   # reads only
+        self.assertEqual(commands.chunks, [])
 
     def test_a_check_reports_what_creating_would_refuse(self):
         _, session = self.checking()
@@ -726,9 +849,9 @@ class Round3(unittest.TestCase):
     def test_ids_the_rig_does_not_list_are_notes_not_errors(self):
         _, session = self.checking()
         report = session.check_entry("poseFix_00_M_CON", "matrix", [posesolvers.DriverSpec("legFk_00_L_MOD.start", "hips_00_M_MOD.end")],
-                                     ["foot_00_L_MOD.start"])
+                                     ["elbowHelper_00_L_MOD.start"])
         self.assertTrue(report.ok)
-        self.assertEqual(len(report.notes), 3)
+        self.assertEqual(len(report.notes), 2)
         self.assertIn("legFk_00_L_MOD.start", report.text)
 
     def test_a_float_check_reads_the_channel_list(self):

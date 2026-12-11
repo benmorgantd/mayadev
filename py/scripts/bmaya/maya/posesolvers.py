@@ -39,8 +39,9 @@ def poses_folder(namespace: str) -> str:
 def read_rig_choices(namespace: str) -> bmaya.core.posesolvers.RigChoices:
     """What the New Solver pickers offer for the rig in a namespace. `sockets` are every candidate driver
     (`getRigConstraintCandidates`), controls and sockets (bind joints) alike, asked of one control per module so each
-    module's entries show from another module; child plugs come from the module types (RigModules has no query for them); channels are every
-    control's channels. A part that cannot be read is left out: the dialog's pickers are editable."""
+    module's entries show from another module; channels are every control's channels. The targets are not read here: the session
+    asks `getRigPoseSolverCandidates` for them (`PoseSolverSession.choices`). A part that cannot be read is left out: the dialog's
+    pickers are editable."""
     rigs = rigmodules.query.get_rigs(namespace)
     if not rigs:
         return bmaya.core.posesolvers.RigChoices()
@@ -57,14 +58,13 @@ def read_rig_choices(namespace: str) -> bmaya.core.posesolvers.RigChoices:
             continue
     entries = bmaya.core.driver_catalog.build_entries(namespace, sorted(candidate_ids), controls)
     sockets = tuple(entry.id for entry in entries)
-    plugs = bmaya.core.posesolvers.child_plug_ids((leaf(control.module), control.module_type) for control in first_of_module.values())
     channels: list[str] = []
     try:
         for node, found in rigmodules.query.get_channels([control.node for control in controls]).items():
             channels.extend(f"{leaf(node)}.{channel.name}" for channel in found)
     except RuntimeError:
         pass
-    return bmaya.core.posesolvers.RigChoices(sockets, tuple(plugs), tuple(channels))
+    return bmaya.core.posesolvers.RigChoices(sockets, (), tuple(channels))
 
 
 def zero_rig(namespace: str) -> int:

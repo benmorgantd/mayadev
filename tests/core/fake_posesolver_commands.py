@@ -14,6 +14,11 @@ class FakeSolver:
         self.weights = {}
 
 
+DEFAULT_PLUGS = ("a_00_L_MOD.start", "deltoid_00_L_MOD.start", "deltoidHelper_00_L_MOD.start", "elbowHelper_00_L_MOD.start",
+                 "foot_00_L_MOD.start", "spine_00_M_MOD.start", "x_00_L_MOD.start")
+DEFAULT_DRIVERS = ("armFk_00_L_MOD.start", "spine_00_M_MOD.end", "spine_00_M_MOD.spine_00_M")
+
+
 class FakeCommands:
     def __init__(self):
         self.solvers = {}
@@ -24,6 +29,11 @@ class FakeCommands:
         self.ghost_names = []    # ghost nodes showRigPoseSolvers makes, without namespace and _ghost
         self.remaps = {}         # remap node -> the channels getRigRemap returns
         self.fail_with = None    # a RuntimeError message the next pose command raises
+        self.plugs = list(DEFAULT_PLUGS)     # the child plugs that have a control (getRigPoseSolverCandidates)
+        self.driver_ids = list(DEFAULT_DRIVERS)   # the matrix drivers the query offers when targets are given
+        self.downstream = {}     # plug id -> the driver ids that depend on it (a fixup there would be a cycle)
+        self.candidates_fail = None   # a RuntimeError message getRigPoseSolverCandidates raises
+        self.selection = []      # what select() was last given
 
     def add_solver(self, node, **kwargs):
         self.solvers[node] = FakeSolver(**kwargs)
@@ -74,8 +84,27 @@ class FakeCommands:
                            "drivers": [{"source": d} for d in solver.drivers], "targets": list(solver.targets),
                            "weights": solver.weights, "poses": {"version": 1, "poses": solver.poses}})
 
-    def setRigPose(self, node, pose=None, capture=False, combo=None, fixups=None, controlPose=None):
-        self._record("setRigPose", node, pose=pose, capture=capture, combo=combo, fixups=fixups, controlPose=controlPose)
+    def select(self, nodes, replace=False):
+        self.calls.append(("select", (nodes,), {"replace": replace}))
+        self.selection = list(nodes)
+
+    def getRigPoseSolverCandidates(self, namespace=None, driver=None, target=None):
+        self.calls.append(("getRigPoseSolverCandidates", (), {"namespace": namespace, "driver": driver, "target": target}))   # a read: fail_with is for the pose commands
+        if self.candidates_fail:
+            raise RuntimeError(self.candidates_fail)
+        owner = {plug: node.rpartition(":")[2] for node, solver in self.solvers.items() for plug in solver.targets}
+        targets = [{"id": plug, "control": f"{namespace}:{plug.partition('.')[0][:-4]}_CTRL", "solver": owner.get(plug, ""),
+                    "loopsWith": [d for d in (driver or []) if d in self.downstream.get(plug, ())]} for plug in sorted(self.plugs)]
+        result = {"targets": targets}
+        if target:
+            blocked = {d for plug in target for d in self.downstream.get(plug, ())}
+            modules = {plug.partition(".")[0] for plug in target}
+            result["drivers"] = [d for d in self.driver_ids if d not in blocked and d.partition(".")[0] not in modules]
+        return json.dumps(result)
+
+    def setRigPose(self, node, pose=None, capture=False, combo=None, fixups=None, controlPose=None, fromControls=False):
+        self._record("setRigPose", node, pose=pose, capture=capture, combo=combo, fixups=fixups, controlPose=controlPose,
+                     fromControls=fromControls)
         solver = self.solvers[node]
         existing = next((p for p in solver.poses if p["name"] == pose), None)
         if existing and not capture:

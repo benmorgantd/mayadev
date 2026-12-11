@@ -4,9 +4,10 @@ No Qt and no Maya import. `commands` is `maya.cmds` or anything with the calls n
 how the tests run it, so this is plain Python. The window (bmaya.maya_ui.posesolvers) reads it and calls it, and
 bmaya.maya.posesolvers makes the one that talks to Maya.
 
-The session never touches a node plug: it reads `getRigPoseSolver`, edits with `setRigPose`, `removeRigPose`,
-`renameRigPose`, `mirrorRigSolverPose` and `loadRigSolverPoses`, writes with `saveRigSolverPoses`, and shows and hides
-the authoring display with `showRigPoseSolvers` and `hideRigPoseSolvers`. The one exception is Go to pose, which writes
+The session never touches a node plug: it reads `getRigPoseSolver` and `getRigPoseSolverCandidates`, edits with `setRigPose`
+(a capture reads the targets' own controls, `fromControls`), `removeRigPose`, `renameRigPose`, `mirrorRigSolverPose` and
+`loadRigSolverPoses`, writes with `saveRigSolverPoses`, and shows and hides the authoring display with `showRigPoseSolvers` and
+`hideRigPoseSolvers`. The one exception is Go to pose, which writes
 the channels a pose stored in its `controlPose` (documented on the method).
 """
 
@@ -181,14 +182,6 @@ _MODULE_ID = re.compile(r"^(?P<module>" + _NAME + r"MOD)\.(?P<name>[A-Za-z][A-Za
 _PLUG_ID = re.compile(r"^(?P<module>" + _NAME + r"MOD)\.(?P<name>[A-Za-z][A-Za-z0-9]*)$")
 _CHANNEL_ID = re.compile(r"^(?P<control>" + _NAME + r"CTRL)\.(?P<name>[A-Za-z][A-Za-z0-9]*)$")
 
-# The child plugs of each module type that has a control, from RigModules docs/modules.md. RigModules has no query that lists a
-# module's child plugs, so this is a table; the picker is editable, so a plug it lacks (a ReverseFoot's) can be typed.
-CHILD_PLUGS_BY_MODULE_TYPE = {
-    "FkChain": ("start",), "FkHierarchy": ("start",), "SingleJoint": ("start",), "Aim": ("target", "up"),
-    "TwoBoneIk": ("start", "ik", "pole", "settings", "ikStart"), "Ribbon": ("start", "end"),
-}
-
-
 @dataclasses.dataclass(frozen=True)
 class DriverSpec:
     """One driver of a new solver. In matrix mode source is a socket or control id `module.name` and space an optional
@@ -199,13 +192,41 @@ class DriverSpec:
 
 
 @dataclasses.dataclass(frozen=True)
+class TargetCandidate:
+    """A child plug a fixup can sit on, as getRigPoseSolverCandidates reports it: id `module.plug`, the plug's control (with its
+    namespace), the solver that corrects it already ('' for none) and the drivers asked about that already depend on it (a fixup
+    there would make a dependency cycle)."""
+
+    id: str
+    control: str = ""
+    solver: str = ""
+    loops_with: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
 class RigChoices:
-    """What the New Solver pickers offer, read from the active rig: socket ids (matrix drivers and spaces), child plug ids
-    (targets) and control channel ids (float drivers), each `thing.name` with no namespace, as a template writes them."""
+    """What the New Solver pickers offer, read from the active rig: socket ids (matrix drivers and spaces), the target candidates
+    (child plugs that have a control) and control channel ids (float drivers), each id `thing.name` with no namespace, as a
+    template writes them. `targets` comes from the session (`choices`), not from the rig reader."""
 
     sockets: tuple[str, ...] = ()
-    child_plugs: tuple[str, ...] = ()
+    targets: tuple[TargetCandidate, ...] = ()
     channels: tuple[str, ...] = ()
+
+    @property
+    def child_plugs(self) -> tuple[str, ...]:
+        """Every target candidate's id."""
+        return tuple(target.id for target in self.targets)
+
+    @property
+    def free_plugs(self) -> tuple[str, ...]:
+        """The candidates no solver corrects yet: the ones a new solver can take."""
+        return tuple(target.id for target in self.targets if not target.solver)
+
+    @property
+    def taken_plugs(self) -> dict[str, str]:
+        """Candidate id to the solver that has it, for the ones a solver has."""
+        return {target.id: target.solver for target in self.targets if target.solver}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -343,9 +364,17 @@ def entry_text(entry: dict) -> str:
     return json.dumps(entry, indent=2)
 
 
-def child_plug_ids(modules: Iterable[tuple[str, str]]) -> list[str]:
-    """Target ids for (module name, module type) pairs, from CHILD_PLUGS_BY_MODULE_TYPE, sorted. A type it lacks gives none."""
-    return sorted(f"{module}.{plug}" for module, module_type in modules for plug in CHILD_PLUGS_BY_MODULE_TYPE.get(module_type, ()))
+def parse_candidates(text: str) -> tuple[tuple[TargetCandidate, ...], tuple[str, ...] | None]:
+    """Reads getRigPoseSolverCandidates' JSON: (targets, drivers). drivers is None when the query had no `target` (the key is
+    absent). Raises PoseSolverError for text that is not that."""
+    try:
+        data = json.loads(text)
+        targets = tuple(TargetCandidate(str(entry["id"]), str(entry.get("control") or ""), str(entry.get("solver") or ""),
+                                        tuple(str(driver) for driver in entry.get("loopsWith") or ())) for entry in data["targets"])
+        drivers = tuple(str(driver) for driver in data["drivers"]) if "drivers" in data else None
+    except (TypeError, ValueError, KeyError, AttributeError) as error:
+        raise PoseSolverError("getRigPoseSolverCandidates returned text that is not a candidate list.") from error
+    return targets, drivers
 
 
 class PoseSolverSession:
@@ -355,7 +384,7 @@ class PoseSolverSession:
     `selection_changed` (only the selected poses) and `weights_changed` (only the live weights moved), and calls `poll` on a timer while it shows, which also picks up
     an undo, a redo and an edit made outside the window.
 
-    commands needs ls, objExists, setAttr, undoInfo and the RigModules commands above. active_namespace returns the
+    commands needs ls, objExists, setAttr, select, undoInfo and the RigModules commands above. active_namespace returns the
     active rig's namespace or None, and poses_folder returns where a namespace's rig keeps its pose files or ''.
 
     Undo (design): every edit is one undo chunk, holding the command and the re-show of the ghosts that follows it, so
@@ -549,7 +578,7 @@ class PoseSolverSession:
         flags: dict[str, Any] = {"pose": name}
         if combo:
             self._check_combo(solver, combo)
-            flags.update(capture=True, combo=list(combo))
+            flags.update(capture=True, combo=list(combo), fromControls=True)
         return self._edit("Add pose", lambda: self.commands.setRigPose(solver.node, **flags) or name, lambda result: [result])
 
     def _check_combo(self, solver: SolverInfo, combo: Sequence[str]) -> None:
@@ -560,17 +589,32 @@ class PoseSolverSession:
                 raise PoseSolverError(f"{parent} is not a base pose of {solver.name}: a combo is made of base poses.")
 
     def capture(self, name: str | None = None) -> str:
-        """Captures the drivers (and the ghosts' fixups) into the pose, the selected one by default. A combo passes
-        its parents again."""
+        """Captures the drivers, and the fixups read from the targets' own controls (`fromControls`: the animator poses a
+        control, the capture takes its offset and puts the control back to rest in the same undo step), into the pose, the
+        selected one by default. A ghost that was moved and a control at rest still count (RigModules reads both); a target
+        with its ghost and its control both moved, or a moved control with a locked, keyed or driven channel, is refused and
+        nothing changes. A combo passes its parents again."""
         solver = self._need_solver()
         pose = self._need_pose(name)
-        flags: dict[str, Any] = {"pose": pose.name, "capture": True}
+        flags: dict[str, Any] = {"pose": pose.name, "capture": True, "fromControls": True}
         if pose.kind == COMBO:
             flags["combo"] = list(pose.combo)
         try:
             return self._edit("Capture pose", lambda: self.commands.setRigPose(solver.node, **flags) or pose.name, lambda result: [result])
         except RuntimeError as error:
-            if "at rest" not in str(error) or isinstance(error, PoseSolverError):
+            if isinstance(error, PoseSolverError):
+                raise
+            text = str(error).strip()
+            if "control and its ghost are moved" in text:
+                raise PoseSolverError(
+                    f"{pose.name}: a target's control and its ghost are both moved, and the capture cannot tell which one you mean. "
+                    f"Put one back: set the ghost's channels to 0 (or hide the ghosts), or put the control back to rest. ({text})") from error
+            if "locked, keyed or driven" in text:
+                raise PoseSolverError(
+                    f"{pose.name}: a moved control has a channel that is locked, keyed or driven, so the capture could not put it back "
+                    "to rest. Unkey or unlock that channel (or break what drives it) and capture again, or put the control back to rest "
+                    f"and move the target's ghost instead (Ghosts on). ({text})") from error
+            if "at rest" not in text:
                 raise
             raise PoseSolverError(
                 f"{pose.name}: every driver of {solver.name} is at rest, so there is no location to capture. Move or rotate a driver "
@@ -628,21 +672,21 @@ class PoseSolverSession:
         return twin
 
     def check_entry(self, name: str, mode: str, drivers: Sequence[DriverSpec], targets: Sequence[str]) -> CheckReport:
-        """A dry run of a new solver: the checks create_solver makes, then the ids against the rig's lists. Sends nothing to Maya and
-        changes nothing. A name, id or conflict that would be refused is an error; an id the lists do not show is a note."""
+        """A dry run of a new solver: the checks create_solver makes (including RigModules' candidates, asked now: a target with no
+        control, a dependency cycle), then the ids against the rig's lists. Creates nothing and changes nothing. What would be
+        refused is an error; an id the lists do not show is a note."""
         try:
             entry = self.build_entry(name, mode, drivers, targets)
         except PoseSolverError as error:
             return CheckReport(errors=(str(error),))
         namespace = self.create_namespace()
-        choices = self.rig_choices(namespace) if namespace is not None else RigChoices()
-        return CheckReport(notes=tuple(self._unlisted(entry, choices)))
+        return CheckReport(notes=tuple(self._unlisted(entry, self.choices(namespace))))
 
     def check_solver(self) -> CheckReport:
         """The selected solver's drivers and targets against the rig's lists, and its status. Reads only."""
         solver = self._need_solver()
         errors = [f"status: {solver.status}"] if solver.has_problem else []
-        choices = self.rig_choices(solver.namespace)
+        choices = self.choices(solver.namespace)
         entry = {"mode": solver.mode, "drivers": [{"source": driver} for driver in solver.drivers], "targets": list(solver.targets)}
         return CheckReport(errors=tuple(errors), notes=tuple(self._unlisted(entry, choices)))
 
@@ -658,10 +702,78 @@ class PoseSolverSession:
             space = driver.get("space")
             if space and choices.sockets and space not in choices.sockets:
                 notes.append(f"{space} (measure relative to) is not in this rig's sockets and controls.")
-        if choices.child_plugs:
-            notes.extend(f"{target} is not a child plug this rig is known to have: the plugin may still accept it, or refuse it "
-                         "at once for a plug with no control." for target in entry["targets"] if target not in choices.child_plugs)
         return notes
+
+    # --- candidates (getRigPoseSolverCandidates)
+
+    def candidates(self, namespace: str | None = None, drivers: Sequence[str] = (), targets: Sequence[str] = ()
+                   ) -> tuple[tuple[TargetCandidate, ...], tuple[str, ...] | None]:
+        """What a pose solver can be built on in a rig, from RigModules: (the child plugs that have a control, each with the solver
+        that corrects it and which of `drivers` already depend on it; the matrix drivers that depend on none of `targets` and are
+        not on their modules, or None when no targets were given). Ids have no namespace. Reads only. Raises RuntimeError (the
+        command's) when the plugin refuses."""
+        flags: dict[str, Any] = {"namespace": self.namespace if namespace is None else namespace}
+        if drivers:
+            flags["driver"] = list(drivers)
+        if targets:
+            flags["target"] = list(targets)
+        return parse_candidates(self.commands.getRigPoseSolverCandidates(**flags))
+
+    def choices(self, namespace: str | None) -> RigChoices:
+        """The New Solver pickers' lists: the rig reader's sockets and channels, and the targets RigModules says have a control.
+        A rig the query cannot read gives no targets."""
+        if namespace is None:
+            return RigChoices()
+        choices = self.rig_choices(namespace)
+        try:
+            targets, _ = self.candidates(namespace)
+        except RuntimeError:
+            return choices
+        return dataclasses.replace(choices, targets=targets)
+
+    def driver_candidates(self, targets: Sequence[str], namespace: str | None = None) -> tuple[str, ...] | None:
+        """The matrix driver ids that would not make a dependency cycle with these targets (none depends on their plugs, none is on
+        their modules), or None when there are no targets or the query failed, which means "do not filter"."""
+        if not targets:
+            return None
+        try:
+            return self.candidates(self.create_namespace() if namespace is None else namespace, targets=targets)[1]
+        except RuntimeError:
+            return None
+
+    def _candidate_problems(self, entry: dict) -> list[str]:
+        """What RigModules would refuse about an entry's targets, asked now: a target with no control, and a matrix driver that already
+        depends on a target's plug (a dependency cycle). Empty when the query fails or the scene has no rig: createRigPoseSolvers
+        has the last word."""
+        namespace = self.create_namespace()
+        if namespace is None:
+            return []
+        matrix = entry.get("mode") != FLOAT
+        try:
+            targets, _ = self.candidates(namespace, drivers=[driver["source"] for driver in entry["drivers"]] if matrix else ())
+        except RuntimeError:
+            return []
+        by_id = {target.id: target for target in targets}
+        problems = []
+        for target in entry["targets"]:
+            found = by_id.get(target)
+            if found is None:
+                problems.append(f"{target} has no control, or is not a child plug of this rig: a fixup is read from the target's control, "
+                                "so pick a plug the list offers.")
+            elif found.loops_with:
+                problems.append(f"{', '.join(found.loops_with)} already depends on {target}, so a fixup there would make a dependency "
+                                "cycle. Drive from a part that does not follow this target, or pick another target.")
+        return problems
+
+    def select_target_controls(self) -> list[str]:
+        """Selects the controls of the selected solver's targets, to pose them. Returns their names."""
+        solver = self._need_solver()
+        found, _ = self.candidates(solver.namespace)
+        controls = [target.control for target in found if target.id in solver.targets and target.control]
+        if not controls:
+            raise PoseSolverError(f"{solver.name} has no target with a control in this scene.")
+        self.commands.select(controls, replace=True)
+        return controls
 
     def compatible_solvers(self) -> list[str]:
         """The other solvers of this namespace a pose can be copied to: the same mode and the same number of drivers and targets."""
@@ -815,10 +927,15 @@ class PoseSolverSession:
         return targets
 
     def build_entry(self, name: str, mode: str, drivers: Sequence[DriverSpec], targets: Sequence[str]) -> dict:
-        """The checked poseSolvers entry for these choices, against this rig's other solvers. Sends nothing."""
+        """The checked poseSolvers entry for these choices, against this rig's other solvers and RigModules' candidates (a target
+        with no control, a dependency cycle). Creates nothing."""
         if self.create_namespace() is None:
             raise PoseSolverError("There is no RigModules rig in the scene to put a solver on.")
-        return build_solver_entry(name, mode, drivers, targets, self.taken_names(), self.taken_targets())
+        entry = build_solver_entry(name, mode, drivers, targets, self.taken_names(), self.taken_targets())
+        problems = self._candidate_problems(entry)
+        if problems:
+            raise PoseSolverError("\n".join(problems))
+        return entry
 
     def create_solver(self, name: str, mode: str, drivers: Sequence[DriverSpec], targets: Sequence[str]) -> CreatedSolver:
         """Makes the solver on the rig with createRigPoseSolvers (the same code path as Create Pose Solvers), selects it,
