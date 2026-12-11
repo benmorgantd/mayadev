@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 import bmaya.core.asset.posefiles
+import bmaya.core.log
 import bmaya.core.observable
 from bmaya.core.asset.posefiles import SolverFile
 
@@ -423,6 +424,31 @@ def write_sidecar(pose_file: str, entry: dict) -> str:
         json.dump([entry], handle, indent=2)
         handle.write("\n")
     return path
+
+
+def _kernel_names(commands: Any, node: str) -> list[str]:
+    return (commands.attributeQuery("kernel", node=node, listEnum=True) or [""])[0].split(":")
+
+
+def read_settings(commands: Any, node: str) -> SolverSettings:
+    """The kernel and radius of a solver node, read from it."""
+    kernels = _kernel_names(commands, node)
+    index = int(commands.getAttr(f"{node}.kernel"))
+    kernel = kernels[index] if 0 <= index < len(kernels) else ""
+    return SolverSettings(kernel, float(commands.getAttr(f"{node}.radius")), tuple(kernels))
+
+
+def save_solver_list(commands: Any, node: str, pose_file: str) -> str | None:
+    """Writes the definition of the solver `node` beside its pose file (the one writer, for the Pose Solvers window and the
+    asset's pose files handler), so a new scene can build the solver again with Create Solvers from File. Returns the path. A
+    solver that cannot be read, or a folder that cannot be written, leaves the poses saved: it logs a warning and returns None."""
+    try:
+        info = parse_solver(node, commands.getRigPoseSolver(node))
+        settings = read_settings(commands, node)
+        return write_sidecar(pose_file, solver_entry(info, settings.kernel, settings.radius))
+    except (OSError, RuntimeError, PoseSolverError) as error:
+        bmaya.core.log.warning(f"The poses of {node} are saved, but its solver list was not: {error}")
+        return None
 
 
 def is_pose_file(data: object) -> bool:
@@ -995,20 +1021,13 @@ class PoseSolverSession:
 
     def settings(self) -> SolverSettings:
         """The selected solver's kernel and radius, read from its node."""
-        solver = self._need_solver()
-        kernels = self._kernel_names(solver.node)
-        index = int(self.commands.getAttr(f"{solver.node}.kernel"))
-        kernel = kernels[index] if 0 <= index < len(kernels) else ""
-        return SolverSettings(kernel, float(self.commands.getAttr(f"{solver.node}.radius")), tuple(kernels))
-
-    def _kernel_names(self, node: str) -> list[str]:
-        return (self.commands.attributeQuery("kernel", node=node, listEnum=True) or [""])[0].split(":")
+        return read_settings(self.commands, self._need_solver().node)
 
     def set_settings(self, kernel: str, radius: float) -> SolverSettings:
         """Sets the selected solver's kernel and radius (0 is automatic) in one undo step. The scene's node only: the template's
         `kernel` and `radius` keys are what a rebuild reads, so change them there to keep it. Returns the new settings."""
         solver = self._need_solver()
-        kernels = self._kernel_names(solver.node)
+        kernels = _kernel_names(self.commands, solver.node)
         if kernel not in kernels:
             raise PoseSolverError(f"The kernel is one of {', '.join(kernels)}, not {kernel!r}.")
         if not 0.0 <= radius <= MAX_RADIUS:
@@ -1114,13 +1133,7 @@ class PoseSolverSession:
         """Writes the selected solver's definition beside its pose file (`<name>.rigsolver.json`), so a new scene can build the
         solver again with Create Solvers from File. A solver that can't be read leaves the poses saved and writes nothing."""
         solver = self.solver
-        if solver is None:
-            return None
-        try:
-            settings = self.settings()
-            return write_sidecar(pose_file, solver_entry(solver, settings.kernel, settings.radius))
-        except (OSError, RuntimeError, PoseSolverError):
-            return None
+        return save_solver_list(self.commands, solver.node, pose_file) if solver is not None else None
 
     def load(self, file: str) -> str:
         """Replaces the solver's poses with the file's, in one undo step. Returns 'ok' or 'idMismatch'."""

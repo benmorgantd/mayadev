@@ -909,6 +909,32 @@ class Round2(unittest.TestCase):
         self.assertEqual(written[0]["targets"], ["deltoid_00_L_MOD.start"])
         self.assertNotIn("poseFile", written[0])
 
+    def test_a_solver_list_that_cannot_be_written_warns_and_leaves_the_poses_saved(self):
+        import tempfile
+        from unittest import mock
+        commands, session = scene(active_namespace=lambda: "hero")
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        with mock.patch("bmaya.core.log.warning") as warning, \
+                mock.patch("bmaya.core.posesolvers.write_sidecar", side_effect=OSError("read-only")):
+            saved = session.save(os.path.join(folder, "p.rigposes.json"))
+            self.assertIsNone(posesolvers.save_solver_list(commands, LEFT, saved))
+        self.assertEqual(warning.call_count, 2)
+        self.assertIn("read-only", warning.call_args[0][0])
+        self.assertEqual(len(commands.called("saveRigSolverPoses")), 1)
+
+    def test_the_one_writer_reads_the_kernel_and_radius_of_the_node(self):
+        import tempfile
+        commands, session = scene(active_namespace=lambda: "hero")
+        commands.attrs[LEFT + ".kernel"] = 2
+        commands.attrs[LEFT + ".radius"] = 2.5
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        path = posesolvers.save_solver_list(commands, LEFT, os.path.join(folder, "p.rigposes.json"))
+        with open(path, encoding="utf-8") as handle:
+            entry = json.load(handle)[0]
+        self.assertEqual((entry["kernel"], entry["radius"]), ("linear", 2.5))
+
     def test_solver_entry_keeps_the_space_weight_mode_kernel_and_radius(self):
         info = posesolvers.SolverInfo(node="hero:a_00_L_CON", mode="float", status="", drivers=("c.rotateZ",), targets=("t_00_L_MOD.start",),
                                       poses=(), driver_specs=(posesolvers.DriverSpec("c.rotateZ", "", 2.0),))
