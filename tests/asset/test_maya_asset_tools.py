@@ -2474,7 +2474,10 @@ class AddTwistJoints(unittest.TestCase):
             self.tools.add_twist_joints_interactive()
 
     def test_the_tool_uses_the_selection_order_and_the_form(self):
-        self.cmds.select(self.start, self.end, replace=True)
+        # One at a time, as a person picks: with selection order tracking on (another test turns it on), a single
+        # select(start, end) of a parent and its child comes back as end, start.
+        self.cmds.select(self.start, replace=True)
+        self.cmds.select(self.end, add=True)
         settings = self.tools.TwistJointSettings(name="tw", count=3, skin=False)
         joints = self.tools.add_twist_joints_interactive(self.prompter(settings))
         self.assertEqual(len(joints), 3)
