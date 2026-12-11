@@ -19,6 +19,7 @@ import rigmodules.query
 
 import bmaya.core.driver_catalog
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.observable
 import bmaya.maya.activerig
 import bmaya.maya.eventsregistry
@@ -290,8 +291,8 @@ class RigPanelSession:
         rig = self._rig_of(control)
         controls = rigmodules.query.get_rig_controls(rig.rig_root)
         constraints = rigmodules.query.get_rig_constraints(rig.rig_root)
-        by_control = {bmaya.core.driver_catalog.leaf_name(info.control): info for info in constraints}
-        own = by_control.get(bmaya.core.driver_catalog.leaf_name(control))
+        by_control = {bmaya.core.nodenames.leaf_name(info.control): info for info in constraints}
+        own = by_control.get(bmaya.core.nodenames.leaf_name(control))
         driven = [driver.source for driver in own.drivers if driver.source] if own else []
         colors = {}
         for info in controls:
@@ -301,7 +302,7 @@ class RigPanelSession:
         entries = bmaya.core.driver_catalog.build_entries(rig.namespace or rig.rig_name, [c.id for c in candidates], controls, colors, driven)
         mirror_control = self._mirror_of(control, controls)
         mirrored: list[str] = []
-        mirror_constraint = by_control.get(bmaya.core.driver_catalog.leaf_name(mirror_control)) if mirror_control else None
+        mirror_constraint = by_control.get(bmaya.core.nodenames.leaf_name(mirror_control)) if mirror_control else None
         for driver in mirror_constraint.drivers if mirror_constraint else ():
             mirrored_id = bmaya.core.driver_catalog.mirror_driver_id(driver.source, controls) if driver.source else None
             if mirrored_id is not None:
@@ -332,7 +333,7 @@ class RigPanelSession:
 
     def _rig_of(self, control: str) -> rigmodules.query.RigInfo:
         """The rig whose namespace the control carries, else the active rig."""
-        namespace = control.rsplit("|", 1)[-1].rpartition(":")[0]
+        namespace = bmaya.core.nodenames.namespace_of(control)
         rig = next((rig for rig in self.rigs if rig.namespace == namespace), self.rig)
         if rig is None:
             raise RuntimeError(f"{control} is in no rig of the scene. Refresh the panel.")
@@ -340,9 +341,9 @@ class RigPanelSession:
 
     def _mirror_of(self, control: str, controls: list[rigmodules.query.RigControl]) -> str:
         """The control on the other side, or "" for a Center control or one with no mirror."""
-        leaf = bmaya.core.driver_catalog.leaf_name(control)
-        info = next((info for info in controls if bmaya.core.driver_catalog.leaf_name(info.node) == leaf), None)
-        if info is None or not info.mirror or bmaya.core.driver_catalog.leaf_name(info.mirror) == leaf:
+        leaf = bmaya.core.nodenames.leaf_name(control)
+        info = next((info for info in controls if bmaya.core.nodenames.leaf_name(info.node) == leaf), None)
+        if info is None or not info.mirror or bmaya.core.nodenames.leaf_name(info.mirror) == leaf:
             return ""
         return info.mirror
 
@@ -352,9 +353,9 @@ class RigPanelSession:
         mirror_control = self._mirror_of(control, controls)
         if not mirror_control:
             return [f"{control} has no mirror control."]
-        mirror_leaf = bmaya.core.driver_catalog.leaf_name(mirror_control)
+        mirror_leaf = bmaya.core.nodenames.leaf_name(mirror_control)
         # get_rig_constraints, not find_control_space: that one reports no space for a constraint with a single driver.
-        if all(bmaya.core.driver_catalog.leaf_name(info.control) != mirror_leaf for info in rigmodules.query.get_rig_constraints(rig_root)):
+        if all(bmaya.core.nodenames.leaf_name(info.control) != mirror_leaf for info in rigmodules.query.get_rig_constraints(rig_root)):
             return [f"{mirror_control} has no constraint, so it got no drivers."]
         allowed = {candidate.id for candidate in rigmodules.query.get_constraint_candidates(mirror_control)}
         skipped = []

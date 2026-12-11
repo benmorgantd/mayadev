@@ -22,6 +22,7 @@ import bmaya.core.observable
 import bmaya.core.prompts
 import bmaya.maya.assettools
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
+from bmaya.core.nodenames import namespace_of
 
 SIDES = ("Center", "Left", "Right")
 JOINT_FIELDS = (
@@ -32,12 +33,6 @@ JOINT_FIELDS = (
 )
 MAX_SELECTED = 2000   # a bigger selection is not read: select all costs nothing
 MAX_CONTROLS_LISTED = 200
-
-
-def namespace_of(node: str) -> str:
-    """The namespace of a node's leaf name, without the trailing colon: "" for the root namespace."""
-    leaf = node.rsplit("|", 1)[-1]
-    return leaf.rpartition(":")[0]
 
 
 class MarkupModel:

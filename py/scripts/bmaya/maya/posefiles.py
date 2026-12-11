@@ -8,9 +8,7 @@ Which file a solver uses and how it stands is `bmaya.core.asset.posefiles`. The 
 
 from __future__ import annotations
 
-import json
 import os
-from collections.abc import Iterable
 
 import maya.cmds as cmds
 import rigmodules.query
@@ -19,9 +17,9 @@ import bmaya.core.asset
 import bmaya.core.asset.handlers
 import bmaya.core.asset.posefiles
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.posesolvers
 import bmaya.maya.assethandlers
-import bmaya.maya.posesolvertools
 
 from bmaya.core.asset.posefiles import PoseFilesReport, SolverData, SolverFile
 
@@ -32,18 +30,17 @@ def scene_solvers(namespace: str, only: str | None = None) -> list[SolverData]:
     """The pose solvers of the rig in a namespace, as the comparison needs them, or only the one node `only` names. A solver
     that can't be read is left out."""
     found = []
-    for node in bmaya.maya.posesolvertools.list_nodes(bmaya.maya.posesolvertools.SOLVER_TYPE, namespace):
-        if only is not None and node.rsplit("|", 1)[-1] != only.rsplit("|", 1)[-1]:
+    for node in cmds.ls(type=bmaya.core.posesolvers.SOLVER_TYPE, long=True) or []:
+        if bmaya.core.nodenames.namespace_of(node) != namespace:
+            continue
+        if only is not None and bmaya.core.nodenames.short_name(node) != bmaya.core.nodenames.short_name(only):
             continue
         try:
-            text = cmds.getRigPoseSolver(node)
-            info = bmaya.core.posesolvers.parse_solver(node, text)
-        except (RuntimeError, bmaya.core.posesolvers.PoseSolverError) as error:
+            info = bmaya.core.posesolvers.parse_solver(node, cmds.getRigPoseSolver(node))
+        except RuntimeError as error:   # PoseSolverError is one
             bmaya.core.log.warning(f"The pose solver {node} could not be read: {error}")
             continue
-        stored = json.loads(text).get("poses") or {}
-        poses = stored.get("poses", []) if isinstance(stored, dict) else stored
-        found.append(SolverData(node, info.name, info.drivers, info.targets, tuple(poses)))
+        found.append(SolverData(node, info.name, info.drivers, info.targets, info.stored_poses))
     return sorted(found, key=lambda solver: solver.name)
 
 
@@ -71,17 +68,6 @@ def rig_of(namespace: str) -> tuple[bmaya.core.asset.Asset, str] | None:
     return None
 
 
-def to_save(files: Iterable[SolverFile], solvers: Iterable[SolverData]) -> list[SolverFile]:
-    """The files Save writes: each solver with poses whose file is not already what the scene holds, and never a mirror copy."""
-    with_poses = {solver.node for solver in solvers if solver.poses}
-    return [file for file in files if file.writes and file.state != bmaya.core.asset.posefiles.MATCHES and file.node in with_poses]
-
-
-def to_load(files: Iterable[SolverFile]) -> list[SolverFile]:
-    """The files Load reads: each readable file the scene's solver does not already match."""
-    return [file for file in files if file.loads and file.state != bmaya.core.asset.posefiles.MATCHES]
-
-
 def save(asset: bmaya.core.asset.Asset, files: list[SolverFile]) -> list[str]:
     """Writes the files through the poses handler: a local version of the poses folder first. Not undoable. Returns the paths.
     Two solvers that share a file (the template names one for both) write it in turn: the last one's poses stay, so Save
@@ -106,23 +92,24 @@ def load(asset: bmaya.core.asset.Asset, files: list[SolverFile]) -> dict[str, st
 
 def solver_file(node: str) -> SolverFile | None:
     """The file of one solver and how it stands, or None when its rig was not built from an asset."""
-    namespace = bmaya.core.posesolvers.split_node(node)[0]
-    found = rig_of(namespace)
+    return _file_of(node, rig_of(bmaya.core.nodenames.namespace_of(node)))
+
+
+def _file_of(node: str, found: tuple[bmaya.core.asset.Asset, str] | None) -> SolverFile | None:
     if found is None:
         return None
-    asset, rig = found
+    namespace = bmaya.core.nodenames.namespace_of(node)
     solvers = scene_solvers(namespace, only=node)
     if not solvers:
         return None
-    files = report(asset, rig, namespace, solvers).files
+    files = report(found[0], found[1], namespace, solvers).files
     return files[0] if files else None
 
 
 def save_solver(node: str) -> str:
     """Writes one solver's poses to its file in its asset. Raises RuntimeError for a rig with no asset and for a mirror copy."""
-    namespace = bmaya.core.posesolvers.split_node(node)[0]
-    found = rig_of(namespace)
-    file = solver_file(node)
+    found = rig_of(bmaya.core.nodenames.namespace_of(node))
+    file = _file_of(node, found)
     if found is None or file is None:
         raise RuntimeError(f"{node} is not on a rig built from an asset, so it has no poses folder.")
     if not file.writes:

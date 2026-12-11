@@ -12,6 +12,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.asset.posefiles
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.posesolvers
 import bmaya.core.prompts
 from bmaya.maya_ui import filtercombo, helpmenu, host, theme, widgets
@@ -255,7 +256,7 @@ class NewSolverDialog(QtWidgets.QDialog):
         counts = []
         if taken:
             sections.append("Already corrected by a solver (a plug has one solver at most):\n" + "\n".join(
-                f"{plug} ({bmaya.core.posesolvers.split_node(solver)[1]})" for plug, solver in taken.items()))
+                f"{plug} ({bmaya.core.nodenames.split_node(solver)[1]})" for plug, solver in taken.items()))
             counts.append(f"{len(taken)} already have a solver")
         if cycle:
             sections.append("Left out because they would make a dependency cycle:\n" + "\n".join(cycle))
@@ -611,7 +612,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
             created = session.created
             self.note_row.setVisible(created is not None)
             if created is not None:
-                self.note_label.setText(f"{bmaya.core.posesolvers.split_node(created.node)[1]} exists in this scene only: a rebuild "
+                self.note_label.setText(f"{bmaya.core.nodenames.split_node(created.node)[1]} exists in this scene only: a rebuild "
                                         "from the template loses it. Copy its entry and paste it into the rig template's poseSolvers.")
 
             self.pose_tree.clear()
@@ -704,7 +705,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.rename_button.setEnabled(len(selected) == 1)
         self.remove_button.setEnabled(bool(selected))
         self.mirror_button.setEnabled(bool(pose is not None and twin is not None and len(selected) == 1))
-        self.mirror_button.setText(f"Mirror to {bmaya.core.posesolvers.split_node(twin)[1]}" if twin else "Mirror to")
+        self.mirror_button.setText(f"Mirror to {bmaya.core.nodenames.split_node(twin)[1]}" if twin else "Mirror to")
         self.mirror_button.setToolTip("Copy the pose to the other side's solver, reflected across X." if twin else
                                       "Needs the other side's solver (_L_ and _R_ in the names) in the scene.")
         self.capture_button.setEnabled(pose is not None and len(selected) == 1)
@@ -883,7 +884,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if not nodes:
             self.run(self._fail, "There is no other solver with this one's mode and number of drivers and targets.")
             return
-        names = [bmaya.core.posesolvers.split_node(node)[1] for node in nodes]
+        names = [bmaya.core.nodenames.split_node(node)[1] for node in nodes]
         chosen = self.prompter.choose("Copy Poses", "Copy to solver (reflected across X):", names)
         if chosen not in names:
             return
@@ -924,7 +925,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if not nodes:
             self.run(self._no_remaps)
             return
-        names = [bmaya.core.posesolvers.split_node(node)[1] for node in nodes]
+        names = [bmaya.core.nodenames.split_node(node)[1] for node in nodes]
         node = nodes[0] if len(nodes) == 1 else None
         if node is None:
             chosen = self.prompter.choose("Print Remap", "Remap:", names)
@@ -943,7 +944,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if file:
             nodes = self.run(self.session.create_from_file, file)
             if nodes:
-                text = f"Created {', '.join(bmaya.core.posesolvers.split_node(node)[1] for node in nodes)}. They are in this scene only."
+                text = f"Created {', '.join(bmaya.core.nodenames.split_node(node)[1] for node in nodes)}. They are in this scene only."
                 found = self.session.asset_file()
                 if found is not None and found.loads:
                     text += f" Its poses are in {found.relative}: Tools > Load Poses from Asset puts them in."

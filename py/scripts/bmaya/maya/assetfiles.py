@@ -432,15 +432,14 @@ class PosesAction(FileAction):
         report = model.pose_report
         if model.context.rig is None:
             return "The asset has no rig", False, ""
+        if report is not None and report.files:
+            return report.summary, report.has_problem, report.detail
+        count = len(bmaya.core.asset.posefiles.poses_folder_files(model.asset.path(self.key)))   # read once, for either case
+        files = f"{count} pose file" + ("" if count == 1 else "s")
         if report is None:
-            count = len(bmaya.core.asset.posefiles.poses_folder_files(model.asset.path(self.key)))
-            files = f"{count} pose file" + ("" if count == 1 else "s")
             return f"{files}. Build the rig to compare them with its solvers", False, ""
-        if not report.files:
-            count = len(bmaya.core.asset.posefiles.poses_folder_files(model.asset.path(self.key)))
-            if count:
-                files = f"{count} pose file" + ("" if count == 1 else "s")
-                return f"No pose solvers in the scene, {files}", False, report.detail
+        if not report.files and count:
+            return f"No pose solvers in the scene, {files}", False, report.detail
         return report.summary, report.has_problem, report.detail
 
     def more(self, model):
@@ -460,9 +459,9 @@ class PosesAction(FileAction):
     def tools(self, model):
         blocked = model.rig_blocked()
         report, solvers = model.pose_report, model.pose_solvers
-        save = blocked or ("" if report and bmaya.maya.posefiles.to_save(report.files, solvers) else
+        save = blocked or ("" if report and bmaya.core.asset.posefiles.to_save(report.files, solvers) else
                            "Every solver's file already holds its poses, or the solver has none.")
-        load = blocked or ("" if report and bmaya.maya.posefiles.to_load(report.files) else
+        load = blocked or ("" if report and bmaya.core.asset.posefiles.to_load(report.files) else
                            "No solver has a file that differs from its poses.")
         return (RowTool("open_pose_solvers", "Open Pose Solvers", "The Pose Solvers editor, on this rig: poses are authored there.", blocked),
                 RowTool("save_poses", "Save Poses", "Writes the file of each solver whose file is not what the scene holds. The old poses "
@@ -486,7 +485,7 @@ class PosesAction(FileAction):
 
     def _save(self, model):
         model.read_poses()   # the scene may have moved on since the row was read
-        files = bmaya.maya.posefiles.to_save(model.pose_report.files, model.pose_solvers)
+        files = bmaya.core.asset.posefiles.to_save(model.pose_report.files, model.pose_solvers)
         if not files:
             raise RuntimeError("Every solver's file already holds its poses, or the solver has none.")
         replaced = [file for file in files if os.path.exists(file.path)]
@@ -499,7 +498,7 @@ class PosesAction(FileAction):
 
     def _load(self, model):
         model.read_poses()
-        files = bmaya.maya.posefiles.to_load(model.pose_report.files)
+        files = bmaya.core.asset.posefiles.to_load(model.pose_report.files)
         if not files:
             raise RuntimeError("No solver has a file that differs from its poses.")
         differs = [file.name for file in files if file.state == bmaya.core.asset.posefiles.DIFFERS]

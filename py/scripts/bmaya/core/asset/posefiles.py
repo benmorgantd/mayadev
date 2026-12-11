@@ -270,6 +270,17 @@ def solver_file(asset_folder: str, poses_relative: str, solver: SolverData, entr
     return SolverFile(solver.node, solver.name, relative, path, origin, state, detail, count, modified)
 
 
+def to_save(files: Iterable[SolverFile], solvers: Iterable[SolverData]) -> list[SolverFile]:
+    """The files Save writes: each solver with poses whose file is not already what the scene holds, and never a mirror copy."""
+    with_poses = {solver.node for solver in solvers if solver.poses}
+    return [file for file in files if file.writes and file.state != MATCHES and file.node in with_poses]
+
+
+def to_load(files: Iterable[SolverFile]) -> list[SolverFile]:
+    """The files Load reads: each readable file the scene's solver does not already match."""
+    return [file for file in files if file.loads and file.state != MATCHES]
+
+
 def assess(asset_folder: str, poses_relative: str, solvers: Iterable[SolverData],
            entries: dict[str, TemplateSolver]) -> PoseFilesReport:
     """Every scene solver's file and state, and the template's solvers the scene lacks (a mirrored one's twin is the scene's

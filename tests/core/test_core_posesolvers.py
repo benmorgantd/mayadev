@@ -32,10 +32,11 @@ def scene(**kwargs):
 
 class Names(unittest.TestCase):
 
-    def test_split_node(self):
-        self.assertEqual(posesolvers.split_node("a:b:c_CON"), ("a:b", "c_CON"))
-        self.assertEqual(posesolvers.split_node("|grp|hero:x_CON"), ("hero", "x_CON"))
-        self.assertEqual(posesolvers.split_node("x_CON"), ("", "x_CON"))
+    def test_the_twin_name_of_a_solver_is_the_asset_twin_name_with_the_namespace(self):
+        import bmaya.core.asset.posefiles
+        for name in ("shoulderFix_00_L_CON", "shoulderFix_00_R_CON", "spineFix_00_M_CON"):
+            twin = bmaya.core.asset.posefiles.twin_name(name)
+            self.assertEqual(posesolvers.twin_name("|g|hero:" + name), f"hero:{twin}" if twin else None)
 
     def test_twin_swaps_the_side_token_and_keeps_the_namespace(self):
         self.assertEqual(posesolvers.twin_name(LEFT), RIGHT)
@@ -51,6 +52,28 @@ class Names(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
+
+    def test_poses_stored_as_the_list_itself_are_read_and_kept(self):
+        poses = [{"name": "a", "drivers": {"d": 1.0}}]
+        info = posesolvers.parse_solver(LEFT, json.dumps({"poses": poses}))
+        self.assertEqual([pose.name for pose in info.poses], ["a"])
+        self.assertEqual(info.stored_poses, tuple(poses))
+        self.assertEqual(posesolvers.parse_solver(LEFT, json.dumps({"poses": {"version": 1, "poses": poses}})).stored_poses, tuple(poses))
+
+    def test_a_malformed_pose_is_a_pose_solver_error(self):
+        for bad in ([{"drivers": {}}], ["a"], [{"name": "a", "combo": 5}], [{"name": "a"}, None]):
+            with self.assertRaises(posesolvers.PoseSolverError, msg=str(bad)):
+                posesolvers.parse_solver(LEFT, json.dumps({"poses": {"poses": bad}}))
+        with self.assertRaises(posesolvers.PoseSolverError):
+            posesolvers.parse_solver(LEFT, json.dumps({"poses": {"poses": [{"name": "a"}]}, "weights": {"a": "heavy"}}))
+
+    def test_a_solver_list_is_a_bare_list_or_a_templates_poseSolvers(self):
+        entry = {"name": "armPose_00_L_CON"}
+        self.assertEqual(posesolvers.solver_entries([entry], "f.json"), ([entry], False))
+        self.assertEqual(posesolvers.solver_entries({"rigModules": [], "poseSolvers": [entry]}, "f.json"), ([entry], True))
+        for bad in ({"rigModules": []}, [], ["x"], 5):
+            with self.assertRaisesRegex(posesolvers.PoseSolverError, "neither"):
+                posesolvers.solver_entries(bad, "f.json")
 
     def test_kinds_weights_and_status(self):
         commands = FakeCommands()

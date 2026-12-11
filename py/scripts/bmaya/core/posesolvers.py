@@ -23,6 +23,7 @@ from typing import Any
 import bmaya.core.asset.posefiles
 import bmaya.core.log
 import bmaya.core.observable
+from bmaya.core.nodenames import split_node
 from bmaya.core.asset.posefiles import SolverFile
 
 SOLVER_TYPE = "rigPoseSolver"
@@ -33,7 +34,6 @@ REMAP_TYPE = "rigRemap"
 WEIGHT_DECIMALS = 2   # a weight shows with this many decimals, so a smaller move is not a change
 BASE, COMBO, UNDEFINED = "base", "combo", "undefined"
 MIN_COMBO_PARENTS, MAX_COMBO_PARENTS = 2, 4
-SIDE_PATTERN = re.compile(r"_([LR])_")
 SAVED, LOAD_OK, LOAD_ID_MISMATCH = "saved", "ok", "idMismatch"
 
 
@@ -41,23 +41,13 @@ class PoseSolverError(RuntimeError):
     """A refusal that changes nothing: no solver, no pose, a name that is taken, a combo of the wrong size."""
 
 
-def split_node(node: str) -> tuple[str, str]:
-    """(namespace, name) of a node path: 'hero:shoulderFix_00_L_CON' is ('hero', 'shoulderFix_00_L_CON'). The root
-    namespace is ''."""
-    leaf = node.rsplit("|", 1)[-1]
-    namespace, _, name = leaf.rpartition(":")
-    return namespace, name
-
-
 def twin_name(node: str) -> str | None:
     """The node name of the other side's solver, found by the side token of its name (_L_ or _R_), or None for a
     solver with no side (Center). The twin may not exist: ask the scene."""
     namespace, name = split_node(node)
-    match = SIDE_PATTERN.search(name)
-    if match is None:
+    twin = bmaya.core.asset.posefiles.twin_name(name)
+    if twin is None:
         return None
-    other = "R" if match.group(1) == "L" else "L"
-    twin = name[:match.start()] + f"_{other}_" + name[match.end():]
     return f"{namespace}:{twin}" if namespace else twin
 
 
@@ -115,6 +105,7 @@ class SolverInfo:
     targets: tuple[str, ...]
     poses: tuple[PoseInfo, ...]
     driver_specs: tuple[DriverSpec, ...] = ()   # the drivers with their spaces and weights, as an edit starts from them
+    stored_poses: tuple[dict, ...] = dataclasses.field(default=(), compare=False, repr=False)   # the poses as getRigPoseSolver stores them
 
     @property
     def namespace(self) -> str:
@@ -145,16 +136,24 @@ class SolverInfo:
 
 
 def parse_solver(node: str, text: str) -> SolverInfo:
-    """Reads getRigPoseSolver's JSON. Raises PoseSolverError for text that is not a solver's state."""
+    """Reads getRigPoseSolver's JSON. Raises PoseSolverError for text that is not a solver's state, or has a pose or a driver
+    that is not shaped as one."""
     try:
         data = json.loads(text)
     except (TypeError, ValueError) as error:
         raise PoseSolverError(f"{node}: getRigPoseSolver returned text that is not JSON.") from error
     if not isinstance(data, dict):
         raise PoseSolverError(f"{node}: getRigPoseSolver did not return an object.")
+    try:
+        return _parse_state(node, data)
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise PoseSolverError(f"{node}: getRigPoseSolver returned a state that is not a solver's ({type(error).__name__}: {error}).") from error
+
+
+def _parse_state(node: str, data: dict) -> SolverInfo:
     weights = data.get("weights") or {}
     stored = data.get("poses") or {}
-    entries = stored.get("poses", []) if isinstance(stored, dict) else stored
+    entries = stored.get("poses", []) if isinstance(stored, dict) else stored   # a payload that is the list itself is read too
     poses = []
     for entry in entries:
         combo = tuple(entry.get("combo") or ())
@@ -173,7 +172,8 @@ def parse_solver(node: str, text: str) -> SolverInfo:
     driver_specs = tuple(DriverSpec(driver, str(specs.get(driver, {}).get("space") or ""), float(specs.get(driver, {}).get("weight", 1.0)))
                          for driver in drivers)
     return SolverInfo(node=node, mode=str(data.get("mode", "")), status=str(data.get("status") or ""), drivers=drivers,
-                      targets=tuple(_id_of(entry) for entry in data.get("targets") or ()), poses=tuple(poses), driver_specs=driver_specs)
+                      targets=tuple(_id_of(entry) for entry in data.get("targets") or ()), poses=tuple(poses), driver_specs=driver_specs,
+                      stored_poses=tuple(entries))
 
 
 # ---- a new solver: the entry for the rig template's poseSolvers list ------------------------------------------
@@ -449,6 +449,25 @@ def save_solver_list(commands: Any, node: str, pose_file: str) -> str | None:
     except (OSError, RuntimeError, PoseSolverError) as error:
         bmaya.core.log.warning(f"The poses of {node} are saved, but its solver list was not: {error}")
         return None
+
+
+def read_json(file: str) -> object:
+    """The parsed JSON of a file. Raises PoseSolverError when it cannot be read or parsed."""
+    try:
+        with open(file, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError) as error:
+        raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error
+
+
+def solver_entries(data: object, file: str) -> tuple[list[dict], bool]:
+    """The poseSolvers entries in the parsed JSON of file, and whether it is a template (an object with a `poseSolvers` list) as
+    opposed to a bare list of entries. Raises PoseSolverError when it holds neither."""
+    is_template = isinstance(data, dict) and isinstance(data.get("poseSolvers"), list)
+    solvers = data["poseSolvers"] if is_template else data
+    if not isinstance(solvers, list) or not solvers or not all(isinstance(entry, dict) for entry in solvers):
+        raise PoseSolverError(f"{file} holds neither a list of pose solvers nor a template with a poseSolvers list.")
+    return solvers, is_template
 
 
 def is_pose_file(data: object) -> bool:
@@ -1197,14 +1216,6 @@ class PoseSolverSession:
         self.select_solver(nodes[0])   # emits changed, so created is set first
         return self.created
 
-    @staticmethod
-    def _read_json(file: str) -> object:
-        try:
-            with open(file, encoding="utf-8") as handle:
-                return json.load(handle)
-        except (OSError, ValueError) as error:
-            raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error
-
     def create_from_file(self, file: str) -> list[str]:
         """Makes the solvers of a JSON file on the rig a new solver would go on: a template (an object with a `poseSolvers` list,
         which also gives the command its path, so a relative `poseFile` resolves from its asset) or a bare list of entries. The
@@ -1212,17 +1223,14 @@ class PoseSolverSession:
         namespace = self.create_namespace()
         if namespace is None:
             raise PoseSolverError("There is no RigModules rig in the scene to put solvers on.")
-        data = self._read_json(file)
+        data = read_json(file)
         if is_pose_file(data):
             beside = sidecar_path(file)
             if not os.path.exists(beside):
                 raise PoseSolverError(pose_file_message(file, data))
             file = beside   # saved poses leave their solver beside them: build from that, then the poses load into it
-            data = self._read_json(file)
-        is_template = isinstance(data, dict) and isinstance(data.get("poseSolvers"), list)
-        solvers = data["poseSolvers"] if is_template else data
-        if not isinstance(solvers, list) or not solvers or not all(isinstance(entry, dict) for entry in solvers):
-            raise PoseSolverError(f"{file} holds neither a list of pose solvers nor a template with a poseSolvers list.")
+            data = read_json(file)
+        solvers, is_template = solver_entries(data, file)
         taken = set(self.taken_names())
         for entry in solvers:
             if entry.get("name") in taken:

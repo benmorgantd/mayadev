@@ -48,7 +48,6 @@ def by_id(all_entries):
 class Names(unittest.TestCase):
 
     def test_names_lose_their_namespace_and_suffix(self):
-        self.assertEqual(catalog.leaf_name("|a|hero:b"), "b")
         self.assertEqual(catalog.strip_type_suffix("spine_00_M_CTRL"), "spine_00_M")
         self.assertEqual(catalog.strip_type_suffix("end"), "end")
         self.assertEqual(catalog.module_label("hero:arm_00_L_MOD"), "arm_00_L")

@@ -3,17 +3,18 @@ folder (RigModules D98). The model is bmaya.core.posesolvers, which has no Maya 
 
 from __future__ import annotations
 
-import os
+import json
 
 import maya.cmds as cmds
 import rigmodules.query
 
 import bmaya.core.asset
 import bmaya.core.driver_catalog
+import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.posesolvers
 import bmaya.maya.activerig
 import bmaya.maya.posefiles
-import bmaya.maya.posesolvertools
 import bmaya.maya.posetools
 
 
@@ -28,13 +29,11 @@ def active_namespace() -> str | None:
 def poses_folder(namespace: str) -> str:
     """The `poses/` folder of the asset the rig in this namespace was built from (it sits beside `rigs/`, RigModules
     D98), or '' when no rig has this namespace or it names no asset."""
+    found = bmaya.maya.posefiles.rig_of(namespace)
     try:
-        for rig in rigmodules.query.get_rigs():
-            if rig.namespace == namespace and rig.asset_id:
-                return bmaya.core.asset.Asset(rig.asset_id).path("poses")
-    except (RuntimeError, ValueError, bmaya.core.asset.AssetError, bmaya.core.asset.ProjectError):
-        pass
-    return ""
+        return found[0].path("poses") if found else ""
+    except (ValueError, bmaya.core.asset.AssetError, bmaya.core.asset.ProjectError):
+        return ""
 
 
 def read_rig_choices(namespace: str) -> bmaya.core.posesolvers.RigChoices:
@@ -47,7 +46,7 @@ def read_rig_choices(namespace: str) -> bmaya.core.posesolvers.RigChoices:
     if not rigs:
         return bmaya.core.posesolvers.RigChoices()
     controls = rigmodules.query.get_rig_controls(rigs[0].rig_root)
-    leaf = bmaya.core.driver_catalog.leaf_name
+    leaf = bmaya.core.nodenames.leaf_name
     first_of_module: dict[str, object] = {}
     for control in controls:
         first_of_module.setdefault(control.module, control)
@@ -68,6 +67,18 @@ def read_rig_choices(namespace: str) -> bmaya.core.posesolvers.RigChoices:
     return bmaya.core.posesolvers.RigChoices(sockets, (), tuple(channels))
 
 
+def create_pose_solvers(solvers: list, namespace: str, template_file: str | None = None) -> list[str]:
+    """Builds pose solvers on the rig in a namespace from poseSolvers entries, with createRigPoseSolvers, and logs them. A
+    template's path lets a relative poseFile resolve from its asset folder. The solvers exist in the scene only: the rig's
+    template is not changed. Shared by Create Pose Solvers and the Pose Solvers window's New Solver. Returns the node names."""
+    kwargs = {"solvers": json.dumps(solvers), "namespace": namespace}
+    if template_file:
+        kwargs["templateFile"] = template_file.replace("\\", "/")
+    made = cmds.createRigPoseSolvers(**kwargs) or []
+    bmaya.core.log.info(f"Created {len(made)} pose solver(s): {', '.join(made)}")
+    return made
+
+
 def zero_rig(namespace: str) -> int:
     """Puts the controls of the rig in a namespace to rest (the pose tools' Zero). Returns how many changed."""
     rigs = rigmodules.query.get_rigs(namespace)
@@ -81,7 +92,7 @@ def make_session() -> bmaya.core.posesolvers.PoseSolverSession:
     session is not kept alive by it)."""
     session = bmaya.core.posesolvers.PoseSolverSession(cmds, active_namespace=active_namespace, poses_folder=poses_folder,
                                                         rig_choices=read_rig_choices,
-                                                        create_solvers=bmaya.maya.posesolvertools.create_pose_solvers,
+                                                        create_solvers=create_pose_solvers,
                                                         zero_rig=zero_rig, asset_file=bmaya.maya.posefiles.solver_file,
                                                         save_to_asset=bmaya.maya.posefiles.save_solver)
     bmaya.maya.activerig.ActiveRigTracker.changed.connect(session.follow_active_rig)

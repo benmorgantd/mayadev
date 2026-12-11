@@ -11,6 +11,8 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Iterable
 
+from bmaya.core.nodenames import leaf_name
+
 SIDES = ("Right", "Center", "Left")   # the order the animator sees a character: its right is on the viewer's left
 KIND_CONTROL = "control"
 KIND_SOCKET = "socket"
@@ -18,11 +20,6 @@ NOISE_PREFIXES = ("index_", "bind_")   # every module carries these entries and 
 SUGGESTED_USAGES = ("root", "world", "cog", "chest", "head")
 MODULE_SUFFIX = "_MOD"
 MIN_SUBSTRING = 3
-
-
-def leaf_name(name: str) -> str:
-    """A node name without its path and namespace."""
-    return name.rsplit("|", 1)[-1].rsplit(":", 1)[-1]
 
 
 def strip_type_suffix(name: str) -> str:
