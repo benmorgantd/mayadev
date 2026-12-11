@@ -196,6 +196,42 @@ Reading a path never makes a folder. `Asset.create` makes the asset folder and i
 
 Nesting is checked where assets are made: an asset can't sit inside another asset, can't hold one, and can't be the project folder. That keeps the registry scan from having to walk into asset folders.
 
+## Pose files
+
+`bmaya.core.asset.posefiles` (no Maya, no Qt) and `bmaya.maya.posefiles` work out which pose file each pose solver of a rig uses and how it stands. The Asset Editor's **Poses** row and the Pose Solvers editor ([`pose-solvers.md`](pose-solvers.md)) both call them, so a save from either is the same save.
+
+Which file a solver uses, in this order:
+
+1. The `poseFile` of its entry in the rig's template (a path from the asset folder). The template is read, never written.
+2. `poses/<solver name>.rigposes.json`, for a solver the template has no entry or no `poseFile` for.
+3. A solver the template mirrors (`"mirror": true`) is the other side's copy: it uses its source's file and is never saved.
+
+| State | Means |
+|---|---|
+| saved | The file holds what the scene's solver holds (numbers within 1e-6) |
+| scene differs | The scene's poses were edited since the file was saved, or the file was edited |
+| not saved | No file, and the template names none |
+| file missing | The template names a file that is not on disk: a build from that template fails. **Red** |
+| file is stale | The file names drivers or targets the solver does not have. **Red**. Load drops them and the solver reports `idMismatch` |
+| file unreadable | The file is not a pose file. **Red** |
+| mirrored | A template mirror copy: it uses its source's file |
+
+The state is worked out from the files and the scene each time the rows are read, and is never stored. The ids a file names are compared with the solver's, not the file's `idHash`, which is RigModules' to compute.
+
+The **Poses** row (owner: the chosen rig; its file type `poses` belongs to the asset, so rigs of an asset share the files) is for reading. It has no Save or Load button. Its status says `3 solvers: 2 saved, 1 scene differs`, and its tool tip has a line for each solver. A rig that is not in the scene says how many files are on disk and blocks the tools. The row's right-click menu:
+
+| Item | Does |
+|---|---|
+| Open Pose Solvers | The Pose Solvers editor, on this rig's namespace (the editor keeps it until another is picked) |
+| Save Poses | Writes the file of each solver whose file is not what the scene holds, and never a mirror copy or a solver with no poses. Asks first when a file is replaced. The old poses folder is kept as a local version. Not undoable |
+| Load Poses | Puts each differing readable file into the scene, in one undo step. Asks first when the scene was edited since the save, or the file is stale |
+| Open Poses Folder | Makes the folder if it is missing and shows it |
+| Restore Version... | The poses folder as it was (a local version is of the whole folder, like skin weights) |
+
+The row is read again on Refresh, a scene change and any asset file save or load, but not on every pose edit in the Pose Solvers editor: press Refresh after authoring.
+
+Two rigs of one asset may name one file (the template says so). Save Poses writes it from whichever rig it runs on, so save it from the rig whose solver owns it.
+
 ## Registry
 
 The registry indexes every asset in a project: type, skeletons, each rig (its skeleton, its source, its latest publish) and each look (its skeletons, its latest publish). It answers questions about many assets without opening Maya: assets of a type, assets with a rig or look on one skeleton (which need a batch update when that skeleton changes), and the latest publish of each rig and look (for an out-of-date check on imported rigs).

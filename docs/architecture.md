@@ -95,6 +95,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `core/asset/project.py` | `Project`, `FileType`, `DEFAULT_PROJECT`, `projects_root`, `read_json`, `write_json` |
 | `core/asset/asset.py` | `Asset`: paths by owner, `skeletons`, `rigs`, `looks`, `rig`, `look`, `skeleton_of`, `add_rig`, `add_look`, `create`, `from_path`; the nesting check |
 | `core/asset/textures.py` | `textures.json`, a look's texture sidecar: `TextureMap`, `Material`, `MeshEntry`, the slots of each shader, `read`, `write`, `check` |
+| `core/asset/posefiles.py` | The pose solvers' files of an asset (RigModules D98): which file a solver uses (the template's `poseFile`, else `poses/<name>.rigposes.json`, a mirror uses its source's) and its state (saved, scene differs, not saved, missing, stale, unreadable, mirrored). Reads the template, never writes it. See [`assets.md`](assets.md#pose-files) |
 | `core/asset/records.py` | `rig.json` and `look.json`: `SkeletonRef`, `RigRef`, `RigRecord`, `LookRecord` and their readers and writers |
 | `core/asset/registry.py` | `Registry`: the in-memory index of a project |
 | `core/asset/context.py` | `AssetContext`: the asset id and the chosen skeleton, rig and look the Asset Editor works on, with a `changed` event. `current()` is `None` unless the editor is open |
@@ -130,6 +131,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya/markupmodel.py` | `MarkupModel`, the Asset Editor's Markup tab view-model with no Qt: the selected joints' markup as mixed fields, edits across all of them (set, add, remove, one undo step each, side and usage kept unique per skeleton), and the selected rig controls' markup, read only |
 | `maya/namingmodel.py` | `NamingModel`, the Asset Editor's Naming tab view-model with no Qt: the selection's name root, side and start number (filled from its first node that is in the convention), renaming it in selection order (joints, controls, modules, constraints and meshes) and mirroring Left and Right names, all through RigModules' `renameRigNodes` |
 | `maya/assetfiles.py` | `AssetFilesModel`, `FileRow`, `RowTool` and the `FileAction` table: one row per file of the chosen asset, with its status, Save, Load, its scene tools (the Markers row's Add Marker and Add Foot Markers) and Build Rig |
+| `maya/posefiles.py` | The scene side of the pose files: a rig's solvers read as `SolverData`, the report for a rig or one solver, and Save and Load through the `poses` handler. The Asset Editor's Poses row and the Pose Solvers editor both call it |
 | `maya/publishedload.py` | `PublishedLoadModel` (the publishes of a rig and the looks it can wear, and the build from them) and `LoadPublishedSession` (an asset and rig for the Load Published Rig window), no Qt |
 | `maya/rigpanel.py` | `RigPanelSession`, `ControlGroup`, `SpaceState`, `LimbState` and `DriverCatalog`: the active rig panel's view-model, no Qt. `driver_catalog` and `add_drivers` serve the Add Driver picker |
 | `maya/devreload.py` | Reload and unload RigModules, and the reload hooks slot |
