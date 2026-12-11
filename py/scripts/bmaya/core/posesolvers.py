@@ -536,7 +536,16 @@ class PoseSolverSession:
         flags: dict[str, Any] = {"pose": pose.name, "capture": True}
         if pose.kind == COMBO:
             flags["combo"] = list(pose.combo)
-        return self._edit("Capture pose", lambda: self.commands.setRigPose(solver.node, **flags) or pose.name, lambda result: [result])
+        try:
+            return self._edit("Capture pose", lambda: self.commands.setRigPose(solver.node, **flags) or pose.name, lambda result: [result])
+        except RuntimeError as error:
+            if "at rest" not in str(error) or isinstance(error, PoseSolverError):
+                raise
+            raise PoseSolverError(
+                f"{pose.name}: every driver of {solver.name} is at rest, so there is no location to capture. Move or rotate a driver "
+                f"({', '.join(solver.drivers)}) away from rest, not only the target: the target's own control or ghost is not a driver. "
+                "A driver that is a socket moves only when its module moves it (a limb's first joint may not follow the swing: "
+                "drive from the joint that does move).") from error
 
     def remove_pose(self, name: str | None = None) -> str:
         solver = self._need_solver()

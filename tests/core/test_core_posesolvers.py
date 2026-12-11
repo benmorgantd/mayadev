@@ -591,6 +591,16 @@ class NewSolverSession(unittest.TestCase):
 class Round2(unittest.TestCase):
     """Zero, the reports, creating from a file and the weight rounding."""
 
+    def test_a_capture_at_rest_says_which_drivers_to_move(self):
+        commands, session = scene()
+        session.add_pose("a")
+        commands.fail_with = "setRigPose: pose 'a' is at rest, so it would change nothing and the solve has no answer"
+        with self.assertRaises(posesolvers.PoseSolverError) as caught:
+            session.capture("a")
+        self.assertIn("armFk_00_L_MOD.start", str(caught.exception))
+        self.assertIn("at rest", str(caught.exception))
+        self.assertIn(("close",), commands.chunks[-1:])   # the undo chunk was closed
+
     def test_zero_goes_to_the_injected_rig_in_the_create_namespace(self):
         zeroed = []
         commands, session = scene(active_namespace=lambda: "hero", zero_rig=lambda namespace: zeroed.append(namespace) or 3)
