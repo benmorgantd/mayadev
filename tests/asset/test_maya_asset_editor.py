@@ -321,7 +321,7 @@ class FileRows(EditorBase):
         self.tools.new_rig(HERO, self.template)
         files = self.session(HERO).files
         self.assertEqual([row.key for row in files.rows],
-                         ["skeleton", "guides", "markers", "model", "weights", "textures", "rig", "shapes", "template"])
+                         ["skeleton", "guides", "markers", "model", "weights", "textures", "rig", "shapes", "template", "poses"])
         skeleton = files.row("skeleton")
         self.assertEqual((skeleton.owner, skeleton.exists, skeleton.versions), ("default", False, 0))
         self.assertTrue(files.row("template").exists)

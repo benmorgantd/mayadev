@@ -546,6 +546,36 @@ class ControlDataHandler(handlers.FileHandler):
         return self._read(scope, file.replace("\\", "/"), **context) or []
 
 
+class PoseFilesHandler(handlers.FileHandler):
+    """The asset's pose solver files (RigModules D98): the poses folder, with one `*.rigposes.json` per solver. The handler
+    writes or reads the files it is given, as (solver node, file path) pairs, and leaves the rest of the folder alone. Save
+    makes a local version of the whole folder first (handlers.save), like skin weights."""
+
+    def save(self, asset: Asset | None, path: str, files: list[tuple[str, str]] | None = None, **context) -> list[str]:
+        """cmds.saveRigSolverPoses for each pair. Returns the paths written."""
+        if not files:
+            raise ValueError("Pass files, a list of (solver node, file path) to write.")
+        written = []
+        for node, file in files:
+            os.makedirs(os.path.dirname(file), exist_ok=True)
+            written.append(cmds.saveRigSolverPoses(node, file=file.replace("\\", "/")) or file)
+        return written
+
+    def load(self, asset: Asset | None, path: str, files: list[tuple[str, str]] | None = None, **context) -> dict[str, str]:
+        """cmds.loadRigSolverPoses for each pair, in one undo step. Returns the result of each by solver node: "ok", or
+        "idMismatch" when the file named ids the solver lacks and they were dropped."""
+        if not files:
+            raise ValueError("Pass files, a list of (solver node, file path) to read.")
+        results: dict[str, str] = {}
+        cmds.undoInfo(openChunk=True, chunkName="Load pose files")
+        try:
+            for node, file in files:
+                results[node] = cmds.loadRigSolverPoses(node, file=file.replace("\\", "/"))
+        finally:
+            cmds.undoInfo(closeChunk=True)
+        return results
+
+
 class ControlPoseHandler(ControlDataHandler):
     """ControlPoses (cmds.saveRigPose, cmds.loadRigPose)."""
 
@@ -698,6 +728,7 @@ def register() -> None:
     handlers.register("skeleton", RigSkeletonHandler())
     handlers.register("guides", RigGuidesHandler())
     handlers.register("markers", RigMarkersHandler())
+    handlers.register("poses", PoseFilesHandler())
     handlers.register("model", ModelHandler())
     handlers.register("rig", MayaSceneHandler())
     handlers.register("shapes", RigShapesHandler())

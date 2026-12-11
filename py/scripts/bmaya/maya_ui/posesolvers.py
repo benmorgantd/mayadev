@@ -973,9 +973,13 @@ class PoseSolversWindow(QtWidgets.QWidget):
         super().closeEvent(event)
 
 
-def show_window() -> QtWidgets.QWidget:
-    """Opens the Pose Solvers window, docked beside the Attribute Editor in a GUI Maya."""
+def show_window(namespace: str | None = None) -> QtWidgets.QWidget:
+    """Opens the Pose Solvers window, docked beside the Attribute Editor in a GUI Maya. namespace picks the rig it opens on (the
+    Asset Editor's Poses row passes its rig's), and the window keeps it until the user picks another; None follows the active rig."""
     import bmaya.maya.posesolvers   # here, so the window's tests need no RigModules package
 
-    window = PoseSolversWindow(bmaya.maya.posesolvers.make_session(), parent=host.parent_window())
+    session = bmaya.maya.posesolvers.make_session()
+    if namespace and namespace in session.namespaces:
+        session.select_namespace(namespace)
+    window = PoseSolversWindow(session, parent=host.parent_window())
     return host.show(window, object_name=OBJECT_NAME, dock=True, width=420, height=760)

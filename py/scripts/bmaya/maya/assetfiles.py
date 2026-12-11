@@ -25,6 +25,7 @@ import bmaya.core.asset
 import bmaya.core.asset.context
 import bmaya.core.asset.handlers
 import bmaya.core.asset.lookstatus
+import bmaya.core.asset.posefiles
 import bmaya.core.asset.publishing
 import bmaya.core.asset.textures
 import bmaya.core.asset.versions
@@ -33,6 +34,7 @@ import bmaya.core.observable
 import bmaya.core.prompts
 import bmaya.maya.assethandlers
 import bmaya.maya.assettools
+import bmaya.maya.posefiles
 
 DEFAULT_NAME = bmaya.core.asset.context.DEFAULT_NAME
 
@@ -74,6 +76,9 @@ class FileRow:
     imports_images: bool = False   # Import Textures... is on the row's menu (its blocked reason is save_blocked)
     note: str = ""   # said after the file count: how the folder's sidecar stands
     tools: tuple[RowTool, ...] = ()   # first on the row's right-click menu
+    summary: str = ""   # a row that is several files says how they stand here, instead of the file's date (Poses)
+    problem: bool = False   # the summary is shown as a problem
+    detail: str = ""   # the row's tool tip, one line per file, in place of its path
 
 
 @dataclasses.dataclass(frozen=True)
@@ -97,6 +102,7 @@ class FileAction:
     confirms = True   # Save asks before it replaces a file that exists
     imports_images = False   # the row's menu has Import Textures...
     opens_folder = False   # a folder of files the artist adds by hand: the row's menu has Open Folder
+    rig_scoped = False   # the row is the chosen rig's, though its file type belongs to the asset (Poses): the Name column shows the rig
 
     def open_blocked(self, model: AssetFilesModel) -> str:
         return ""
@@ -122,6 +128,10 @@ class FileAction:
 
     def load(self, model: AssetFilesModel) -> None:
         raise NotImplementedError
+
+    def status(self, model: AssetFilesModel) -> tuple[str, bool, str]:
+        """(summary, problem, detail) for a row that is several files. ("", False, "") shows the file's own state."""
+        return "", False, ""
 
     def tools(self, model: AssetFilesModel) -> tuple[RowTool, ...]:
         """The row's scene tools, each with why it can't run now. A subclass that has some overrides run_tool too."""
@@ -399,8 +409,89 @@ class TemplateAction(FileAction):
         model.opener(path)
 
 
+class PosesAction(FileAction):
+    """The pose solver files of the chosen rig (RigModules D98): one `*.rigposes.json` per solver in the asset's poses
+    folder, which the asset's rigs share. The row is for reading: its status says how the rig's solvers stand against their
+    files (bmaya.core.asset.posefiles), and the tool tip has a line for each. It has no Save or Load button. Poses are authored
+    in the Pose Solvers editor, which the row's menu opens on this rig, and the menu also saves or loads every solver whose
+    file is not what the scene holds. The template is read, never written."""
+
+    key, label, owner_kind = "poses", "Poses", None
+    rig_scoped = True
+
+    def path(self, model, owner):
+        return model.asset.path(self.key)
+
+    def status(self, model):
+        report = model.pose_report
+        if model.context.rig is None:
+            return "The asset has no rig", False, ""
+        if report is None:
+            count = len(bmaya.core.asset.posefiles.poses_folder_files(model.asset.path(self.key)))
+            files = f"{count} pose file" + ("" if count == 1 else "s")
+            return f"{files}. Build the rig to compare them with its solvers", False, ""
+        return report.summary, report.has_problem, report.detail
+
+    def tools(self, model):
+        blocked = model.rig_blocked()
+        report, solvers = model.pose_report, model.pose_solvers
+        save = blocked or ("" if report and bmaya.maya.posefiles.to_save(report.files, solvers) else
+                           "Every solver's file already holds its poses, or the solver has none.")
+        load = blocked or ("" if report and bmaya.maya.posefiles.to_load(report.files) else
+                           "No solver has a file that differs from its poses.")
+        return (RowTool("open_pose_solvers", "Open Pose Solvers", "The Pose Solvers editor, on this rig: poses are authored there.", blocked),
+                RowTool("save_poses", "Save Poses", "Writes the file of each solver whose file is not what the scene holds. The old poses "
+                        "folder is kept as a local version. A mirror copy is never written.", save),
+                RowTool("load_poses", "Load Poses", "Puts each solver's file into the scene, in one undo step.", load),
+                RowTool("open_folder", "Open Poses Folder", "Makes the asset's poses folder if it is missing and shows it."))
+
+    def run_tool(self, model, name):
+        if name == "open_pose_solvers":
+            model.pose_solvers_opener(model.rig_namespace)
+        elif name == "open_folder":
+            folder = model.asset.path(self.key)
+            os.makedirs(folder, exist_ok=True)
+            model.opener(folder)
+        elif name == "save_poses":
+            self._save(model)
+        elif name == "load_poses":
+            self._load(model)
+        else:
+            raise RuntimeError(f"The poses have no tool {name!r}.")
+
+    def _save(self, model):
+        model.read_poses()   # the scene may have moved on since the row was read
+        files = bmaya.maya.posefiles.to_save(model.pose_report.files, model.pose_solvers)
+        if not files:
+            raise RuntimeError("Every solver's file already holds its poses, or the solver has none.")
+        replaced = [file for file in files if os.path.exists(file.path)]
+        if replaced and not bmaya.core.prompts.current().confirm(
+                "Save Poses", "Replace the pose file" + ("s" if len(replaced) > 1 else "") + " of " + ", ".join(file.name for file in replaced)
+                + "? The poses folder is kept as a local version.", accept="Replace"):
+            return
+        bmaya.maya.posefiles.save(model.asset, files)
+        bmaya.core.log.info(f"Saved the poses of {len(files)} solver(s): " + ", ".join(file.relative for file in files))
+
+    def _load(self, model):
+        model.read_poses()
+        files = bmaya.maya.posefiles.to_load(model.pose_report.files)
+        if not files:
+            raise RuntimeError("No solver has a file that differs from its poses.")
+        differs = [file.name for file in files if file.state == bmaya.core.asset.posefiles.DIFFERS]
+        stale = [file.name for file in files if file.state == bmaya.core.asset.posefiles.STALE]
+        warning = ("The scene's poses of " + ", ".join(differs) + " were edited since their files were saved, and are replaced. " if differs else "")
+        warning += ("The files of " + ", ".join(stale) + " name drivers or targets the solver lacks: those are dropped. " if stale else "")
+        if warning and not bmaya.core.prompts.current().confirm("Load Poses", warning + "Ctrl + Z undoes the load.", accept="Load"):
+            return
+        results = bmaya.maya.posefiles.load(model.asset, files)
+        for node, result in results.items():
+            if result != "ok":
+                bmaya.core.log.warning(f"Loaded the poses of {node}, but its file's ids differ from the solver's ({result}): some were dropped.")
+        bmaya.core.log.info(f"Loaded the poses of {len(results)} solver(s).")
+
+
 ACTIONS: tuple[FileAction, ...] = (SkeletonAction(), GuidesAction(), MarkersAction(), ModelAction(), WeightsAction(), TexturesAction(),
-                                   RigSceneAction(), ShapesAction(), TemplateAction())
+                                   RigSceneAction(), ShapesAction(), TemplateAction(), PosesAction())
 
 
 class AssetFilesModel:
@@ -419,6 +510,9 @@ class AssetFilesModel:
         self.rig_namespace: str | None = None   # the rig's namespace, without a leading ":", when rig_root is set
         self.breaking: dict[str, list[str]] = {}   # per rig of the asset: what the saved skeleton breaks of its last publish
         self.opener: Callable[[str], object] = getattr(os, "startfile", lambda path: None)   # Windows: Explorer
+        self.pose_solvers_opener: Callable[[str | None], object] = lambda namespace: None   # the view sets it: the Pose Solvers editor
+        self.pose_solvers: list[bmaya.core.asset.posefiles.SolverData] = []   # the rig's pose solvers, as read by refresh
+        self.pose_report: bmaya.core.asset.posefiles.PoseFilesReport | None = None   # None until the rig is in the scene
         self.refresh()
 
     # ---- what the actions read -------------------------------------------------------------
@@ -494,9 +588,21 @@ class AssetFilesModel:
         elif not self._asset_exists():
             self.message = f"{self.asset_id} has no asset.json in the projects root. Create it with New > Asset."
         else:
+            self.read_poses()
             self.rows = [self._row(action) for action in ACTIONS]
             self.breaking = self._breaking_changes()
         self.changed.emit()
+
+    def read_poses(self) -> None:
+        """Reads the chosen rig's pose solvers and their files again (the Poses row). Nothing when the rig is not in the scene."""
+        self.pose_solvers, self.pose_report = [], None
+        if self.rig_namespace is None or self.context.rig is None:
+            return
+        try:
+            self.pose_solvers = bmaya.maya.posefiles.scene_solvers(self.rig_namespace)
+            self.pose_report = bmaya.maya.posefiles.report(self.asset, self.context.rig, self.rig_namespace, self.pose_solvers)
+        except (RuntimeError, bmaya.core.asset.AssetError, bmaya.core.asset.ProjectError) as error:
+            bmaya.core.log.warning(f"The pose solvers' files of {self.asset_id} could not be read: {error}")
 
     def row(self, key: str) -> FileRow:
         for row in self.rows:
@@ -553,7 +659,7 @@ class AssetFilesModel:
         return next((rig for rig in rigs if rig.asset_id == context.asset_id and rig.rig_name == context.rig), None)
 
     def _row(self, action: FileAction) -> FileRow:
-        owner = self.owner(action)
+        owner = self.context.rig if action.rig_scoped else self.owner(action)
         has_owner = owner is not None or action.owner_kind is None   # a look or rig the asset lacks has no file yet
         path = action.path(self, owner) if has_owner else ""
         exists = has_owner and os.path.exists(path)
@@ -562,6 +668,7 @@ class AssetFilesModel:
             count = 0 if action.opens_folder else len(bmaya.core.asset.versions.list_versions(path, self.asset.root))
         except ValueError:
             count = 0
+        summary, problem, detail = action.status(self) if has_owner else ("", False, "")
         return FileRow(
             key=action.key, label=action.label, owner_kind=action.owner_kind, owner=owner, path=path, exists=exists,
             modified=os.path.getmtime(path) if exists else None, versions=count, saves=action.saves, loads=action.loads,
@@ -569,7 +676,8 @@ class AssetFilesModel:
             load_blocked=action.load_blocked(self) if action.loads else "", loads_by_name=action.loads_by_name,
             opens_folder=action.opens_folder, imports_images=action.imports_images, open_blocked=action.open_blocked(self) if action.opens_folder else "",
             file_count=len(action.list_files(self)) if action.opens_folder and os.path.isdir(os.path.dirname(path)) else None,
-            note=action.note(self) if action.opens_folder and has_owner else "", tools=action.tools(self))
+            note=action.note(self) if action.opens_folder and has_owner else "", tools=action.tools(self),
+            summary=summary, problem=problem, detail=detail)
 
     # ---- commands --------------------------------------------------------------------------
 

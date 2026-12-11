@@ -18,6 +18,7 @@ import bmaya.maya.asseteditor
 import bmaya.maya.markupmodel
 import bmaya.maya.shapemodel
 import bmaya.maya_ui.guidespanel
+import bmaya.maya_ui.posesolvers
 import bmaya.maya_ui.publishedload
 from bmaya.core.fieldset import FieldState
 from bmaya.maya_ui import host, theme
@@ -47,6 +48,8 @@ class AssetEditor(QtWidgets.QWidget):
         # removes its callbacks, or the next scene change would call a deleted widget.
         self.destroyed.connect(session.close)
         self.new_actions: dict[str, QtGui.QAction] = {}
+        # The Poses row's menu opens the editor that authors them: the model has no Qt, so the window says how.
+        session.files.pose_solvers_opener = bmaya.maya_ui.posesolvers.show_window
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.addLayout(self._build_header())

@@ -93,6 +93,8 @@ class OwnerCombo(QtWidgets.QComboBox):
 
 
 def _status(row) -> str:
+    if row.summary:
+        return row.summary
     if row.opens_folder:
         files = "No folder" if row.file_count is None else f"{row.file_count} file" + ("" if row.file_count == 1 else "s")
         return f"{files}, {row.note}" if row.note else files
@@ -119,7 +121,8 @@ class FileStatusTable(QtWidgets.QTableView):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.row_model = ListModel(
-            {QtCore.Qt.ItemDataRole.ToolTipRole: lambda row: row.path},
+            {QtCore.Qt.ItemDataRole.ToolTipRole: lambda row: row.detail or row.path,
+             QtCore.Qt.ItemDataRole.ForegroundRole: lambda row: QtGui.QColor(theme.DARK.error) if row.problem else None},
             columns=[(COLUMNS[FILE], lambda row: row.label),
                      (COLUMNS[NAME], lambda row: row.owner or ""),
                      (COLUMNS[STATUS], _status),

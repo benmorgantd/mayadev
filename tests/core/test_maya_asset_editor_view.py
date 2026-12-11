@@ -46,6 +46,11 @@ def row(key, label, owner_kind, owner, exists=True, saves=True, loads=True, save
         save_blocked=save_blocked, load_blocked=load_blocked)
 
 
+def window_row_tool(name, label, blocked=""):
+    import bmaya.maya.assetfiles
+    return bmaya.maya.assetfiles.RowTool(name, label, "", blocked)
+
+
 class FakeFiles:
 
     def __init__(self):
@@ -486,6 +491,29 @@ class EditorView(unittest.TestCase):
         off = window.files_table.row_menu("more").actions()[0]
         self.assertFalse(off.isEnabled())
         self.assertEqual(off.toolTip(), "The rig is not in the scene.")
+
+    def test_a_row_that_is_several_files_shows_its_summary_in_red_when_a_file_is_a_problem_and_its_tool_tip_lists_them(self):
+        import dataclasses
+        from PySide6 import QtCore
+        window = self.window()
+        tools = (window_row_tool("open_pose_solvers", "Open Pose Solvers"), window_row_tool("save_poses", "Save Poses", blocked="Nothing to save."))
+        poses = dataclasses.replace(row("poses", "Poses", None, "game", saves=False, loads=False), summary="2 solvers: 1 saved, 1 file is stale",
+                                    problem=True, detail="a: saved\nb: file is stale", tools=tools, versions=0)
+        fine = dataclasses.replace(poses, key="fine", summary="1 solver: 1 saved", problem=False, detail="")
+        window.files_table.set_rows([poses, fine])
+        model = window.files_table.row_model
+        self.assertEqual([model.data(model.index(r, 2)) for r in (0, 1)], ["2 solvers: 1 saved, 1 file is stale", "1 solver: 1 saved"])
+        self.assertEqual(model.data(model.index(0, 2), QtCore.Qt.ItemDataRole.ToolTipRole), "a: saved\nb: file is stale")
+        self.assertEqual(model.data(model.index(1, 2), QtCore.Qt.ItemDataRole.ToolTipRole), "C:/projects/poses", "no detail: the path")
+        self.assertIsNotNone(model.data(model.index(0, 2), QtCore.Qt.ItemDataRole.ForegroundRole))
+        self.assertIsNone(model.data(model.index(1, 2), QtCore.Qt.ItemDataRole.ForegroundRole))
+        self.assertNotIn(("poses", "save"), window.files_table.buttons)
+        self.assertNotIn(("poses", "load"), window.files_table.buttons)
+        menu = window.files_table.row_menu("poses")
+        self.assertEqual([action.text() for action in menu.actions()], ["Open Pose Solvers", "Save Poses"])
+        self.assertEqual([action.isEnabled() for action in menu.actions()], [True, False])
+        menu.actions()[0].trigger()
+        self.assertEqual(window.session.files.calls[-1], ("run_tool", "poses", "open_pose_solvers"))
 
     def test_a_file_without_save_or_load_has_no_buttons(self):
         window = self.window()
