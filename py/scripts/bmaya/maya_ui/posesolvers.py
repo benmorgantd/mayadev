@@ -516,6 +516,18 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.session.selection_changed.connect(self.reload_selection)
         self.session.weights_changed.connect(self.reload_weights)
         self.reload()
+        host.delete_at_maya_exit(self, self._release_for_maya_exit)
+
+    def _release_for_maya_exit(self) -> None:
+        """Maya is exiting: stop polling, hide the ghosts while the scene is still there, and let go of the dialogs."""
+        self.timer.stop()
+        self.session.close()
+        for name in ("new_dialog", "edit_dialog", "settings_dialog"):
+            dialog = getattr(self, name, None)
+            if dialog is not None:
+                setattr(self, name, None)
+                dialog.close()
+                dialog.deleteLater()
 
     def _build_menu_bar(self, layout: QtWidgets.QVBoxLayout) -> None:
         """Tools holds what is needed now and then (files, prints, creating from a file), Help opens the docs."""

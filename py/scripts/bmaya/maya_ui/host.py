@@ -6,6 +6,7 @@ event loop.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Callable
 
 from PySide6 import QtCore, QtWidgets
@@ -67,6 +68,41 @@ def show(widget: QtWidgets.QWidget, *, object_name: str, dock: bool = False,
         return widget
     widget.show()
     return widget
+
+
+def delete_at_maya_exit(widget: QtWidgets.QWidget, before: Callable[[], None] | None = None) -> None:
+    """Closes and deletes a window when Maya starts to exit, before Maya tears its Qt windows down. A window left for
+    the teardown (above all one docked in a workspace control that Maya owns) is destroyed with Python still holding
+    it and its dialogs and models, and shiboken then crashes at process exit on a wrapper whose C++ object is gone.
+    `before` runs first, while the scene and the plugin are still there (stop timers, hide what the window shows).
+    The callback holds the window weakly and goes when the window is destroyed. Does nothing outside Maya."""
+    try:
+        import maya.cmds as cmds
+        import shiboken6
+
+        import bmaya.maya.eventsregistry
+    except ImportError:
+        return
+    if not hasattr(cmds, "about"):   # mayapy before maya.standalone.initialize: no Maya to call back
+        return
+    registry = bmaya.maya.eventsregistry.EventsRegistry()
+    key = f"bmaya_window_exit_{id(widget)}"
+    reference = weakref.ref(widget)
+
+    def on_exit(*args) -> None:
+        target = reference()
+        if target is None or not shiboken6.isValid(target):
+            return
+        try:
+            if before is not None:
+                before()
+            target.close()
+        finally:
+            if shiboken6.isValid(target):
+                shiboken6.delete(target)
+
+    registry.add_maya_closing_callback(key, on_exit)
+    widget.destroyed.connect(lambda *args: registry.unregister(key))
 
 
 def dock_control_name(object_name: str) -> str:

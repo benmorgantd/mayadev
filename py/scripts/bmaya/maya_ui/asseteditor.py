@@ -90,6 +90,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.reload_markup()
         self.reload_shapes()
         self.reload_naming()
+        host.delete_at_maya_exit(self, self.session.close)   # before Maya tears its Qt windows down (see host.delete_at_maya_exit)
 
     # ---- building --------------------------------------------------------------------------
 

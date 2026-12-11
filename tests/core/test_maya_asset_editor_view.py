@@ -1390,6 +1390,36 @@ class EditorView(unittest.TestCase):
         QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         self.assertIn(("close",), session.calls)
 
+    def test_maya_exiting_closes_and_deletes_both_editors_before_the_qt_teardown(self):
+        # A window left for Maya's teardown is destroyed with Python holding it: shiboken crashed at exit on it (GUI Maya, 2026-12-11).
+        import shiboken6
+        import bmaya.core.posesolvers
+        import bmaya.maya.eventsregistry
+        import bmaya.maya_ui.asseteditor
+        import bmaya.maya_ui.posesolvers
+        from fake_posesolver_commands import FakeCommands
+        saved = bmaya.maya.eventsregistry.EventsRegistry._instance
+        bmaya.maya.eventsregistry.EventsRegistry._instance = None
+        self.addCleanup(setattr, bmaya.maya.eventsregistry.EventsRegistry, "_instance", saved)
+        registry = bmaya.maya.eventsregistry.EventsRegistry()
+        self.addCleanup(registry.unregister_all)
+        asset_session = FakeSession(self.root)
+        asset_window = bmaya.maya_ui.asseteditor.AssetEditor(asset_session)
+        commands = FakeCommands()
+        commands.add_solver("hero:spineFix_00_M_CON")
+        pose_session = bmaya.core.posesolvers.PoseSolverSession(commands)
+        pose_window = bmaya.maya_ui.posesolvers.PoseSolversWindow(pose_session)
+        for window in (asset_window, pose_window):
+            window.show()
+        pose_window.ghosts_button.click()
+        self.assertEqual(len([key for key in registry.callbacks if key.startswith("bmaya_window_exit_")]), 2)
+        registry._on_maya_shutdown()
+        self.assertFalse(shiboken6.isValid(asset_window))
+        self.assertFalse(shiboken6.isValid(pose_window))
+        self.assertIn(("close",), asset_session.calls)
+        self.assertEqual(commands.ghosts, [])
+        self.assertEqual([key for key in registry.callbacks if key.startswith("bmaya_window_exit_")], [])
+
     def test_show_window_makes_a_real_session_and_cleans_it_up(self):
         plugin = os.environ.get("RIGMODULES_PLUGIN", "")
         if not os.path.isfile(plugin):
