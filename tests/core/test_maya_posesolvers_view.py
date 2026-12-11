@@ -188,6 +188,14 @@ class Buttons(WindowTest):
         self.assertIn("already has a pose a", self.window.status_label.text())
         self.assertTrue(self.window.status_label.property("error"))
 
+    def test_a_file_error_goes_to_the_status_line_too(self):
+        def unreadable():
+            raise PermissionError("no access to the poses folder")
+
+        self.assertIsNone(self.window.run(unreadable))
+        self.assertIn("no access", self.window.status_label.text())
+        self.assertTrue(self.window.status_label.property("error"))
+
     def test_a_maya_error_goes_to_the_status_line(self):
         self.commands.fail_with = "setRigPose failed"
         self.answers("x")

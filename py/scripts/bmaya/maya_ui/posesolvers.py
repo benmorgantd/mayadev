@@ -736,7 +736,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
             result = action(*args, **kwargs)
             self._set_status("", False)
             return result
-        except RuntimeError as error:   # PoseSolverError is one
+        except (RuntimeError, OSError) as error:   # PoseSolverError is a RuntimeError; a file that cannot be read or written is an OSError
             bmaya.core.log.error(str(error))
             self.show_error(str(error))
             return None
