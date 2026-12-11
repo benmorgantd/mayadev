@@ -21,6 +21,7 @@ class FakeCommands:
         self.attrs = {}          # plug -> value
         self.ghosts = []         # namespaces whose ghosts show
         self.chunks = []         # ("open", name) / ("close",)
+        self.ghost_names = []    # ghost nodes showRigPoseSolvers makes, without namespace and _ghost
         self.remaps = {}         # remap node -> the channels getRigRemap returns
         self.fail_with = None    # a RuntimeError message the next pose command raises
 
@@ -38,7 +39,9 @@ class FakeCommands:
         return [(args, flags) for call, args, flags in self.calls if call == name]
 
     # scene
-    def ls(self, type=None):
+    def ls(self, pattern=None, type=None):
+        if type == "rigControlNode":
+            return [f"{ns}:{name}_ghost" for ns in self.ghosts for name in self.ghost_names] if pattern else []
         if type == "rigRemap":
             return list(self.remaps)
         return list(self.solvers) if type == "rigPoseSolver" else []
@@ -48,6 +51,12 @@ class FakeCommands:
 
     def objExists(self, plug):
         return plug in self.attrs
+
+    def attributeQuery(self, name, node=None, listEnum=False):
+        return ["Circle:Sphere:Axis"]
+
+    def getAttr(self, plug):
+        return self.attrs.get(plug, 1)
 
     def setAttr(self, plug, value):
         self.calls.append(("setAttr", (plug, value), {}))

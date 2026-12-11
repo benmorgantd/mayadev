@@ -601,6 +601,27 @@ class Round2(unittest.TestCase):
         self.assertIn("at rest", str(caught.exception))
         self.assertIn(("close",), commands.chunks[-1:])   # the undo chunk was closed
 
+    def test_shown_ghosts_are_drawn_as_a_half_opaque_axis(self):
+        commands, session = scene()
+        commands.ghost_names = ["deltoidStartFixup_00_L_CON"]
+        session.show_ghosts()
+        ghost = "hero:deltoidStartFixup_00_L_CON_ghost"
+        self.assertEqual((commands.attrs[ghost + ".shapeType"], commands.attrs[ghost + ".wireframeAlpha"], commands.attrs[ghost + ".filled"]), (2, 0.5, False))
+        commands.calls.clear()
+        session.show_ghosts()
+        self.assertEqual(commands.called("setAttr"), [])   # already styled: left alone, so a change of the user's stays
+
+    def test_ghost_styling_follows_an_edit_and_never_fails_it(self):
+        commands, session = scene()
+        commands.ghost_names = ["g"]
+        session.show_ghosts()
+        commands.attrs["hero:g_ghost.shapeType"] = 1   # the user changed it
+        session.add_pose("a")
+        self.assertEqual(commands.attrs["hero:g_ghost.shapeType"], 2)
+        commands.getAttr = lambda plug: (_ for _ in ()).throw(RuntimeError("gone"))
+        session.add_pose("b")   # an unreadable ghost does not undo the edit
+        self.assertIsNotNone(session.solver.pose("b"))
+
     def test_zero_goes_to_the_injected_rig_in_the_create_namespace(self):
         zeroed = []
         commands, session = scene(active_namespace=lambda: "hero", zero_rig=lambda namespace: zeroed.append(namespace) or 3)

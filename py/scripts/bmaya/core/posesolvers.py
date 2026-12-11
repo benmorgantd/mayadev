@@ -21,6 +21,8 @@ from typing import Any
 import bmaya.core.observable
 
 SOLVER_TYPE = "rigPoseSolver"
+GHOST_TYPE = "rigControlNode"
+GHOST_SHAPE, GHOST_ALPHA = "Axis", 0.5   # a ghost is drawn as the marker axis (red, green, blue arrows: it shows direction), at half opacity
 REMAP_TYPE = "rigRemap"
 WEIGHT_DECIMALS = 2   # a weight shows with this many decimals, so a smaller move is not a change
 BASE, COMBO, UNDEFINED = "base", "combo", "undefined"
@@ -497,6 +499,7 @@ class PoseSolverSession:
             result = action()
             if self.ghosts_namespace is not None:
                 self.commands.showRigPoseSolvers(namespace=self.ghosts_namespace)
+                self.style_ghosts()
         finally:
             self.commands.undoInfo(closeChunk=True)
         self._scan()
@@ -767,7 +770,32 @@ class PoseSolverSession:
             raise PoseSolverError("There is no rig namespace with pose solvers.")
         shown = self.commands.showRigPoseSolvers(namespace=self.namespace) or []
         self.ghosts_namespace = self.namespace
+        self.style_ghosts()
         return list(shown)
+
+    def style_ghosts(self) -> int:
+        """Draws the shown ghosts as the Axis shape at half opacity instead of RigModules' orange sphere, which shows no
+        direction. Only the `shapeType` and `wireframeAlpha` attributes are set, on the ghosts (`*_ghost` control nodes of the
+        namespace), and only when they differ, so a ghost the user changed again is kept after the next edit. Display only,
+        and a failure is not an error of the edit. Returns how many ghosts it changed."""
+        namespace = self.ghosts_namespace
+        if namespace is None:
+            return 0
+        changed = 0
+        try:
+            for ghost in self.commands.ls(f"{namespace}:*_ghost" if namespace else "*_ghost", type=GHOST_TYPE) or []:
+                names = (self.commands.attributeQuery("shapeType", node=ghost, listEnum=True) or [""])[0].split(":")
+                if GHOST_SHAPE not in names:
+                    continue
+                index = names.index(GHOST_SHAPE)
+                if self.commands.getAttr(f"{ghost}.shapeType") != index:
+                    self.commands.setAttr(f"{ghost}.shapeType", index)
+                    self.commands.setAttr(f"{ghost}.wireframeAlpha", GHOST_ALPHA)
+                    self.commands.setAttr(f"{ghost}.filled", False)
+                    changed += 1
+        except RuntimeError:
+            return changed
+        return changed
 
     def hide_ghosts(self) -> None:
         if self.ghosts_namespace is None:
