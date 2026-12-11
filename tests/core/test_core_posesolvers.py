@@ -827,6 +827,52 @@ class Round2(unittest.TestCase):
             session.create_from_file(os.path.join(os.path.dirname(__file__), "no_such_file.json"))
         self.assertEqual(commands.called("createRigPoseSolvers"), [])
 
+    POSE_FILE = {"version": 1, "idHash": "a", "poses": [{"name": "legUp_R", "drivers": {"leg_00_R_MOD.start": {"rotate": [1, 0, 0]}},
+                                                         "fixups": {"horn_00_R_MOD.start": {"translate": [0, 1, 0]}}}]}
+
+    def test_a_pose_file_is_told_apart_from_a_solver_list_in_plain_words(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        with self.assertRaises(posesolvers.PoseSolverError) as raised:
+            session.create_from_file(self.write(self.POSE_FILE))
+        text = str(raised.exception)
+        self.assertIn("is a pose file", text)
+        self.assertIn("leg_00_R_MOD.start", text)
+        self.assertIn("horn_00_R_MOD.start", text)
+        self.assertIn("Create the solver first", text)
+        self.assertEqual(commands.called("createRigPoseSolvers"), [])
+
+    def test_a_pose_file_with_its_solver_list_beside_it_builds_that_solver(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        pose_file = self.write(self.POSE_FILE)
+        with open(posesolvers.sidecar_path(pose_file), "w") as handle:
+            json.dump([self.ENTRY], handle)
+        self.assertEqual(session.create_from_file(pose_file), ["hero:newFix_00_L_CON"])
+
+    def test_the_sidecar_path_is_the_pose_files_name_with_rigsolver(self):
+        self.assertEqual(posesolvers.sidecar_path("C:/a/poses/x.rigposes.json"), "C:/a/poses/x.rigsolver.json")
+        self.assertEqual(posesolvers.sidecar_path("C:/a/y.json"), "C:/a/y.rigsolver.json")
+
+    def test_saving_poses_writes_the_solver_list_beside_them_that_create_reads_back(self):
+        import tempfile
+        commands, session = scene(active_namespace=lambda: "hero")
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        pose_file = os.path.join(folder, "p.rigposes.json")
+        session.save(pose_file)
+        with open(os.path.join(folder, "p.rigsolver.json"), encoding="utf-8") as handle:
+            written = json.load(handle)
+        self.assertEqual([entry["name"] for entry in written], ["shoulderFix_00_L_CON"])
+        self.assertEqual(written[0]["drivers"], [{"source": "armFk_00_L_MOD.start"}])
+        self.assertEqual(written[0]["targets"], ["deltoid_00_L_MOD.start"])
+        self.assertNotIn("poseFile", written[0])
+
+    def test_solver_entry_keeps_the_space_weight_mode_kernel_and_radius(self):
+        info = posesolvers.SolverInfo(node="hero:a_00_L_CON", mode="float", status="", drivers=("c.rotateZ",), targets=("t_00_L_MOD.start",),
+                                      poses=(), driver_specs=(posesolvers.DriverSpec("c.rotateZ", "", 2.0),))
+        self.assertEqual(posesolvers.solver_entry(info, "linear", 3.5),
+                         {"name": "a_00_L_CON", "mode": "float", "drivers": [{"source": "c.rotateZ", "weight": 2.0}],
+                          "targets": ["t_00_L_MOD.start"], "kernel": "linear", "radius": 3.5})
+
     def test_a_weight_moving_under_the_shown_precision_is_not_a_change(self):
         commands, session = scene()
         session.add_pose("a")

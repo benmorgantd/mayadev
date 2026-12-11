@@ -150,6 +150,14 @@ class PosesRow(unittest.TestCase):
         self.assertEqual(self.files.row("poses").versions, 0, "a first save has no old poses folder to keep")
         self.assertEqual(self.commands.called("saveRigSolverPoses")[0][1]["file"], self.pose_file().replace("\\", "/"))
 
+    def test_save_poses_writes_the_solver_list_beside_the_file_and_the_row_ignores_it(self):
+        self.use("save_poses")
+        sidecar = self.pose_file("shoulderFix_00_L_CON.rigsolver.json")
+        with open(sidecar, encoding="utf-8") as handle:
+            entries = json.load(handle)
+        self.assertEqual([entry["name"] for entry in entries], ["shoulderFix_00_L_CON"])
+        self.assertEqual(self.files.row("poses").summary, "1 solver: 1 saved")
+
     def test_saving_again_asks_first_and_keeps_the_old_folder_as_a_local_version(self):
         self.use("save_poses")
         self.solver.poses.append({"name": "forward90"})

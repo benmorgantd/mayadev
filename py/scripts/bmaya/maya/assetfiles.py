@@ -430,6 +430,12 @@ class PosesAction(FileAction):
             count = len(bmaya.core.asset.posefiles.poses_folder_files(model.asset.path(self.key)))
             files = f"{count} pose file" + ("" if count == 1 else "s")
             return f"{files}. Build the rig to compare them with its solvers", False, ""
+        if not report.files:
+            count = len(bmaya.core.asset.posefiles.poses_folder_files(model.asset.path(self.key)))
+            if count:
+                files = f"{count} pose file" + ("" if count == 1 else "s")
+                return (f"no pose solvers in the scene, {files} in the folder: make the solver first (Open Pose Solvers, "
+                        "Tools > Create Solvers from File with the .rigsolver.json beside the poses), then Load Poses"), False, report.detail
         return report.summary, report.has_problem, report.detail
 
     def tools(self, model):

@@ -415,7 +415,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         solver_layout = QtWidgets.QVBoxLayout(solver_box)
         solver_layout.setContentsMargins(0, 0, 0, 0)
         solver_layout.addWidget(self.solver_tree, 1)
-        self.empty_label = QtWidgets.QLabel("This rig has no pose solvers. New solver makes one.")
+        self.empty_label = QtWidgets.QLabel("This rig has no pose solvers. New solver makes one, or Tools > Create Solvers from File builds one from a solver list (poses/<name>.rigsolver.json, saved with its poses). Poses load into a solver, so make it first.")
         self.empty_label.setProperty("muted", True)
         self.empty_label.setWordWrap(True)
         solver_layout.addWidget(self.empty_label)
@@ -528,11 +528,11 @@ class PoseSolversWindow(QtWidgets.QWidget):
                                         "Delete the selected solver with its fixups, ghosts and display, and put each corrected control back as it was. One undo step.")
         self.tools_menu.addSeparator()
         self.save_asset_action = add("Save Poses to Asset", self._on_save_asset,
-                                     "Write the selected solver's poses to its file in the asset's poses folder: the rig template's poseFile, else poses/<solver>.rigposes.json. The old poses folder is kept as a local version (not undoable).")
+                                     "Write the selected solver's poses to its file in the asset's poses folder: the rig template's poseFile, else poses/<solver>.rigposes.json, and the solver's definition beside it (<solver>.rigsolver.json) so a new scene can build it again. The old poses folder is kept as a local version (not undoable).")
         self.load_asset_action = add("Load Poses from Asset", self._on_load_asset,
-                                     "Replace the selected solver's poses with its file in the asset's poses folder. One undo step.")
-        self.save_action = add("Save Poses As...", self._on_save, "Write the selected solver's poses to a pose file you choose (not undoable).")
-        self.load_action = add("Load Poses From...", self._on_load, "Replace the selected solver's poses with a pose file you choose.")
+                                     "Replace the selected solver's poses with its file in the asset's poses folder. Needs the solver in the scene: after a new scene make it first (Create Solvers from File). One undo step.")
+        self.save_action = add("Save Poses As...", self._on_save, "Write the selected solver's poses to a pose file you choose, with its definition beside it (<name>.rigsolver.json). Not undoable.")
+        self.load_action = add("Load Poses From...", self._on_load, "Replace the selected solver's poses with a pose file you choose. Needs the solver in the scene: a pose file holds poses, not the solver.")
         self.tools_menu.addSeparator()
         self.mirror_solver_action = add("Mirror All Poses to Twin", self._on_mirror_solver,
                                         "Copy every pose to the other side's solver, reflected across X, in one undo step.")
@@ -543,7 +543,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.copy_entry_action = add("Copy Template Entry", self._on_copy_entry,
                                      "Put the poseSolvers entry of the solver made here (JSON) on the clipboard, to paste into the rig template.")
         self.create_file_action = add("Create Solvers from File...", self._on_create_from_file,
-                                      "Build solvers on this rig from a JSON file: a rig template, or a list of poseSolvers entries. Scene only.")
+                                      "Build solvers on this rig from a JSON file: a rig template, a list of poseSolvers entries, or the <name>.rigsolver.json saved beside a pose file. Not a pose file itself. Scene only.")
         self.tools_menu.addSeparator()
         self.check_solver_action = add("Check Solver", self._on_check_solver,
                                        "Test the selected solver's drivers and targets against this rig and its status. Changes nothing.")
@@ -926,7 +926,11 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if file:
             nodes = self.run(self.session.create_from_file, file)
             if nodes:
-                self.say(f"Created {', '.join(bmaya.core.posesolvers.split_node(node)[1] for node in nodes)}. They are in this scene only.")
+                text = f"Created {', '.join(bmaya.core.posesolvers.split_node(node)[1] for node in nodes)}. They are in this scene only."
+                found = self.session.asset_file()
+                if found is not None and found.loads:
+                    text += f" Its poses are in {found.relative}: Tools > Load Poses from Asset puts them in."
+                self.say(text)
 
     def _on_copy_entry(self) -> None:
         created = self.session.created

@@ -204,6 +204,8 @@ Which file a solver uses, in this order:
 
 1. The `poseFile` of its entry in the rig's template (a path from the asset folder). The template is read, never written.
 2. `poses/<solver name>.rigposes.json`, for a solver the template has no entry or no `poseFile` for.
+
+Saving a pose file also writes `<same name>.rigsolver.json` beside it: a list with the solver's `poseSolvers` entry, so a new scene can build the solver again (Pose Solvers editor, Tools > Create Solvers from File) before the poses load. The row does not count it as a pose file.
 3. A solver the template mirrors (`"mirror": true`) is the other side's copy: it uses its source's file and is never saved.
 
 | State | Means |

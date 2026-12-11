@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import re
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
@@ -374,6 +375,75 @@ def build_solver_entry(name: str, mode: str, drivers: Sequence[DriverSpec], targ
 def entry_text(entry: dict) -> str:
     """The entry as JSON text, ready to paste into a template's poseSolvers list."""
     return json.dumps(entry, indent=2)
+
+
+# ---- the solver list kept beside a pose file ------------------------------------------------------------------
+# A pose file holds poses and the ids they name, not the solver (its name, mode, spaces, kernel). So a new scene and a rebuild
+# have nothing to load the poses into. Saving poses also writes `<name>.rigsolver.json` beside them: a bare list of one
+# poseSolvers entry, which Create Solvers from File reads. The rig template is never written.
+
+POSE_SUFFIX = ".rigposes.json"
+SIDECAR_SUFFIX = ".rigsolver.json"
+
+
+def sidecar_path(pose_file: str) -> str:
+    """The solver list that goes with a pose file: `poses/a.rigposes.json` -> `poses/a.rigsolver.json`."""
+    stem = pose_file[:-len(POSE_SUFFIX)] if pose_file.lower().endswith(POSE_SUFFIX) else os.path.splitext(pose_file)[0]
+    return stem + SIDECAR_SUFFIX
+
+
+def solver_entry(info: SolverInfo, kernel: str = "", radius: float = 0.0) -> dict:
+    """The `poseSolvers` entry that would build this solver again: name, mode (float only), drivers with their space and weight,
+    targets, and the kernel and radius when they are set. No poseFile and no mirror: the entry is for createRigPoseSolvers."""
+    entry: dict = {"name": info.name}
+    if info.mode and info.mode != MATRIX:
+        entry["mode"] = info.mode
+    drivers = []
+    for spec in info.driver_specs or tuple(DriverSpec(driver) for driver in info.drivers):
+        record = {"source": spec.source}
+        if spec.space:
+            record["space"] = spec.space
+        if spec.weight != 1.0:
+            record["weight"] = spec.weight
+        drivers.append(record)
+    entry["drivers"] = drivers
+    entry["targets"] = list(info.targets)
+    if kernel:
+        entry["kernel"] = kernel
+    if radius:
+        entry["radius"] = radius
+    return entry
+
+
+def write_sidecar(pose_file: str, entry: dict) -> str:
+    """Writes the solver list beside pose_file (a list of the one entry) and returns its path."""
+    path = sidecar_path(pose_file)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump([entry], handle, indent=2)
+        handle.write("\n")
+    return path
+
+
+def is_pose_file(data: object) -> bool:
+    """Whether parsed JSON is a pose file (an object with a `poses` list), which is not a list of solvers."""
+    return isinstance(data, dict) and isinstance(data.get("poses"), list) and not isinstance(data.get("poseSolvers"), list)
+
+
+def pose_file_message(file: str, data: dict) -> str:
+    """What to tell a user who gave a pose file where a solver list is wanted, in plain words."""
+    drivers: set[str] = set()
+    targets: set[str] = set()
+    for pose in data["poses"]:
+        if isinstance(pose, dict):
+            drivers.update(pose.get("drivers") or {})
+            targets.update(pose.get("fixups") or {})
+    ids = ""
+    if drivers or targets:
+        ids = f" Its poses name the drivers {', '.join(sorted(drivers)) or 'none'} and the targets {', '.join(sorted(targets)) or 'none'}."
+    return (f"{os.path.basename(file)} is a pose file: it holds poses, not the solver they belong to.{ids} "
+            "Create the solver first (New Solver, a solver list, or a poseSolvers entry in the rig's template), "
+            "then Tools > Load Poses From... puts the poses in it.")
 
 
 def parse_candidates(text: str) -> tuple[tuple[TargetCandidate, ...], tuple[str, ...] | None]:
@@ -1017,7 +1087,21 @@ class PoseSolverSession:
     def save(self, file: str) -> str:
         """Writes the solver's poses to file. Not undoable. Returns the path the command wrote."""
         solver = self._need_solver()
-        return self.commands.saveRigSolverPoses(solver.node, file=file.replace("\\", "/")) or file
+        saved = self.commands.saveRigSolverPoses(solver.node, file=file.replace("\\", "/")) or file
+        self.write_solver_list(saved)
+        return saved
+
+    def write_solver_list(self, pose_file: str) -> str | None:
+        """Writes the selected solver's definition beside its pose file (`<name>.rigsolver.json`), so a new scene can build the
+        solver again with Create Solvers from File. A solver that can't be read leaves the poses saved and writes nothing."""
+        solver = self.solver
+        if solver is None:
+            return None
+        try:
+            settings = self.settings()
+            return write_sidecar(pose_file, solver_entry(solver, settings.kernel, settings.radius))
+        except (OSError, RuntimeError, PoseSolverError):
+            return None
 
     def load(self, file: str) -> str:
         """Replaces the solver's poses with the file's, in one undo step. Returns 'ok' or 'idMismatch'."""
@@ -1081,6 +1165,14 @@ class PoseSolverSession:
         self.select_solver(nodes[0])   # emits changed, so created is set first
         return self.created
 
+    @staticmethod
+    def _read_json(file: str) -> object:
+        try:
+            with open(file, encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, ValueError) as error:
+            raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error
+
     def create_from_file(self, file: str) -> list[str]:
         """Makes the solvers of a JSON file on the rig a new solver would go on: a template (an object with a `poseSolvers` list,
         which also gives the command its path, so a relative `poseFile` resolves from its asset) or a bare list of entries. The
@@ -1088,11 +1180,13 @@ class PoseSolverSession:
         namespace = self.create_namespace()
         if namespace is None:
             raise PoseSolverError("There is no RigModules rig in the scene to put solvers on.")
-        try:
-            with open(file, encoding="utf-8") as handle:
-                data = json.load(handle)
-        except (OSError, ValueError) as error:
-            raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error
+        data = self._read_json(file)
+        if is_pose_file(data):
+            beside = sidecar_path(file)
+            if not os.path.exists(beside):
+                raise PoseSolverError(pose_file_message(file, data))
+            file = beside   # saved poses leave their solver beside them: build from that, then the poses load into it
+            data = self._read_json(file)
         is_template = isinstance(data, dict) and isinstance(data.get("poseSolvers"), list)
         solvers = data["poseSolvers"] if is_template else data
         if not isinstance(solvers, list) or not solvers or not all(isinstance(entry, dict) for entry in solvers):
