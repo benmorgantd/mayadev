@@ -36,6 +36,25 @@ def menu_action(menu: QtWidgets.QMenu, text: str) -> QtGui.QAction:
     return action
 
 
+def show_text_dialog(parent: QtWidgets.QWidget | None, title: str, text: str) -> QtWidgets.QDialog:
+    """Opens a read-only dialog (scrolls) with a long text, and returns it. It deletes itself when it closes, so a
+    dialog opened again and again does not pile up under its parent."""
+    dialog = QtWidgets.QDialog(parent)
+    dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, True)
+    dialog.setWindowTitle(title)
+    theme.apply(dialog)
+    dialog.resize(560, 360)
+    layout = QtWidgets.QVBoxLayout(dialog)
+    view = QtWidgets.QPlainTextEdit(text)
+    view.setReadOnly(True)
+    layout.addWidget(view, 1)
+    buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    dialog.open()
+    return dialog
+
+
 class NoticeBar(QtWidgets.QWidget):
     """A one-line note with an icon, for text that can be long: the line is a short summary, the icon opens the whole text in
     a dialog (read-only, scrolls). The bar never grows with the text, so a long list cannot push the rest of a window out of
@@ -72,19 +91,7 @@ class NoticeBar(QtWidgets.QWidget):
         self.setVisible(bool(details))
 
     def show_details(self) -> None:
-        dialog = QtWidgets.QDialog(self.window())
-        dialog.setWindowTitle(self.title)
-        theme.apply(dialog)
-        dialog.resize(560, 360)
-        layout = QtWidgets.QVBoxLayout(dialog)
-        text = QtWidgets.QPlainTextEdit(self.details)
-        text.setReadOnly(True)
-        layout.addWidget(text, 1)
-        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        self.details_dialog = dialog   # kept for the caller to inspect, and so the dialog is not collected while it shows
-        dialog.open()
+        self.details_dialog = show_text_dialog(self.window(), self.title, self.details)   # kept for a test to inspect
 
 
 class FlowBox(QtWidgets.QWidget):

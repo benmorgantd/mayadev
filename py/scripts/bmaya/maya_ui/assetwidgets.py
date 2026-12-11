@@ -11,8 +11,8 @@ import datetime
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core.fieldset import FieldSpec, FieldState
-from bmaya.maya_ui import theme
-from bmaya.maya_ui.widgets import ListModel, NoticeBar, menu_action
+from bmaya.maya_ui import theme, widgets
+from bmaya.maya_ui.widgets import ListModel, menu_action
 
 FILE, NAME, STATUS, VERSIONS, SAVE, LOAD = range(6)
 ICON_SIZE = 32   # the Save and Load buttons show only an icon, so it fills the button
@@ -109,7 +109,11 @@ class _StatusDelegate(QtWidgets.QStyledItemDelegate):
 
     def initStyleOption(self, option, index) -> None:
         super().initStyleOption(option, index)
-        row = index.model().item(index.row())
+        model = index.model()
+        while hasattr(model, "mapToSource"):   # a sort or filter proxy: the rows are in the source model
+            index = model.mapToSource(index)
+            model = model.sourceModel()
+        row = model.item(index.row())
         if row.more:
             option.icon = theme.sized_icon("info", INFO_ICON_SIZE)
             option.features |= QtWidgets.QStyleOptionViewItem.ViewItemFeature.HasDecoration
@@ -180,10 +184,7 @@ class FileStatusTable(QtWidgets.QTableView):
 
     def show_more(self, row) -> None:
         """The row's long text (FileRow.more) in a read-only dialog, which scrolls."""
-        bar = NoticeBar(row.label, parent=self)   # hidden: only its details dialog is used
-        bar.details = row.more
-        bar.show_details()
-        self.more_dialog = bar.details_dialog
+        self.more_dialog = widgets.show_text_dialog(self.window(), row.label, row.more)   # kept for a test to inspect
 
     def row_menu(self, key: str) -> QtWidgets.QMenu | None:
         """A row's right-click menu: its scene tools first (Add Foot Markers on the Markers row), then Open Folder for
