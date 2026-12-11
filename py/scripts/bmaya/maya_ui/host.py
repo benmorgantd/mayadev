@@ -6,6 +6,8 @@ event loop.
 
 from __future__ import annotations
 
+import itertools
+import types
 import weakref
 from collections.abc import Callable
 
@@ -14,6 +16,7 @@ from PySide6 import QtCore, QtWidgets
 from bmaya.maya_ui import theme
 
 RESTORE_RECHECK_MS = 300
+_EXIT_KEYS = itertools.count(1)   # a registry key that is never reused, unlike id(widget) after a window is freed
 
 
 def parent_window() -> QtWidgets.QWidget | None:
@@ -75,7 +78,8 @@ def delete_at_maya_exit(widget: QtWidgets.QWidget, before: Callable[[], None] | 
     the teardown (above all one docked in a workspace control that Maya owns) is destroyed with Python still holding
     it and its dialogs and models, and shiboken then crashes at process exit on a wrapper whose C++ object is gone.
     `before` runs first, while the scene and the plugin are still there (stop timers, hide what the window shows).
-    The callback holds the window weakly and goes when the window is destroyed. Does nothing outside Maya."""
+    The callback holds the window, and `before` when it is a bound method, weakly, and goes when the window is
+    destroyed. Does nothing outside Maya."""
     try:
         import maya.cmds as cmds
         import shiboken6
@@ -86,16 +90,20 @@ def delete_at_maya_exit(widget: QtWidgets.QWidget, before: Callable[[], None] | 
     if not hasattr(cmds, "about"):   # mayapy before maya.standalone.initialize: no Maya to call back
         return
     registry = bmaya.maya.eventsregistry.EventsRegistry()
-    key = f"bmaya_window_exit_{id(widget)}"
+    key = f"bmaya_window_exit_{next(_EXIT_KEYS)}"
     reference = weakref.ref(widget)
+    # A bound method of the window would keep the window alive until Maya exits: hold it weakly. Any other callable
+    # has no owner to keep, so it is held as it is.
+    held = weakref.WeakMethod(before) if isinstance(before, types.MethodType) else (lambda: before)
 
     def on_exit(*args) -> None:
         target = reference()
         if target is None or not shiboken6.isValid(target):
             return
         try:
-            if before is not None:
-                before()
+            step = held()
+            if step is not None:
+                step()
             target.close()
         finally:
             if shiboken6.isValid(target):

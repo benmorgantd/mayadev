@@ -498,6 +498,72 @@ class HostTest(MayaUiTest):
         QtWidgets.QApplication.processEvents()
         self.assertEqual(calls, [1])
 
+    def _exit_callback(self, widget, before=None):
+        """Registers widget for the Maya exit and returns the callback the registry holds for it."""
+        import bmaya.maya.eventsregistry
+        import bmaya.maya_ui.host
+        registry = bmaya.maya.eventsregistry.EventsRegistry()
+        known = set(registry.callbacks)
+        bmaya.maya_ui.host.delete_at_maya_exit(widget, before)
+        (key,) = set(registry.callbacks) - known
+        self.addCleanup(registry.unregister, key)
+        return registry, key, registry.callbacks[key]["user_func"]
+
+    def test_the_exit_callback_does_not_keep_the_window_alive(self):
+        import gc
+        import weakref
+        from PySide6 import QtWidgets
+
+        class Window(QtWidgets.QWidget):
+            def release(self):
+                pass
+
+        window = Window()
+        reference = weakref.ref(window)
+        self._exit_callback(window, window.release)
+        del window
+        gc.collect()
+        self.assertIsNone(reference())
+
+    def test_the_exit_callback_runs_before_then_closes_and_deletes_the_window(self):
+        import shiboken6
+        from PySide6 import QtWidgets
+        calls = []
+
+        class Window(QtWidgets.QWidget):
+            def release(self):
+                calls.append("before")
+
+            def closeEvent(self, event):
+                calls.append("close")
+
+        window = Window()
+        window.show()
+        _, _, callback = self._exit_callback(window, window.release)
+        callback()
+        self.assertEqual(calls, ["before", "close"])
+        self.assertFalse(shiboken6.isValid(window))
+
+    def test_the_exit_callback_of_a_destroyed_window_does_nothing_and_is_removed(self):
+        import shiboken6
+        from PySide6 import QtWidgets, QtCore
+        calls = []
+        window = QtWidgets.QWidget()
+        registry, key, callback = self._exit_callback(window, lambda: calls.append("before"))
+        shiboken6.delete(window)
+        QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        self.assertNotIn(key, registry.callbacks)
+        callback()
+        self.assertEqual(calls, [])
+
+    def test_two_windows_get_two_exit_keys(self):
+        from PySide6 import QtWidgets
+        first = QtWidgets.QWidget()
+        second = QtWidgets.QWidget()
+        self.addCleanup(first.deleteLater)
+        self.addCleanup(second.deleteLater)
+        self.assertNotEqual(self._exit_callback(first)[1], self._exit_callback(second)[1])
+
 
 class QtPrompterTest(MayaUiTest):
 
