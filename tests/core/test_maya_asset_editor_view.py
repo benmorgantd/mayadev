@@ -457,6 +457,41 @@ class EditorView(unittest.TestCase):
         for column in (assetwidgets.FILE, assetwidgets.NAME):
             self.assertEqual(header.sectionResizeMode(column), QtWidgets.QHeaderView.ResizeMode.Interactive)
 
+    def test_the_build_area_gets_the_bottom_third_when_the_window_first_shows(self):
+        window = self.window()
+        window.resize(500, 800)
+        window.show()
+        _APP.processEvents()
+        _APP.processEvents()
+        first, second = window.files_splitter.sizes()
+        self.assertAlmostEqual(second / (first + second), 1 / 3, delta=0.04)
+        window.files_splitter.setSizes([first + 100, second - 100])   # a handle the user dragged stays where it is
+        window.hide()
+        window.show()
+        _APP.processEvents()
+        _APP.processEvents()
+        self.assertEqual(window.files_splitter.sizes(), [first + 100, second - 100])
+
+    def test_the_files_rows_are_refit_when_the_table_changes_width(self):
+        import dataclasses
+        window = self.window()
+        window.resize(380, 700)
+        window.show()
+        _APP.processEvents()
+        table = window.files_table
+        wrapped = dataclasses.replace(row("textures", "Textures", "look", "default"), opens_folder=True, file_count=3, versions=0,
+                                      note="18 meshes mapped, and a long note that wraps to several lines in a narrow status column")
+        table.set_rows([wrapped, row("model", "Model", "skeleton", "default")])
+        _APP.processEvents()
+        narrow = table.rowHeight(0)
+        window.resize(1400, 700)
+        for _ in range(3):
+            _APP.processEvents()   # the fit is one queued call after the resize
+        wide = table.rowHeight(0)
+        self.assertLess(wide, narrow)   # the wrapped status takes fewer lines at the wider width, without a refresh
+        table.resizeRowsToContents()
+        self.assertEqual(table.rowHeight(0), wide)
+
     def test_a_folder_row_has_an_open_folder_menu_item_and_counts_its_files(self):
         import dataclasses
         window = self.window()

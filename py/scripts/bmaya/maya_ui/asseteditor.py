@@ -159,13 +159,11 @@ class AssetEditor(QtWidgets.QWidget):
         lower = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(lower)
         layout.setContentsMargins(0, 0, 0, 0)
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        scroll.setWidget(lower)
+        scroll = scroll_page(lower)   # paints transparent (theme.py), so the area keeps the window's colour like the other tabs
         self.files_splitter.addWidget(scroll)
-        self.files_splitter.setStretchFactor(0, 3)
-        self.files_splitter.setStretchFactor(1, 2)
+        self.files_splitter.setStretchFactor(0, 2)
+        self.files_splitter.setStretchFactor(1, 1)
+        self._files_splitter_placed = False
         self.files_message = QtWidgets.QLabel()
         self.files_message.setWordWrap(True)
         layout.addWidget(self.files_message)
@@ -553,6 +551,17 @@ class AssetEditor(QtWidgets.QWidget):
         self.session.watch_selection(True)
         self.session.files.refresh()
         self._sync_active()
+        if not self._files_splitter_placed:
+            QtCore.QTimer.singleShot(0, self.place_files_splitter)   # after the first layout, when the splitter has its height
+
+    def place_files_splitter(self) -> None:
+        """Puts the handle between the file table and the Build Rig area so the lower area gets the bottom third. Done once, on
+        the first show: after that the handle stays where the user drags it, and a resize keeps the 2 : 1 split."""
+        height = sum(self.files_splitter.sizes())
+        if height <= 0:
+            return
+        self._files_splitter_placed = True
+        self.files_splitter.setSizes([height - height // 3, height // 3])
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
         super().hideEvent(event)

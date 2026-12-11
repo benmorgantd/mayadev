@@ -145,6 +145,11 @@ class FileStatusTable(QtWidgets.QTableView):
             header.setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeMode.Interactive)
         header.setMinimumSectionSize(MIN_COLUMN_WIDTH)
         self._columns_sized = False
+        # A status that wraps (Poses, Textures) is as tall as the column is narrow, and the column is only its final width once
+        # the table is laid out. Fit the rows again whenever a column or the table changes width, or the first rows keep the
+        # heights they got at the wrong width (uneven rows until the next refresh).
+        self._fit_pending = False
+        header.sectionResized.connect(self._fit_rows_later)
         self.setMinimumHeight(MIN_TABLE_HEIGHT)
         self.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setShowGrid(False)
@@ -199,6 +204,23 @@ class FileStatusTable(QtWidgets.QTableView):
         menu = self.row_menu(self.row_model.item(index.row()).key)
         if menu is not None:
             menu.exec(self.viewport().mapToGlobal(position))
+
+    def _fit_rows_later(self, *_args) -> None:
+        if not self._fit_pending:
+            self._fit_pending = True
+            QtCore.QTimer.singleShot(0, self.fit_rows)   # one fit for a burst of resizes
+
+    def fit_rows(self) -> None:
+        self._fit_pending = False
+        self.resizeRowsToContents()
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit_rows_later()
+
+    def showEvent(self, event: QtGui.QShowEvent) -> None:
+        super().showEvent(event)
+        self._fit_rows_later()
 
     def set_rows(self, rows: list) -> None:
         self.row_model.set_items(rows)
