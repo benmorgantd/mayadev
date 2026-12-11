@@ -422,6 +422,103 @@ class NewSolverTest(unittest.TestCase):
         self.assertFalse(self.window.note_row.isVisibleTo(self.window))
 
 
+class Round3(WindowTest):
+    """The dry-run Check, Mirror All and Copy Poses, and the kernel and radius dialog."""
+
+    def setUp(self):
+        super().setUp()
+        choices = self.posesolvers.RigChoices(CHOICES_SOCKETS, CHOICES_PLUGS, CHOICES_CHANNELS)
+        self.session.active_namespace = lambda: "hero"
+        self.session.rig_choices = lambda namespace: choices
+        self.session.select_solver(LEFT)
+
+    def action(self, text):
+        return next(a for a in self.window.tools_menu.actions() if a.text() == text)
+
+    def test_the_dialog_check_button_is_a_dry_run(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        dialog.source_combo.setCurrentText("armFk_00_L_MOD.start")
+        dialog.add_driver_button.click()
+        dialog.target_combo.setCurrentText("deltoidHelper_00_L_MOD.start")
+        dialog.add_target_button.click()
+        before = len(self.commands.calls)
+        dialog.check_button.click()
+        self.assertEqual((dialog.check_label.text(), dialog.error_label.text()), ("No problems found.", ""))
+        self.assertEqual(len(self.commands.calls), before)
+        self.assertEqual(self.session.nodes.count("hero:poseFix_00_M_CON"), 0)   # nothing was made
+        dialog.name_edit.setText("bad")
+        dialog.check_button.click()
+        self.assertIn("not a solver name", dialog.error_label.text())
+        self.assertEqual(dialog.check_label.text(), "")
+        self.assertTrue(dialog.result() != dialog.DialogCode.Accepted)
+
+    def test_a_check_note_names_an_id_the_rig_lacks(self):
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        dialog.source_combo.setCurrentText("legFk_00_L_MOD.start")
+        dialog.add_driver_button.click()
+        dialog.target_combo.setCurrentText("deltoidHelper_00_L_MOD.start")
+        dialog.add_target_button.click()
+        dialog.check_button.click()
+        self.assertIn("Note: legFk_00_L_MOD.start", dialog.check_label.text())
+
+    def test_check_solver_reports_in_the_status_line(self):
+        listed = self.posesolvers.RigChoices(("armFk_00_L_MOD.start",), ("deltoid_00_L_MOD.start",), ())
+        self.session.rig_choices = lambda namespace: listed
+        self.action("Check Solver").trigger()
+        self.assertIn("No problems found", self.window.status_label.text())
+        self.session.select_solver(SPINE)
+        self.window.reload()
+        self.action("Check Solver").trigger()
+        self.assertIn("idMismatch", self.window.status_label.text())
+        self.assertTrue(self.window.status_label.property("error"))
+
+    def test_mirror_all_poses_goes_to_the_twin(self):
+        self.add_captured("a", "b")
+        self.window.reload()
+        self.assertTrue(self.action("Mirror All Poses to Twin").isEnabled())
+        self.action("Mirror All Poses to Twin").trigger()
+        self.assertEqual(self.session.solver.node, RIGHT)
+        self.assertEqual(self.pose_names(), ["a", "b"])
+        self.assertIn("Mirrored 2", self.window.status_label.text())
+
+    def test_mirror_all_is_off_without_a_twin_or_poses(self):
+        self.assertFalse(self.action("Mirror All Poses to Twin").isEnabled())   # no poses
+        self.session.select_solver(SPINE)
+        self.window.reload()
+        self.assertFalse(self.action("Mirror All Poses to Twin").isEnabled())
+
+    def test_copy_poses_copies_the_selection_to_the_chosen_solver(self):
+        self.add_captured("a", "b")
+        self.window.reload()
+        self.select_pose("b")
+        self.answers("spineFix_00_M_CON")
+        self.action("Copy Poses to Solver...").trigger()
+        self.assertEqual([flags["pose"] for _, flags in self.commands.called("mirrorRigSolverPose")], ["b"])
+        self.assertEqual(self.session.solver.node, SPINE)
+        self.assertIn("Copied b to spineFix_00_M_CON", self.window.status_label.text())
+
+    def test_the_settings_dialog_shows_and_applies_kernel_and_radius(self):
+        dialog = self.window.make_settings_dialog()
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual([dialog.kernel_combo.itemText(i) for i in range(dialog.kernel_combo.count())], ["gaussian", "inverseQuadratic", "linear"])
+        self.assertEqual((dialog.kernel_combo.currentText(), dialog.radius_spin.value(), dialog.radius_spin.specialValueText()), ("gaussian", 0.0, "auto"))
+        dialog.kernel_combo.setCurrentText("linear")
+        dialog.radius_spin.setValue(2.5)
+        self.window.apply_settings_from(dialog)
+        self.assertEqual((self.commands.attrs[LEFT + ".kernel"], self.commands.attrs[LEFT + ".radius"]), (2, 2.5))
+        self.assertIn("linear", self.window.status_label.text())
+
+    def test_the_settings_action_opens_the_dialog(self):
+        opened = []
+        self.window.make_settings_dialog = lambda: opened.append(1) or self.view.SolverSettingsDialog(self.session, self.window)
+        self.action("Solver Settings...").trigger()
+        self.assertEqual(opened, [1])
+        self.window.settings_dialog.close()
+        self.window.settings_dialog.deleteLater()
+
+
 class Round2(WindowTest):
     """The feedback round: Tools and Help menus, double click, Zero, the capture guidance, the filtering pickers."""
 
@@ -429,7 +526,8 @@ class Round2(WindowTest):
         titles = [action.text() for action in self.window.menu_bar.actions()]
         self.assertEqual(titles, ["Tools", "Help"])
         tools = [action.text() for action in self.window.tools_menu.actions() if not action.isSeparator()]
-        self.assertEqual(tools, ["Save Poses...", "Load Poses...", "Copy Template Entry", "Create Solvers from File...", "Print Solver", "Print Remap"])
+        self.assertEqual(tools, ["Save Poses...", "Load Poses...", "Mirror All Poses to Twin", "Copy Poses to Solver...", "Solver Settings...",
+                                "Copy Template Entry", "Create Solvers from File...", "Check Solver", "Print Solver", "Print Remap"])
         helps = self.window.help_menu.actions()
         self.assertEqual(helps[0].text(), "Pose Solvers editor")
         self.assertTrue(helps[0].isEnabled())   # docs/pose-solvers.md is in this repo

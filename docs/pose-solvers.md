@@ -12,7 +12,7 @@ A docked window (RigModules menu, panels, **Pose Solvers**; `bmaya.maya_ui.poses
 
 ## The window
 
-- **Menu bar.** **Tools** holds what is needed now and then: Save Poses, Load Poses, Copy Template Entry, Create Solvers from File (a template or a list of `poseSolvers` entries, scene only), Print Solver and Print Remap (to the log and the status line). **Help** opens this page and the RigModules pages it relies on (`pose-solver.md`, `remap.md`, `templates.md`, `commands.md`) in the default app; an entry is off when the install has no copy of the page. The same Tools-and-Help layout is the rule for the editors (`.claude/rules/ui.md`).
+- **Menu bar.** **Tools** holds what is needed now and then: Save Poses, Load Poses, Mirror All Poses to Twin, Copy Poses to Solver, Solver Settings, Copy Template Entry, Create Solvers from File (a template or a list of `poseSolvers` entries, scene only), Check Solver, Print Solver and Print Remap (to the log and the status line). Each is described under *Mirroring, copying and settings* below. **Help** opens this page and the RigModules pages it relies on (`pose-solver.md`, `remap.md`, `templates.md`, `commands.md`) in the default app; an entry is off when the install has no copy of the page. The same Tools-and-Help layout is the rule for the editors (`.claude/rules/ui.md`).
 - **Toolbar:** the rig's namespace, **New solver** (below), **Ghosts** (a toggle: `showRigPoseSolvers` / `hideRigPoseSolvers`), **Zero** (every control of the rig back to rest, one undo step: the pose tools' Zero, on this rig whatever is selected) and Refresh.
 - **Solvers:** name, mode, status. A status that is an id mismatch or an error is red.
 - **Poses:** name, kind (Base, Combo, Undefined) and a live weight bar. **Double click a pose to go to it** (Go to Pose). **Add** (an undefined slot), **Combo** (the 2 to 4 selected base poses, captured now), **Rename** (F2 too), **Remove** (confirms; several at once, combos first), **Mirror to** (named for the other side's solver, off with none in the scene).
@@ -61,6 +61,13 @@ Create builds the entry (`bmaya.core.posesolvers.build_solver_entry`, checked be
 }
 ```
 
+## Check, mirror, copy and settings
+
+- **Check (dry run).** The New Solver dialog has a **Check** button: it runs the same checks Create makes (name, ids, a plug taken by another solver, a driver on a target's own module), then looks each id up in the rig's lists. What Create would refuse shows in red as a problem; an id the lists do not show (a driver, a space, a child plug) is a *note*, because the lists are incomplete (RigModules has no query for every plug) and the plugin has the last word. Check sends nothing to Maya. **Tools > Check Solver** does the same for the selected solver's drivers and targets and reports its status; a mismatch or error is a problem. It cannot find a dependency cycle through a *different* module (it needs RigModules' proposed `getRigPoseSolverCandidates`), nor a target plug with no control.
+- **Mirror All Poses to Twin.** Every pose of the selected solver to its other-side solver (`_L_` and `_R_` swapped), one `mirrorRigSolverPose` per pose in one undo step, base poses first so a combo finds its parents. Poses of the same name on the twin are replaced. The window then shows the twin. The command reflects across X and pairs drivers and targets by position, so the two solvers need the same mode and numbers of drivers and targets.
+- **Copy Poses to Solver.** The selected poses (every pose when none is selected) to a solver you pick from those with the same mode and numbers of drivers and targets, such as a second solver on a mirrored rig, or a centre solver. The copy is **always reflected across X**: `mirrorRigSolverPose` is the only copy RigModules has, so a copy to a solver that should not be reflected is not offered. A combo is copied only when its parents are copied with it or already on the other solver.
+- **Solver Settings.** The kernel (`gaussian`, `inverseQuadratic`, `linear`) and the radius (0 is **auto**, the mean nearest-pose distance times 1.5) of the selected solver, set on its `kernel` and `radius` attributes in one undo step. This changes the scene's node only: a rebuild reads the template's `kernel` and `radius` keys, so copy the values there to keep them.
+
 ## Not built yet
 
 These came out of the first trial in a GUI Maya and are waiting on RigModules changes or the template editor, so the window does not do them:
@@ -68,7 +75,7 @@ These came out of the first trial in a GUI Maya and are waiting on RigModules ch
 - **Edit a solver's targets and drivers after creating it, and remove a solver.** RigModules has no command that deletes or edits a `rigPoseSolver` (proposed: `deleteRigPoseSolver` and `editRigPoseSolver`).
 - **Early validation of targets and drivers.** A target with no control, or a driver downstream of a target (a dependency cycle, as `getRigConstraintCandidates` already filters for constraints), is found when the solver is created. Proposed: `getRigPoseSolverCandidates`. Until then the targets still come from the module-type table and only the error names what is wrong.
 - **Any control as a target.** A fixup sits on a child plug, so a control with no child plug (a mid-chain FkChain control) cannot be a target. This is a pass of its own on RigModules, with a matrix input array if needed.
-- **Copy or mirror a whole solver from the window, a falloff (kernel, radius) editor.** Planned after the above; the menu tools still do the pose mirror.
+- **A per-pose falloff** (softness per pose) and **setting a solver's kernel and radius in the template from the window.** The window sets the scene's node only (RigModules R4/R5).
 
 ## Not built yet: the rig template editor
 

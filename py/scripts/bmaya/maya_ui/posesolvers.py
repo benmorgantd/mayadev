@@ -1,7 +1,7 @@
 """The Pose Solvers editor window (RigModules D98): author a rig's pose solver poses. Qt only; the model is
 bmaya.core.posesolvers.PoseSolverSession and bmaya.maya.posesolvers makes the one that talks to Maya.
 
-Top to bottom in the docked window: the menu bar (Tools: Save, Load, Copy template entry, Create from file, the prints; Help:
+Top to bottom in the docked window: the menu bar (Tools: Save, Load, Mirror and Copy Poses, Solver Settings, Copy template entry, Create from file, Check and the prints; Help:
 the markdown docs), the toolbar (the rig's namespace, New solver, Ghosts, Zero, Refresh), the solver list, the pose list with a live weight bar per pose and its buttons, and the detail of the selected pose.
 The window reads the session on a timer while it shows, so the weight bars move as the rig does and an undo shows.
 """
@@ -117,7 +117,12 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.error_label.setWordWrap(True)
         self.error_label.setProperty("error", True)
         layout.addWidget(self.error_label)
+        self.check_label = QtWidgets.QLabel()   # the dry run's answer: not an error, so not in the error colour
+        self.check_label.setWordWrap(True)
+        layout.addWidget(self.check_label)
         self.buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        self.check_button = self.buttons.addButton("Check", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
+        self.check_button.setToolTip("Dry run: test the name, drivers and targets against this rig without making the solver.")
         self.create_button = self.buttons.addButton("Create", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
         self.create_button.setProperty("primary", True)
         layout.addWidget(self.buttons)
@@ -130,6 +135,7 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.remove_driver_button.clicked.connect(self.remove_driver)
         self.add_target_button.clicked.connect(self.add_target)
         self.remove_target_button.clicked.connect(self.remove_target)
+        self.check_button.clicked.connect(self.check)
         self.buttons.accepted.connect(self.try_accept)
         self.buttons.rejected.connect(self.reject)
         self._on_mode(self.mode_combo.currentText())
@@ -202,6 +208,16 @@ class NewSolverDialog(QtWidgets.QDialog):
         """The arguments of PoseSolverSession.create_solver."""
         return {"name": self.name_edit.text(), "mode": self.mode, "drivers": list(self.drivers), "targets": self.targets}
 
+    def check(self) -> bmaya.core.posesolvers.CheckReport:
+        """The dry run: shows what creating would refuse (in red) or note, and creates nothing. Does not close the dialog."""
+        self.add_driver()
+        self.add_target()
+        report = self.session.check_entry(**self.values())
+        self.error_label.setText("\n".join(report.errors))
+        self.check_label.setText("\n".join(f"Note: {note}" for note in report.notes) if report.ok and report.notes
+                                 else "No problems found." if report.ok else "")
+        return report
+
     def try_accept(self) -> None:
         """Closes with the choices when the session accepts them, else shows what is wrong and stays open."""
         self.add_driver()
@@ -213,6 +229,46 @@ class NewSolverDialog(QtWidgets.QDialog):
             return
         self.error_label.setText("")
         self.accept()
+
+
+class SolverSettingsDialog(QtWidgets.QDialog):
+    """The selected solver's kernel and radius. values() is what PoseSolverSession.set_settings takes. They set the scene's node only:
+    a rebuild from the template reads the template's `kernel` and `radius` keys."""
+
+    def __init__(self, session: bmaya.core.posesolvers.PoseSolverSession, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        theme.apply(self)
+        current = session.settings()
+        self.setWindowTitle(f"Solver Settings: {session.solver.name}")
+        layout = QtWidgets.QVBoxLayout(self)
+        form = QtWidgets.QFormLayout()
+        self.kernel_combo = QtWidgets.QComboBox()
+        self.kernel_combo.addItems(list(current.kernels))
+        self.kernel_combo.setCurrentText(current.kernel)
+        self.kernel_combo.setToolTip("How a pose's weight falls off with distance. gaussian is the smooth default; linear reaches zero at the radius.")
+        self.radius_spin = QtWidgets.QDoubleSpinBox()
+        self.radius_spin.setRange(0.0, bmaya.core.posesolvers.MAX_RADIUS)
+        self.radius_spin.setDecimals(3)
+        self.radius_spin.setSingleStep(0.1)
+        self.radius_spin.setSpecialValueText("auto")
+        self.radius_spin.setValue(current.radius)
+        self.radius_spin.setToolTip("The distance over which a pose has influence. auto (0) is the mean nearest-pose distance times 1.5. "
+                                    "Larger blends poses more; smaller makes each pose act only near itself.")
+        form.addRow("Kernel", self.kernel_combo)
+        form.addRow("Radius", self.radius_spin)
+        layout.addLayout(form)
+        note = QtWidgets.QLabel("This changes the solver in the scene. To keep it, set `kernel` and `radius` on the solver in the rig template.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        self.apply_button = buttons.addButton("Apply", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+        self.apply_button.setProperty("primary", True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def values(self) -> dict:
+        return {"kernel": self.kernel_combo.currentText(), "radius": self.radius_spin.value()}
 
 
 class PoseSolversWindow(QtWidgets.QWidget):
@@ -356,11 +412,19 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.save_action = add("Save Poses...", self._on_save, "Write the selected solver's poses to a pose file (not undoable).")
         self.load_action = add("Load Poses...", self._on_load, "Replace the selected solver's poses with a pose file's.")
         self.tools_menu.addSeparator()
+        self.mirror_solver_action = add("Mirror All Poses to Twin", self._on_mirror_solver,
+                                        "Copy every pose to the other side's solver, reflected across X, in one undo step.")
+        self.copy_poses_action = add("Copy Poses to Solver...", self._on_copy_poses,
+                                     "Copy the selected poses (all when none is selected) to a solver you choose with the same mode and number of drivers and targets, reflected across X.")
+        self.settings_action = add("Solver Settings...", self._on_settings, "Change the selected solver's kernel and radius (the scene's node only).")
+        self.tools_menu.addSeparator()
         self.copy_entry_action = add("Copy Template Entry", self._on_copy_entry,
                                      "Put the poseSolvers entry of the solver made here (JSON) on the clipboard, to paste into the rig template.")
         self.create_file_action = add("Create Solvers from File...", self._on_create_from_file,
                                       "Build solvers on this rig from a JSON file: a rig template, or a list of poseSolvers entries. Scene only.")
         self.tools_menu.addSeparator()
+        self.check_solver_action = add("Check Solver", self._on_check_solver,
+                                       "Test the selected solver's drivers and targets against this rig and its status. Changes nothing.")
         self.print_solver_action = add("Print Solver", self._on_print_solver, "Log the selected solver's mode, drivers, targets, status and weights.")
         self.print_remap_action = add("Print Remap", self._on_print_remap, "Log a rigRemap node's channels as the template's JSON (the ramp as sculpted now).")
         self.help_menu = helpmenu.add_help_menu(self.menu_bar, self.help_links())
@@ -463,6 +527,10 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.save_action.setEnabled(has_solver)
         self.load_action.setEnabled(has_solver)
         self.print_solver_action.setEnabled(has_solver)
+        self.check_solver_action.setEnabled(has_solver)
+        self.settings_action.setEnabled(has_solver)
+        self.mirror_solver_action.setEnabled(bool(has_solver and solver.poses and twin is not None))
+        self.copy_poses_action.setEnabled(bool(has_solver and solver.poses))
         self.copy_entry_action.setEnabled(session.created is not None)
         self.create_file_action.setEnabled(session.create_namespace() is not None)
         self.zero_button.setEnabled(session.create_namespace() is not None)
@@ -565,6 +633,63 @@ class PoseSolversWindow(QtWidgets.QWidget):
         count = self.run(self.session.zero)
         if count is not None:
             self.say(f"Zeroed {count} control(s).")
+
+    def _on_check_solver(self) -> None:
+        report = self.run(self.session.check_solver)
+        if report is not None:
+            solver = self.session.solver
+            text = f"{solver.name}: {report.text}"
+            if report.ok:
+                bmaya.core.log.info(text)
+                self.say(text)
+            else:
+                self.run(self._fail, text)   # the log and the status line, in the error colour
+
+    @staticmethod
+    def _fail(text: str) -> None:
+        raise bmaya.core.posesolvers.PoseSolverError(text)
+
+    def _on_mirror_solver(self) -> None:
+        names = self.run(self.session.mirror_solver)
+        if names:
+            self.say(f"Mirrored {len(names)} pose(s) to {self.session.solver.name}.")
+
+    def _on_copy_poses(self) -> None:
+        if self.session.solver is None:
+            return
+        nodes = self.session.compatible_solvers()
+        if not nodes:
+            self.run(self._fail, "There is no other solver with this one's mode and number of drivers and targets.")
+            return
+        names = [bmaya.core.posesolvers.split_node(node)[1] for node in nodes]
+        chosen = self.prompter.choose("Copy Poses", "Copy to solver (reflected across X):", names)
+        if chosen not in names:
+            return
+        poses = self.selected_names() or None
+        done = self.run(self.session.mirror_poses, poses, nodes[names.index(chosen)])
+        if done:
+            self.say(f"Copied {', '.join(done)} to {chosen}, reflected across X.")
+
+    def make_settings_dialog(self) -> SolverSettingsDialog:
+        return SolverSettingsDialog(self.session, parent=self)
+
+    def _on_settings(self) -> None:
+        """Opens the settings dialog (not blocking); applying it sets the kernel and radius."""
+        if self.session.solver is None:
+            return
+        try:
+            self.settings_dialog = self.make_settings_dialog()
+        except RuntimeError as error:   # the node has no such attribute (an older plugin)
+            self.run(self._fail, str(error))
+            return
+        self.settings_dialog.accepted.connect(lambda: self.apply_settings_from(self.settings_dialog))
+        self.settings_dialog.open()
+
+    def apply_settings_from(self, dialog: SolverSettingsDialog) -> None:
+        settings = self.run(self.session.set_settings, **dialog.values())
+        if settings:
+            radius = "auto" if not settings.radius else f"{settings.radius:g}"
+            self.say(f"Set the kernel to {settings.kernel} and the radius to {radius} (scene only: set them in the template to keep them).")
 
     def _on_print_solver(self) -> None:
         text = self.run(self.session.report)

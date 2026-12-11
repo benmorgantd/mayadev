@@ -22,7 +22,8 @@ import bmaya.core.observable
 
 SOLVER_TYPE = "rigPoseSolver"
 GHOST_TYPE = "rigControlNode"
-GHOST_SHAPE, GHOST_ALPHA = "Pivot", 0.5   # a ghost is drawn as a Pivot (three flat double arrows, one per axis: it shows direction), at half opacity
+GHOST_SHAPE, GHOST_ALPHA = "Pivot", 0.5
+MAX_RADIUS = 1.0e6   # the node attribute's limit; 0 is automatic   # a ghost is drawn as a Pivot (three flat double arrows, one per axis: it shows direction), at half opacity
 REMAP_TYPE = "rigRemap"
 WEIGHT_DECIMALS = 2   # a weight shows with this many decimals, so a smaller move is not a change
 BASE, COMBO, UNDEFINED = "base", "combo", "undefined"
@@ -217,6 +218,33 @@ class CreatedSolver:
     @property
     def text(self) -> str:
         return entry_text(self.entry)
+
+
+@dataclasses.dataclass(frozen=True)
+class CheckReport:
+    """What a dry-run check found. errors would stop the solver being made (or are wrong in it); notes are ids the rig's lists do
+    not show, which the plugin may still accept (RigModules has no query that lists every plug)."""
+
+    errors: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+    @property
+    def text(self) -> str:
+        lines = [f"Problem: {line}" for line in self.errors] + [f"Note: {line}" for line in self.notes]
+        return "\n".join(lines) if lines else "No problems found."
+
+
+@dataclasses.dataclass(frozen=True)
+class SolverSettings:
+    """A solver's kernel (one of kernels) and radius (0 is automatic: the mean nearest-pose distance times 1.5)."""
+
+    kernel: str
+    radius: float
+    kernels: tuple[str, ...]
 
 
 def validate_solver_name(name: str, taken: Iterable[str] = ()) -> str:
@@ -598,6 +626,117 @@ class PoseSolverSession:
         self._edit("Mirror pose", lambda: self.commands.mirrorRigSolverPose(solver.node, pose=pose.name, toSolver=twin),
                    lambda result: [pose.name])
         return twin
+
+    def check_entry(self, name: str, mode: str, drivers: Sequence[DriverSpec], targets: Sequence[str]) -> CheckReport:
+        """A dry run of a new solver: the checks create_solver makes, then the ids against the rig's lists. Sends nothing to Maya and
+        changes nothing. A name, id or conflict that would be refused is an error; an id the lists do not show is a note."""
+        try:
+            entry = self.build_entry(name, mode, drivers, targets)
+        except PoseSolverError as error:
+            return CheckReport(errors=(str(error),))
+        namespace = self.create_namespace()
+        choices = self.rig_choices(namespace) if namespace is not None else RigChoices()
+        return CheckReport(notes=tuple(self._unlisted(entry, choices)))
+
+    def check_solver(self) -> CheckReport:
+        """The selected solver's drivers and targets against the rig's lists, and its status. Reads only."""
+        solver = self._need_solver()
+        errors = [f"status: {solver.status}"] if solver.has_problem else []
+        choices = self.rig_choices(solver.namespace)
+        entry = {"mode": solver.mode, "drivers": [{"source": driver} for driver in solver.drivers], "targets": list(solver.targets)}
+        return CheckReport(errors=tuple(errors), notes=tuple(self._unlisted(entry, choices)))
+
+    @staticmethod
+    def _unlisted(entry: dict, choices: RigChoices) -> list[str]:
+        """The ids of an entry the rig's pickers do not list. An empty list means the lists are empty or everything is in them."""
+        notes = []
+        float_mode = entry.get("mode") == FLOAT
+        known = set(choices.channels if float_mode else choices.sockets)
+        for driver in entry["drivers"]:
+            if known and driver["source"] not in known:
+                notes.append(f"{driver['source']} is not in this rig's {'control channels' if float_mode else 'sockets and controls'}.")
+            space = driver.get("space")
+            if space and choices.sockets and space not in choices.sockets:
+                notes.append(f"{space} (measure relative to) is not in this rig's sockets and controls.")
+        if choices.child_plugs:
+            notes.extend(f"{target} is not a child plug this rig is known to have: the plugin may still accept it, or refuse it "
+                         "at once for a plug with no control." for target in entry["targets"] if target not in choices.child_plugs)
+        return notes
+
+    def compatible_solvers(self) -> list[str]:
+        """The other solvers of this namespace a pose can be copied to: the same mode and the same number of drivers and targets."""
+        solver = self._need_solver()
+        found = []
+        for node in self.solvers_of(solver.namespace):
+            if node == solver.node:
+                continue
+            try:
+                other = self._read(node)
+            except RuntimeError:
+                continue
+            if (other.mode, len(other.drivers), len(other.targets)) == (solver.mode, len(solver.drivers), len(solver.targets)):
+                found.append(node)
+        return found
+
+    def mirror_poses(self, names: Sequence[str] | None = None, to: str | None = None) -> list[str]:
+        """Copies poses (all of the solver's by default) to another solver, reflected across X, in one undo step: base poses first, so
+        a combo finds its parents there. `to` is the other-side solver by default, else a compatible solver. Poses of the same name
+        there are replaced. Returns the names copied; the view shows the target afterwards."""
+        solver = self._need_solver()
+        poses = [self._need_pose(name) for name in (names if names is not None else [pose.name for pose in solver.poses])]
+        if not poses:
+            raise PoseSolverError(f"{solver.name} has no poses to copy.")
+        target = to or self.twin()
+        if target is None:
+            raise PoseSolverError(f"{solver.name} has no other-side solver in this scene: choose the solver to copy to.")
+        if target == solver.node:
+            raise PoseSolverError("Choose a different solver to copy to.")
+        if target not in self.compatible_solvers():
+            raise PoseSolverError(f"{split_node(target)[1]} does not have {solver.name}'s mode and number of drivers and targets.")
+        ordered = [pose.name for pose in sorted(poses, key=lambda pose: pose.kind == COMBO)]
+        chosen = set(ordered)
+        missing = sorted({parent for pose in poses for parent in pose.combo} - chosen - set(self._read(target).base_poses))
+        if missing:
+            raise PoseSolverError(f"A combo needs its parents on {split_node(target)[1]}: also copy {', '.join(missing)}.")
+
+        def run() -> None:
+            for name in ordered:
+                self.commands.mirrorRigSolverPose(solver.node, pose=name, toSolver=target)
+        self._edit("Mirror poses", run, lambda result: [])
+        self.select_solver(target)
+        self.select_poses(ordered)
+        return ordered
+
+    def mirror_solver(self) -> list[str]:
+        """Every pose of the selected solver to its other-side solver (mirror_poses with the defaults)."""
+        return self.mirror_poses()
+
+    def settings(self) -> SolverSettings:
+        """The selected solver's kernel and radius, read from its node."""
+        solver = self._need_solver()
+        kernels = self._kernel_names(solver.node)
+        index = int(self.commands.getAttr(f"{solver.node}.kernel"))
+        kernel = kernels[index] if 0 <= index < len(kernels) else ""
+        return SolverSettings(kernel, float(self.commands.getAttr(f"{solver.node}.radius")), tuple(kernels))
+
+    def _kernel_names(self, node: str) -> list[str]:
+        return (self.commands.attributeQuery("kernel", node=node, listEnum=True) or [""])[0].split(":")
+
+    def set_settings(self, kernel: str, radius: float) -> SolverSettings:
+        """Sets the selected solver's kernel and radius (0 is automatic) in one undo step. The scene's node only: the template's
+        `kernel` and `radius` keys are what a rebuild reads, so change them there to keep it. Returns the new settings."""
+        solver = self._need_solver()
+        kernels = self._kernel_names(solver.node)
+        if kernel not in kernels:
+            raise PoseSolverError(f"The kernel is one of {', '.join(kernels)}, not {kernel!r}.")
+        if not 0.0 <= radius <= MAX_RADIUS:
+            raise PoseSolverError(f"The radius is 0 (automatic) to {MAX_RADIUS:g}, not {radius:g}.")
+
+        def run() -> None:
+            self.commands.setAttr(f"{solver.node}.kernel", kernels.index(kernel))
+            self.commands.setAttr(f"{solver.node}.radius", radius)
+        self._edit("Solver settings", run)
+        return SolverSettings(kernel, float(radius), tuple(kernels))
 
     def go_to_pose(self, name: str | None = None) -> int:
         """Puts the rig's controls at the pose, from the `controlPose` stored with it, in one undo step. Returns how

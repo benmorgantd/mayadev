@@ -53,10 +53,10 @@ class FakeCommands:
         return plug in self.attrs
 
     def attributeQuery(self, name, node=None, listEnum=False):
-        return ["Circle:Sphere:Pivot"]
+        return ["gaussian:inverseQuadratic:linear"] if name == "kernel" else ["Circle:Sphere:Pivot"]
 
     def getAttr(self, plug):
-        return self.attrs.get(plug, 1)
+        return self.attrs.get(plug, 0 if plug.endswith((".kernel", ".radius")) else 1)
 
     def setAttr(self, plug, value):
         self.calls.append(("setAttr", (plug, value), {}))

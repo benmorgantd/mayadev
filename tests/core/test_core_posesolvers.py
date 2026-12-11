@@ -697,5 +697,125 @@ class Round2(unittest.TestCase):
         self.assertEqual(events, [1])
 
 
+class Round3(unittest.TestCase):
+    """The dry-run check, mirroring and copying poses, and the kernel and radius settings."""
+
+    CHOICES = posesolvers.RigChoices(sockets=("armFk_00_L_MOD.start", "spine_00_M_MOD.end"),
+                                     child_plugs=("elbowHelper_00_L_MOD.start",), channels=("armFk_00_L_CTRL.rotateZ",))
+
+    def checking(self):
+        commands, session = scene(rig_choices=lambda namespace: self.CHOICES, active_namespace=lambda: "hero")
+        return commands, session
+
+    def test_a_check_of_good_choices_has_no_problems_and_sends_nothing(self):
+        commands, session = self.checking()
+        calls = len(commands.calls)
+        report = session.check_entry("poseFix_00_M_CON", "matrix", [posesolvers.DriverSpec("armFk_00_L_MOD.start")], ["elbowHelper_00_L_MOD.start"])
+        self.assertTrue(report.ok)
+        self.assertEqual((report.errors, report.notes, report.text), ((), (), "No problems found."))
+        self.assertEqual(len(commands.calls), calls)
+
+    def test_a_check_reports_what_creating_would_refuse(self):
+        _, session = self.checking()
+        report = session.check_entry("bad", "matrix", [posesolvers.DriverSpec("armFk_00_L_MOD.start")], ["elbowHelper_00_L_MOD.start"])
+        self.assertFalse(report.ok)
+        self.assertIn("not a solver name", report.text)
+        taken = session.check_entry("shoulderFix_00_L_CON", "matrix", [posesolvers.DriverSpec("armFk_00_L_MOD.start")], ["elbowHelper_00_L_MOD.start"])
+        self.assertIn("already a solver", taken.text.replace("There is already a solver", "already a solver"))
+
+    def test_ids_the_rig_does_not_list_are_notes_not_errors(self):
+        _, session = self.checking()
+        report = session.check_entry("poseFix_00_M_CON", "matrix", [posesolvers.DriverSpec("legFk_00_L_MOD.start", "hips_00_M_MOD.end")],
+                                     ["foot_00_L_MOD.start"])
+        self.assertTrue(report.ok)
+        self.assertEqual(len(report.notes), 3)
+        self.assertIn("legFk_00_L_MOD.start", report.text)
+
+    def test_a_float_check_reads_the_channel_list(self):
+        _, session = self.checking()
+        report = session.check_entry("poseFix_00_M_CON", "float", [posesolvers.DriverSpec("armFk_00_L_CTRL.rotateX")], ["elbowHelper_00_L_MOD.start"])
+        self.assertEqual(len(report.notes), 1)
+
+    def test_checking_the_selected_solver_reports_its_status_and_unlisted_ids(self):
+        commands, session = self.checking()
+        session.select_solver(SPINE)   # idMismatch
+        report = session.check_solver()
+        self.assertFalse(report.ok)
+        self.assertIn("idMismatch", report.text)
+        session.select_solver(LEFT)
+        self.assertTrue(session.check_solver().ok)
+
+    def seeded(self):
+        commands, session = scene()
+        session.select_solver(LEFT)
+        session.add_pose("a")
+        session.capture("a")
+        session.add_pose("b")
+        session.capture("b")
+        session.select_poses(["a", "b"])
+        session.add_pose("ab", ["a", "b"])
+        return commands, session
+
+    def test_mirror_solver_copies_every_pose_base_first_in_one_undo_step(self):
+        commands, session = self.seeded()
+        commands.calls.clear()
+        commands.chunks.clear()
+        self.assertEqual(session.mirror_solver(), ["a", "b", "ab"])
+        self.assertEqual([flags["pose"] for _, flags in commands.called("mirrorRigSolverPose")], ["a", "b", "ab"])
+        self.assertEqual({flags["toSolver"] for _, flags in commands.called("mirrorRigSolverPose")}, {RIGHT})
+        self.assertEqual([c for c in commands.chunks if c[0] == "open"], [("open", "Mirror poses")])
+        self.assertEqual((session.solver.node, session.selected), (RIGHT, ["a", "b", "ab"]))
+
+    def test_copying_a_combo_needs_its_parents_on_the_other_solver(self):
+        commands, session = self.seeded()
+        with self.assertRaises(posesolvers.PoseSolverError) as caught:
+            session.mirror_poses(["ab"])
+        self.assertIn("a, b", str(caught.exception))
+        self.assertEqual(commands.called("mirrorRigSolverPose"), [])
+        session.mirror_poses(["a", "b"])
+        session.select_solver(LEFT)
+        self.assertEqual(session.mirror_poses(["ab"]), ["ab"])
+
+    def test_copy_needs_a_compatible_other_solver(self):
+        commands, session = self.seeded()
+        commands.add_solver("hero:wide_00_L_CON", drivers=("a.start", "b.start"))
+        session.refresh()
+        self.assertNotIn("hero:wide_00_L_CON", session.compatible_solvers())
+        with self.assertRaises(posesolvers.PoseSolverError):
+            session.mirror_poses(["a"], to="hero:wide_00_L_CON")
+        with self.assertRaises(posesolvers.PoseSolverError):
+            session.mirror_poses(["a"], to=LEFT)
+        self.assertEqual(session.mirror_poses(["a"], to=SPINE), ["a"])   # a center solver is a fine copy target
+
+    def test_mirroring_with_no_twin_or_poses_says_so(self):
+        _, session = scene()
+        session.select_solver(SPINE)
+        with self.assertRaises(posesolvers.PoseSolverError):
+            session.mirror_solver()
+        session.select_solver(LEFT)
+        with self.assertRaises(posesolvers.PoseSolverError) as caught:
+            session.mirror_solver()
+        self.assertIn("no poses", str(caught.exception))
+
+    def test_settings_are_read_and_set_in_one_undo_step(self):
+        commands, session = scene()
+        session.select_solver(LEFT)
+        self.assertEqual(session.settings(), posesolvers.SolverSettings("gaussian", 0.0, ("gaussian", "inverseQuadratic", "linear")))
+        commands.chunks.clear()
+        new = session.set_settings("linear", 2.5)
+        self.assertEqual((commands.attrs[LEFT + ".kernel"], commands.attrs[LEFT + ".radius"]), (2, 2.5))
+        self.assertEqual((new.kernel, new.radius), ("linear", 2.5))
+        self.assertEqual(session.settings().kernel, "linear")
+        self.assertEqual([c for c in commands.chunks if c[0] == "open"], [("open", "Solver settings")])
+
+    def test_settings_refuse_a_bad_kernel_or_radius_before_setting(self):
+        commands, session = scene()
+        session.select_solver(LEFT)
+        for kernel, radius in (("cubic", 1.0), ("linear", -1.0), ("linear", 2e6)):
+            with self.assertRaises(posesolvers.PoseSolverError):
+                session.set_settings(kernel, radius)
+        self.assertEqual(commands.called("setAttr"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
