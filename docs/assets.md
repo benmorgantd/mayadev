@@ -75,7 +75,7 @@ All JSON is written with sorted keys and one item per line, so it diffs and merg
   },
   "rig": { "regions": ["lowerBody", "upperBody", "head", "hands"] },
   "library": { "statuses": ["scratch", "review", "final"] },
-  "formatVersion": 5
+  "formatVersion": 6
 }
 ```
 
@@ -89,6 +89,7 @@ A file type's `path` is relative to the asset folder. `{name}` is the asset's na
 | `exports` | `skeletons/{skeleton}/exports` | skeleton | Yes | Anim clip |
 | `guides` | `skeletons/{skeleton}/guides.json` | skeleton | | Guides (RigModules D93): one per skeleton, the placement rigs that make its joints. Added by the project's version 4 to 5 update |
 | `markers` | `markers/markers.json` | | | Markers (RigModules D73): one per asset, the points that follow its joints, such as a ReverseFoot's pivots. Added by the project's version 3 to 4 update |
+| `poses` | `poses` | | Yes | Pose solver files (RigModules D98): one `*.rigposes.json` per pose solver, in the asset's `poses/` folder beside `rigs/`. Rigs of the asset share them. Added by the project's version 5 to 6 update. The Files tab's Poses row ([Pose files](#pose-files)) |
 | `riginfo` | `rigs/{rig}/rig.json` | rig | | None (`Asset.rig`) |
 | `template` | `rigs/{rig}/template.json` | rig | | Template |
 | `shapes` | `rigs/{rig}/shapes.json` | rig | | Shapes |
@@ -107,7 +108,7 @@ A file type's `path` is relative to the asset folder. `{name}` is the asset's na
 
 Control data binds to a rig's controls by markup, which is unique per rig, so poses and animations are a rig's. A clip is skeleton data, so every rig on a skeleton shares its `exports` ([`clips.md`](clips.md)).
 
-An older `project.json` updates itself. `formatVersion` is 5 (version 4 to 5 adds the skeleton's `guides` file, RigModules D93; a studio's own `guides` path is kept). When a `Project` loads a file with an older version, it runs the steps in `PROJECT_UPDATES` in order, in memory, and then writes the file back at the current version (`update_project_data`). Version 1 to 2 adds the library file types and the `rig` and `library` vocabularies, only where they are missing. Version 2 to 3 (RigModules D54) moves every default path that was per variant under `rigs/{rig}` or `looks/{look}`, makes `skeleton` the `skeleton.json` and moves `exports`, `controlposes` and `controlanims` under their owner, splits `publish` into `rigpublish` and `lookpublish`, and adds `riginfo` and `lookinfo`. Version 3 to 4 (RigModules D73) adds the asset's `markers` file, `markers/markers.json`, where a project has none. Only a path that still equals its version 2 default is replaced, so a studio's own edits stay. A path a studio edited that still uses `{variant}` is left alone and fails the load by name: where it should go is the studio's call. A file that can't be written back (read-only in source control) still loads, updated in memory, and is tried again on the next load. A `formatVersion` that is not a whole number from 1, or is newer than this mayadev reads, raises `ProjectError` naming the file.
+An older `project.json` updates itself. `formatVersion` is 6 (version 5 to 6 adds the asset's `poses` folder, RigModules D98; version 4 to 5 adds the skeleton's `guides` file, RigModules D93; a studio's own `guides` or `poses` path is kept). When a `Project` loads a file with an older version, it runs the steps in `PROJECT_UPDATES` in order, in memory, and then writes the file back at the current version (`update_project_data`). Version 1 to 2 adds the library file types and the `rig` and `library` vocabularies, only where they are missing. Version 2 to 3 (RigModules D54) moves every default path that was per variant under `rigs/{rig}` or `looks/{look}`, makes `skeleton` the `skeleton.json` and moves `exports`, `controlposes` and `controlanims` under their owner, splits `publish` into `rigpublish` and `lookpublish`, and adds `riginfo` and `lookinfo`. Version 3 to 4 (RigModules D73) adds the asset's `markers` file, `markers/markers.json`, where a project has none. Only a path that still equals its version 2 default is replaced, so a studio's own edits stay. A path a studio edited that still uses `{variant}` is left alone and fails the load by name: where it should go is the studio's call. A file that can't be written back (read-only in source control) still loads, updated in memory, and is tried again on the next load. A `formatVersion` that is not a whole number from 1, or is newer than this mayadev reads, raises `ProjectError` naming the file.
 
 To change the format, bump `FORMAT_VERSION`, add the step as `PROJECT_UPDATES[old_version]` and add the new keys to `DEFAULT_PROJECT`. A step spells out its values and never reads `DEFAULT_PROJECT`, and it is not edited after it ships.
 
