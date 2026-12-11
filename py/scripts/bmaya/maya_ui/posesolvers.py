@@ -646,9 +646,9 @@ class PoseSolversWindow(QtWidgets.QWidget):
         text += f", {file.poses} poses" if file.poses is not None else ""
         text += f": {file.detail}" if file.detail else ""
         self.file_label.setText(text + ")")
-        self.file_label.setProperty("error", file.state in bmaya.core.asset.posefiles.PROBLEMS)
-        self.file_label.setProperty("muted", file.state not in bmaya.core.asset.posefiles.PROBLEMS)
-        self.file_label.setStyleSheet(self.file_label.styleSheet())   # applies the property change without widget.style()
+        problem = file.state in bmaya.core.asset.posefiles.PROBLEMS
+        self.file_label.setProperty("muted", not problem)
+        theme.set_flag(self.file_label, "error", problem)
         self.file_label.setToolTip(file.path)
 
     def reload_weights(self) -> None:
@@ -733,23 +733,24 @@ class PoseSolversWindow(QtWidgets.QWidget):
         """Runs a session call. A refusal or a Maya error goes to the log and the status line. Returns the result, or None."""
         try:
             result = action(*args, **kwargs)
-            self.status_label.setText("")
-            self.status_label.setProperty("error", False)
+            self._set_status("", False)
             return result
         except RuntimeError as error:   # PoseSolverError is one
             bmaya.core.log.error(str(error))
             self.show_error(str(error))
             return None
 
-    def show_error(self, text: str) -> None:
-        """The status line in the error colour. The stylesheet is set again to apply the property, not widget.style()."""
-        self.status_label.setProperty("error", True)
+    def _set_status(self, text: str, error: bool) -> None:
+        """The status line: its text, and the error colour on or off (applied, so a red line does not stay red)."""
         self.status_label.setText(text)
-        self.status_label.setStyleSheet(self.status_label.styleSheet())
+        theme.set_flag(self.status_label, "error", error)
+
+    def show_error(self, text: str) -> None:
+        """The status line in the error colour."""
+        self._set_status(text, True)
 
     def say(self, text: str) -> None:
-        self.status_label.setProperty("error", False)
-        self.status_label.setText(text)
+        self._set_status(text, False)
 
     def selected_names(self) -> list[str]:
         return [item.data(0, NAME_ROLE) for item in self.pose_tree.selectedItems()]

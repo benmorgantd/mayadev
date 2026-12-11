@@ -194,6 +194,20 @@ class Buttons(WindowTest):
         self.window.add_button.click()
         self.assertEqual(self.window.status_label.text(), "setRigPose failed")
 
+    def test_the_status_line_is_red_for_an_error_and_not_after_a_success(self):
+        import bmaya.maya_ui.theme as theme
+        theme.apply(self.window)   # host.show does this for a real window
+        self.window.show()
+        label = self.window.status_label
+        self.window.show_error("broken")
+        self.assertEqual(label.palette().windowText().color().name(), theme.DARK.error)
+        self.window.say("fine")
+        self.assertNotEqual(label.palette().windowText().color().name(), theme.DARK.error)
+        self.window.show_error("broken again")
+        self.window.run(lambda: None)   # a later success clears the line and the colour
+        self.assertEqual(label.text(), "")
+        self.assertNotEqual(label.palette().windowText().color().name(), theme.DARK.error)
+
     def test_combo_uses_the_selected_base_poses(self):
         self.add_captured("a", "b")
         self.select_pose("a", "b")

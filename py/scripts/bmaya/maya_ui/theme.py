@@ -731,6 +731,14 @@ def stylesheet(palette: Palette = DARK) -> str:
     return _SHEET.substitute(values)
 
 
+def set_flag(widget: QtWidgets.QWidget, name: str, value: bool) -> None:
+    """Sets a theme property (error, muted, warning) on a widget that is already shown, and applies it. A property
+    is only read again by a polish, and widget.style() hands back a deleted object in a GUI Maya, so the widget's
+    own style sheet is set again to the same text, which polishes it."""
+    widget.setProperty(name, value)
+    widget.setStyleSheet(widget.styleSheet())
+
+
 def apply(widget: QtWidgets.QWidget, palette: Palette = DARK) -> None:
     """Styles a top-level widget and everything inside it. A style sheet and the font are set on the widget itself,
     never on the application, so Maya's own windows keep their look."""
