@@ -21,7 +21,9 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 import bmaya.core.asset.posefiles
+import bmaya.core.log
 import bmaya.core.observable
+from bmaya.core.nodenames import split_node
 from bmaya.core.asset.posefiles import SolverFile
 
 SOLVER_TYPE = "rigPoseSolver"
@@ -32,7 +34,6 @@ REMAP_TYPE = "rigRemap"
 WEIGHT_DECIMALS = 2   # a weight shows with this many decimals, so a smaller move is not a change
 BASE, COMBO, UNDEFINED = "base", "combo", "undefined"
 MIN_COMBO_PARENTS, MAX_COMBO_PARENTS = 2, 4
-SIDE_PATTERN = re.compile(r"_([LR])_")
 SAVED, LOAD_OK, LOAD_ID_MISMATCH = "saved", "ok", "idMismatch"
 
 
@@ -40,23 +41,13 @@ class PoseSolverError(RuntimeError):
     """A refusal that changes nothing: no solver, no pose, a name that is taken, a combo of the wrong size."""
 
 
-def split_node(node: str) -> tuple[str, str]:
-    """(namespace, name) of a node path: 'hero:shoulderFix_00_L_CON' is ('hero', 'shoulderFix_00_L_CON'). The root
-    namespace is ''."""
-    leaf = node.rsplit("|", 1)[-1]
-    namespace, _, name = leaf.rpartition(":")
-    return namespace, name
-
-
 def twin_name(node: str) -> str | None:
     """The node name of the other side's solver, found by the side token of its name (_L_ or _R_), or None for a
     solver with no side (Center). The twin may not exist: ask the scene."""
     namespace, name = split_node(node)
-    match = SIDE_PATTERN.search(name)
-    if match is None:
+    twin = bmaya.core.asset.posefiles.twin_name(name)
+    if twin is None:
         return None
-    other = "R" if match.group(1) == "L" else "L"
-    twin = name[:match.start()] + f"_{other}_" + name[match.end():]
     return f"{namespace}:{twin}" if namespace else twin
 
 
@@ -114,6 +105,7 @@ class SolverInfo:
     targets: tuple[str, ...]
     poses: tuple[PoseInfo, ...]
     driver_specs: tuple[DriverSpec, ...] = ()   # the drivers with their spaces and weights, as an edit starts from them
+    stored_poses: tuple[dict, ...] = dataclasses.field(default=(), compare=False, repr=False)   # the poses as getRigPoseSolver stores them
 
     @property
     def namespace(self) -> str:
@@ -144,16 +136,24 @@ class SolverInfo:
 
 
 def parse_solver(node: str, text: str) -> SolverInfo:
-    """Reads getRigPoseSolver's JSON. Raises PoseSolverError for text that is not a solver's state."""
+    """Reads getRigPoseSolver's JSON. Raises PoseSolverError for text that is not a solver's state, or has a pose or a driver
+    that is not shaped as one."""
     try:
         data = json.loads(text)
     except (TypeError, ValueError) as error:
         raise PoseSolverError(f"{node}: getRigPoseSolver returned text that is not JSON.") from error
     if not isinstance(data, dict):
         raise PoseSolverError(f"{node}: getRigPoseSolver did not return an object.")
+    try:
+        return _parse_state(node, data)
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise PoseSolverError(f"{node}: getRigPoseSolver returned a state that is not a solver's ({type(error).__name__}: {error}).") from error
+
+
+def _parse_state(node: str, data: dict) -> SolverInfo:
     weights = data.get("weights") or {}
     stored = data.get("poses") or {}
-    entries = stored.get("poses", []) if isinstance(stored, dict) else stored
+    entries = stored.get("poses", []) if isinstance(stored, dict) else stored   # a payload that is the list itself is read too
     poses = []
     for entry in entries:
         combo = tuple(entry.get("combo") or ())
@@ -172,7 +172,8 @@ def parse_solver(node: str, text: str) -> SolverInfo:
     driver_specs = tuple(DriverSpec(driver, str(specs.get(driver, {}).get("space") or ""), float(specs.get(driver, {}).get("weight", 1.0)))
                          for driver in drivers)
     return SolverInfo(node=node, mode=str(data.get("mode", "")), status=str(data.get("status") or ""), drivers=drivers,
-                      targets=tuple(_id_of(entry) for entry in data.get("targets") or ()), poses=tuple(poses), driver_specs=driver_specs)
+                      targets=tuple(_id_of(entry) for entry in data.get("targets") or ()), poses=tuple(poses), driver_specs=driver_specs,
+                      stored_poses=tuple(entries))
 
 
 # ---- a new solver: the entry for the rig template's poseSolvers list ------------------------------------------
@@ -425,6 +426,50 @@ def write_sidecar(pose_file: str, entry: dict) -> str:
     return path
 
 
+def _kernel_names(commands: Any, node: str) -> list[str]:
+    return (commands.attributeQuery("kernel", node=node, listEnum=True) or [""])[0].split(":")
+
+
+def read_settings(commands: Any, node: str) -> SolverSettings:
+    """The kernel and radius of a solver node, read from it."""
+    kernels = _kernel_names(commands, node)
+    index = int(commands.getAttr(f"{node}.kernel"))
+    kernel = kernels[index] if 0 <= index < len(kernels) else ""
+    return SolverSettings(kernel, float(commands.getAttr(f"{node}.radius")), tuple(kernels))
+
+
+def save_solver_list(commands: Any, node: str, pose_file: str) -> str | None:
+    """Writes the definition of the solver `node` beside its pose file (the one writer, for the Pose Solvers window and the
+    asset's pose files handler), so a new scene can build the solver again with Create Solvers from File. Returns the path. A
+    solver that cannot be read, or a folder that cannot be written, leaves the poses saved: it logs a warning and returns None."""
+    try:
+        info = parse_solver(node, commands.getRigPoseSolver(node))
+        settings = read_settings(commands, node)
+        return write_sidecar(pose_file, solver_entry(info, settings.kernel, settings.radius))
+    except (OSError, RuntimeError, PoseSolverError) as error:
+        bmaya.core.log.warning(f"The poses of {node} are saved, but its solver list was not: {error}")
+        return None
+
+
+def read_json(file: str) -> object:
+    """The parsed JSON of a file. Raises PoseSolverError when it cannot be read or parsed."""
+    try:
+        with open(file, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError) as error:
+        raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error
+
+
+def solver_entries(data: object, file: str) -> tuple[list[dict], bool]:
+    """The poseSolvers entries in the parsed JSON of file, and whether it is a template (an object with a `poseSolvers` list) as
+    opposed to a bare list of entries. Raises PoseSolverError when it holds neither."""
+    is_template = isinstance(data, dict) and isinstance(data.get("poseSolvers"), list)
+    solvers = data["poseSolvers"] if is_template else data
+    if not isinstance(solvers, list) or not solvers or not all(isinstance(entry, dict) for entry in solvers):
+        raise PoseSolverError(f"{file} holds neither a list of pose solvers nor a template with a poseSolvers list.")
+    return solvers, is_template
+
+
 def is_pose_file(data: object) -> bool:
     """Whether parsed JSON is a pose file (an object with a `poses` list), which is not a list of solvers."""
     return isinstance(data, dict) and isinstance(data.get("poses"), list) and not isinstance(data.get("poseSolvers"), list)
@@ -541,6 +586,7 @@ class PoseSolverSession:
         self.solver: SolverInfo | None = None
         self.selected: list[str] = []         # the selected pose names, the first is the one the detail shows
         self.ghosts_namespace: str | None = None   # the namespace whose ghosts this session shows
+        self.skipped_plugs = 0                # the channels the last go_to_pose could not set (locked or driven)
         self.refresh()
 
     # --- reading the scene
@@ -654,6 +700,9 @@ class PoseSolverSession:
     def select_solver(self, node: str) -> None:
         if node not in self.nodes:
             raise PoseSolverError(f"There is no pose solver {node}.")
+        namespace = split_node(node)[0]
+        if namespace != self.namespace:
+            self.select_namespace(namespace)   # pins it, so the next scan does not snap back to the old one
         self.solver = self._read(node)
         self.selected = []
         self.changed.emit()
@@ -679,19 +728,26 @@ class PoseSolverSession:
         return pose
 
     def _edit(self, label: str, action: Callable[[], Any], reselect: Callable[[Any], list[str]] | None = None) -> Any:
-        """One undo step: the action, then the ghosts shown again, then the state read again."""
+        """One undo step: the action, then the ghosts shown again, then the state read again. The action has been done
+        when the ghosts cannot be shown again, so the state is read and changed is emitted before that error is raised."""
         self.commands.undoInfo(openChunk=True, chunkName=label)
+        ghost_error: RuntimeError | None = None
         try:
             result = action()
             if self.ghosts_namespace is not None:
-                self.commands.showRigPoseSolvers(namespace=self.ghosts_namespace)
-                self.style_ghosts()
+                try:
+                    self.commands.showRigPoseSolvers(namespace=self.ghosts_namespace)
+                    self.style_ghosts()
+                except RuntimeError as error:
+                    ghost_error = error
         finally:
             self.commands.undoInfo(closeChunk=True)
         self._scan()
         if reselect is not None:
             self.selected = [name for name in reselect(result) if self.solver and self.solver.pose(name)]
         self.changed.emit()
+        if ghost_error is not None:
+            raise ghost_error
         return result
 
     def add_pose(self, name: str, combo: Sequence[str] = ()) -> str:
@@ -984,20 +1040,13 @@ class PoseSolverSession:
 
     def settings(self) -> SolverSettings:
         """The selected solver's kernel and radius, read from its node."""
-        solver = self._need_solver()
-        kernels = self._kernel_names(solver.node)
-        index = int(self.commands.getAttr(f"{solver.node}.kernel"))
-        kernel = kernels[index] if 0 <= index < len(kernels) else ""
-        return SolverSettings(kernel, float(self.commands.getAttr(f"{solver.node}.radius")), tuple(kernels))
-
-    def _kernel_names(self, node: str) -> list[str]:
-        return (self.commands.attributeQuery("kernel", node=node, listEnum=True) or [""])[0].split(":")
+        return read_settings(self.commands, self._need_solver().node)
 
     def set_settings(self, kernel: str, radius: float) -> SolverSettings:
         """Sets the selected solver's kernel and radius (0 is automatic) in one undo step. The scene's node only: the template's
         `kernel` and `radius` keys are what a rebuild reads, so change them there to keep it. Returns the new settings."""
         solver = self._need_solver()
-        kernels = self._kernel_names(solver.node)
+        kernels = _kernel_names(self.commands, solver.node)
         if kernel not in kernels:
             raise PoseSolverError(f"The kernel is one of {', '.join(kernels)}, not {kernel!r}.")
         if not 0.0 <= radius <= MAX_RADIUS:
@@ -1016,7 +1065,8 @@ class PoseSolverSession:
         This is the one place the editor writes plugs: RigModules has no command that takes a pose's stored channels
         (`loadRigPose` reads a markup-keyed file, not this snapshot), so it sets the channels the snapshot names, on
         the controls of this solver's namespace. Nothing is keyed. A control or channel that is gone is skipped, and
-        none found is an error.
+        none found is an error. A channel that cannot be set (locked or driven) is skipped and counted in `skipped_plugs`,
+        which the caller says; all of them skipped is an error.
         """
         solver = self._need_solver()
         pose = self._need_pose(name)
@@ -1024,16 +1074,23 @@ class PoseSolverSession:
             raise PoseSolverError(f"{pose.name} has no stored control pose: capture it with the rig posed first.")
         prefix = f"{solver.namespace}:" if solver.namespace else ""
         count = 0
+        self.skipped_plugs = 0
         self.commands.undoInfo(openChunk=True, chunkName="Go to pose")
         try:
             for control, channels in pose.control_pose.items():
                 for channel, value in channels.items():
                     plug = f"{prefix}{control}.{channel}"
                     if self.commands.objExists(plug):
-                        self.commands.setAttr(plug, value)
+                        try:
+                            self.commands.setAttr(plug, value)
+                        except RuntimeError:   # locked, or fed by a connection
+                            self.skipped_plugs += 1
+                            continue
                         count += 1
         finally:
             self.commands.undoInfo(closeChunk=True)
+        if not count and self.skipped_plugs:
+            raise PoseSolverError(f"None of the {self.skipped_plugs} channels of {pose.name} could be set: they are locked or driven.")
         if not count:
             raise PoseSolverError(f"None of the controls of {pose.name} are in the scene under '{solver.namespace}'.")
         self.poll()
@@ -1095,13 +1152,7 @@ class PoseSolverSession:
         """Writes the selected solver's definition beside its pose file (`<name>.rigsolver.json`), so a new scene can build the
         solver again with Create Solvers from File. A solver that can't be read leaves the poses saved and writes nothing."""
         solver = self.solver
-        if solver is None:
-            return None
-        try:
-            settings = self.settings()
-            return write_sidecar(pose_file, solver_entry(solver, settings.kernel, settings.radius))
-        except (OSError, RuntimeError, PoseSolverError):
-            return None
+        return save_solver_list(self.commands, solver.node, pose_file) if solver is not None else None
 
     def load(self, file: str) -> str:
         """Replaces the solver's poses with the file's, in one undo step. Returns 'ok' or 'idMismatch'."""
@@ -1165,14 +1216,6 @@ class PoseSolverSession:
         self.select_solver(nodes[0])   # emits changed, so created is set first
         return self.created
 
-    @staticmethod
-    def _read_json(file: str) -> object:
-        try:
-            with open(file, encoding="utf-8") as handle:
-                return json.load(handle)
-        except (OSError, ValueError) as error:
-            raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error
-
     def create_from_file(self, file: str) -> list[str]:
         """Makes the solvers of a JSON file on the rig a new solver would go on: a template (an object with a `poseSolvers` list,
         which also gives the command its path, so a relative `poseFile` resolves from its asset) or a bare list of entries. The
@@ -1180,17 +1223,14 @@ class PoseSolverSession:
         namespace = self.create_namespace()
         if namespace is None:
             raise PoseSolverError("There is no RigModules rig in the scene to put solvers on.")
-        data = self._read_json(file)
+        data = read_json(file)
         if is_pose_file(data):
             beside = sidecar_path(file)
             if not os.path.exists(beside):
                 raise PoseSolverError(pose_file_message(file, data))
             file = beside   # saved poses leave their solver beside them: build from that, then the poses load into it
-            data = self._read_json(file)
-        is_template = isinstance(data, dict) and isinstance(data.get("poseSolvers"), list)
-        solvers = data["poseSolvers"] if is_template else data
-        if not isinstance(solvers, list) or not solvers or not all(isinstance(entry, dict) for entry in solvers):
-            raise PoseSolverError(f"{file} holds neither a list of pose solvers nor a template with a poseSolvers list.")
+            data = read_json(file)
+        solvers, is_template = solver_entries(data, file)
         taken = set(self.taken_names())
         for entry in solvers:
             if entry.get("name") in taken:

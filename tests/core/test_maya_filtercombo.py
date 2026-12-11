@@ -1,12 +1,11 @@
-"""FilterCombo and the shared menu helpers offscreen in mayapy: the popup's list follows the typed words, an item is taken
-by activation or Enter, free text on and off, the Help menu opening files (a replaced opener) and a missing file's link off.
+"""FilterCombo offscreen in mayapy: the popup's list follows the typed words, an item is taken by activation or Enter, and
+free text on and off.
 
 Run with tests/core/run.bat, or: mayapy -m unittest discover -s tests/core -p "test_maya_*.py"
 """
 
 import os
 import sys
-import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -156,40 +155,6 @@ class Combo(unittest.TestCase):
         combo.set_value("b")
         combo.clear_value()
         self.assertEqual(combo.value(), "")
-
-
-class HelpMenu(unittest.TestCase):
-    def setUp(self):
-        import bmaya.maya_ui.helpmenu as helpmenu
-        self.helpmenu = helpmenu
-        self.opened = []
-        self.addCleanup(setattr, helpmenu, "opener", helpmenu.opener)
-        helpmenu.opener = self.opened.append
-        self.bar = QtWidgets.QMenuBar()
-        self.addCleanup(self.bar.deleteLater)
-
-    def test_one_action_per_link_opens_its_file(self):
-        with tempfile.TemporaryDirectory() as folder:
-            page = os.path.join(folder, "page.md")
-            open(page, "w").close()
-            menu = self.helpmenu.add_help_menu(self.bar, [self.helpmenu.HelpLink("Page", page), self.helpmenu.HelpLink("Gone", "")])
-            first, second = menu.actions()
-            self.assertEqual((menu.title(), first.text(), first.isEnabled(), second.isEnabled()), ("Help", "Page", True, False))
-            first.trigger()
-            self.assertEqual(self.opened, [page])
-            second.trigger()
-            self.assertEqual(self.opened, [page])
-
-    def test_the_mayadev_pages_are_found(self):
-        self.assertTrue(self.helpmenu.mayadev_doc("pose-solvers.md").endswith("pose-solvers.md"))
-        self.assertEqual(self.helpmenu.mayadev_doc("no-such-page.md"), "")
-
-    def test_add_menu_and_action_are_owned_by_their_parent(self):
-        menu = self.helpmenu.add_menu(self.bar, "Tools")
-        calls = []
-        action = self.helpmenu.add_action(menu, "Do", lambda: calls.append(1), tip="tip")
-        action.trigger()
-        self.assertEqual((calls, action.parent(), menu.parent(), action.toolTip()), ([1], menu, self.bar, "tip"))
 
 
 if __name__ == "__main__":

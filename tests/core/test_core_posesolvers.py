@@ -32,10 +32,11 @@ def scene(**kwargs):
 
 class Names(unittest.TestCase):
 
-    def test_split_node(self):
-        self.assertEqual(posesolvers.split_node("a:b:c_CON"), ("a:b", "c_CON"))
-        self.assertEqual(posesolvers.split_node("|grp|hero:x_CON"), ("hero", "x_CON"))
-        self.assertEqual(posesolvers.split_node("x_CON"), ("", "x_CON"))
+    def test_the_twin_name_of_a_solver_is_the_asset_twin_name_with_the_namespace(self):
+        import bmaya.core.asset.posefiles
+        for name in ("shoulderFix_00_L_CON", "shoulderFix_00_R_CON", "spineFix_00_M_CON"):
+            twin = bmaya.core.asset.posefiles.twin_name(name)
+            self.assertEqual(posesolvers.twin_name("|g|hero:" + name), f"hero:{twin}" if twin else None)
 
     def test_twin_swaps_the_side_token_and_keeps_the_namespace(self):
         self.assertEqual(posesolvers.twin_name(LEFT), RIGHT)
@@ -51,6 +52,28 @@ class Names(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
+
+    def test_poses_stored_as_the_list_itself_are_read_and_kept(self):
+        poses = [{"name": "a", "drivers": {"d": 1.0}}]
+        info = posesolvers.parse_solver(LEFT, json.dumps({"poses": poses}))
+        self.assertEqual([pose.name for pose in info.poses], ["a"])
+        self.assertEqual(info.stored_poses, tuple(poses))
+        self.assertEqual(posesolvers.parse_solver(LEFT, json.dumps({"poses": {"version": 1, "poses": poses}})).stored_poses, tuple(poses))
+
+    def test_a_malformed_pose_is_a_pose_solver_error(self):
+        for bad in ([{"drivers": {}}], ["a"], [{"name": "a", "combo": 5}], [{"name": "a"}, None]):
+            with self.assertRaises(posesolvers.PoseSolverError, msg=str(bad)):
+                posesolvers.parse_solver(LEFT, json.dumps({"poses": {"poses": bad}}))
+        with self.assertRaises(posesolvers.PoseSolverError):
+            posesolvers.parse_solver(LEFT, json.dumps({"poses": {"poses": [{"name": "a"}]}, "weights": {"a": "heavy"}}))
+
+    def test_a_solver_list_is_a_bare_list_or_a_templates_poseSolvers(self):
+        entry = {"name": "armPose_00_L_CON"}
+        self.assertEqual(posesolvers.solver_entries([entry], "f.json"), ([entry], False))
+        self.assertEqual(posesolvers.solver_entries({"rigModules": [], "poseSolvers": [entry]}, "f.json"), ([entry], True))
+        for bad in ({"rigModules": []}, [], ["x"], 5):
+            with self.assertRaisesRegex(posesolvers.PoseSolverError, "neither"):
+                posesolvers.solver_entries(bad, "f.json")
 
     def test_kinds_weights_and_status(self):
         commands = FakeCommands()
@@ -113,6 +136,15 @@ class Namespaces(unittest.TestCase):
         self.assertEqual(session.namespace, "other")
         session.follow_active_rig()
         self.assertEqual(session.namespace, "hero")
+
+    def test_selecting_a_solver_of_another_namespace_moves_and_pins_the_namespace(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        session.select_solver("other:shoulderFix_00_L_CON")
+        self.assertEqual(session.namespace, "other")
+        self.assertTrue(session.pinned)
+        session.poll()   # the scan does not snap back to the active rig's namespace
+        self.assertEqual(session.namespace, "other")
+        self.assertEqual(session.solver.node, "other:shoulderFix_00_L_CON")
 
     def test_the_ghosts_follow_a_namespace_change(self):
         commands, session = scene()
@@ -310,6 +342,22 @@ class Editing(unittest.TestCase):
         self.assertEqual(self.session.solver.poses, ())
         self.assertEqual(self.events, [])
 
+    def test_a_ghost_that_cannot_be_shown_again_still_rescans_and_emits_then_reports(self):
+        self.session.show_ghosts()
+        self.events.clear()
+
+        def refuse(namespace=None):
+            raise RuntimeError("showRigPoseSolvers failed")
+
+        self.commands.showRigPoseSolvers = refuse
+        self.commands.chunks.clear()
+        with self.assertRaisesRegex(RuntimeError, "showRigPoseSolvers failed"):
+            self.session.add_pose("a")
+        self.assertEqual(self.commands.chunks, [("open", "Add pose"), ("close",)])
+        self.assertEqual(self.events, ["changed"])
+        self.assertEqual(self.session.selected, ["a"])    # the pose was added: the window shows it
+        self.assertIsNotNone(self.session.solver.pose("a"))
+
     def test_no_pose_selected_for_capture(self):
         with self.assertRaises(posesolvers.PoseSolverError):
             self.session.capture()
@@ -409,6 +457,24 @@ class GoToPose(unittest.TestCase):
         self.commands.chunks.clear()
         self.assertEqual(self.session.go_to_pose(), 1)
         self.assertEqual(self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"], 90)
+        self.assertEqual(self.commands.chunks, [("open", "Go to pose"), ("close",)])
+
+    def test_a_locked_channel_is_skipped_and_counted(self):
+        self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"] = 0
+        self.commands.attrs["hero:armFk_00_L_CTRL.rotateY"] = 0
+        self.session.solver.poses[0].control_pose["armFk_00_L_CTRL"]["rotateY"] = 5
+        self.commands.locked.add("hero:armFk_00_L_CTRL.rotateY")
+        self.assertEqual(self.session.go_to_pose(), 1)
+        self.assertEqual(self.session.skipped_plugs, 1)
+        self.assertEqual(self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"], 90)
+        self.assertEqual(self.commands.chunks[-1], ("close",))
+
+    def test_all_channels_locked_is_an_error_and_the_chunk_is_closed(self):
+        self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"] = 0
+        self.commands.locked.add("hero:armFk_00_L_CTRL.rotateZ")
+        self.commands.chunks.clear()
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "locked or driven"):
+            self.session.go_to_pose()
         self.assertEqual(self.commands.chunks, [("open", "Go to pose"), ("close",)])
 
     def test_missing_controls_are_an_error_and_nothing_is_set(self):
@@ -865,6 +931,32 @@ class Round2(unittest.TestCase):
         self.assertEqual(written[0]["drivers"], [{"source": "armFk_00_L_MOD.start"}])
         self.assertEqual(written[0]["targets"], ["deltoid_00_L_MOD.start"])
         self.assertNotIn("poseFile", written[0])
+
+    def test_a_solver_list_that_cannot_be_written_warns_and_leaves_the_poses_saved(self):
+        import tempfile
+        from unittest import mock
+        commands, session = scene(active_namespace=lambda: "hero")
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        with mock.patch("bmaya.core.log.warning") as warning, \
+                mock.patch("bmaya.core.posesolvers.write_sidecar", side_effect=OSError("read-only")):
+            saved = session.save(os.path.join(folder, "p.rigposes.json"))
+            self.assertIsNone(posesolvers.save_solver_list(commands, LEFT, saved))
+        self.assertEqual(warning.call_count, 2)
+        self.assertIn("read-only", warning.call_args[0][0])
+        self.assertEqual(len(commands.called("saveRigSolverPoses")), 1)
+
+    def test_the_one_writer_reads_the_kernel_and_radius_of_the_node(self):
+        import tempfile
+        commands, session = scene(active_namespace=lambda: "hero")
+        commands.attrs[LEFT + ".kernel"] = 2
+        commands.attrs[LEFT + ".radius"] = 2.5
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        path = posesolvers.save_solver_list(commands, LEFT, os.path.join(folder, "p.rigposes.json"))
+        with open(path, encoding="utf-8") as handle:
+            entry = json.load(handle)[0]
+        self.assertEqual((entry["kernel"], entry["radius"]), ("linear", 2.5))
 
     def test_solver_entry_keeps_the_space_weight_mode_kernel_and_radius(self):
         info = posesolvers.SolverInfo(node="hero:a_00_L_CON", mode="float", status="", drivers=("c.rotateZ",), targets=("t_00_L_MOD.start",),

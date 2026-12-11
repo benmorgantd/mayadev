@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
 
 import bmaya.core.prompts  # noqa: E402
+import bmaya.maya.posesolvers  # noqa: E402
 import bmaya.maya.posesolvertools as tools  # noqa: E402
 
 L = "|hero:armPose_00_L_CON"
@@ -30,6 +31,9 @@ class SolverTools(unittest.TestCase):
     def setUp(self):
         patcher = mock.patch.object(tools, "cmds")
         self.cmds = patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(bmaya.maya.posesolvers, "cmds", self.cmds)   # create_pose_solvers is there
+        patcher.start()
         self.addCleanup(patcher.stop)
         self.selection = []
         self.scene = {"rigPoseSolver": [L, R], "rigRemap": []}
@@ -81,6 +85,12 @@ class SolverTools(unittest.TestCase):
         self.assertIsNone(tools.get_opposite_solver("|hero:spineFix_00_M_CON"))
         self.scene["rigPoseSolver"] = [L]
         self.assertIsNone(tools.get_opposite_solver(L))
+
+    def test_pose_names_are_read_from_either_shape_of_stored_poses(self):
+        self.cmds.getRigPoseSolver.return_value = json.dumps({"poses": [{"name": "a"}, {"name": "b"}]})   # the list itself: no TypeError
+        self.assertEqual(tools.get_pose_names(L), ["a", "b"])
+        self.cmds.getRigPoseSolver.return_value = report("c")
+        self.assertEqual(tools.get_pose_names(L), ["c"])
 
     def test_a_free_pose_name_counts_up(self):
         self.cmds.getRigPoseSolver.return_value = report("pose", "pose1")
@@ -185,18 +195,6 @@ class SolverTools(unittest.TestCase):
         self.cmds.getRigRemap.return_value = json.dumps([{"name": "blink"}])
         self.assertEqual(tools.print_remap_interactive(self.prompter()), [{"name": "blink"}])
 
-    def test_a_solver_list_is_a_bare_list_or_a_templates_poseSolvers(self):
-        entry = {"name": "armPose_00_L_CON"}
-        for data, expected in (([entry], ([entry], False)), ({"rigModules": [], "poseSolvers": [entry]}, ([entry], True))):
-            path = os.path.join(self.temp, "list.json")
-            with open(path, "w", encoding="utf-8") as handle:
-                json.dump(data, handle)
-            self.assertEqual(tools.read_solver_list(path), expected)
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump({"rigModules": []}, handle)
-        with self.assertRaisesRegex(RuntimeError, "neither"):
-            tools.read_solver_list(path)
-
     def test_create_pose_solvers_passes_the_template_file_only_for_a_template(self):
         entry = {"name": "armPose_00_L_CON"}
         self.cmds.createRigPoseSolvers.return_value = ["hero:armPose_00_L_CON"]
@@ -217,7 +215,7 @@ class SolverTools(unittest.TestCase):
     def test_create_pose_solvers_is_the_shared_call(self):
         self.cmds.createRigPoseSolvers.return_value = ["hero:a_00_M_CON"]
         entry = {"name": "a_00_M_CON"}
-        self.assertEqual(tools.create_pose_solvers([entry], "hero"), ["hero:a_00_M_CON"])
+        self.assertEqual(bmaya.maya.posesolvers.create_pose_solvers([entry], "hero"), ["hero:a_00_M_CON"])
         self.cmds.createRigPoseSolvers.assert_called_with(solvers=json.dumps([entry]), namespace="hero")
 
 

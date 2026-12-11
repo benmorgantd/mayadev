@@ -12,6 +12,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.asset.posefiles
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.posesolvers
 import bmaya.core.prompts
 from bmaya.maya_ui import filtercombo, helpmenu, host, theme, widgets
@@ -255,7 +256,7 @@ class NewSolverDialog(QtWidgets.QDialog):
         counts = []
         if taken:
             sections.append("Already corrected by a solver (a plug has one solver at most):\n" + "\n".join(
-                f"{plug} ({bmaya.core.posesolvers.split_node(solver)[1]})" for plug, solver in taken.items()))
+                f"{plug} ({bmaya.core.nodenames.split_node(solver)[1]})" for plug, solver in taken.items()))
             counts.append(f"{len(taken)} already have a solver")
         if cycle:
             sections.append("Left out because they would make a dependency cycle:\n" + "\n".join(cycle))
@@ -611,7 +612,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
             created = session.created
             self.note_row.setVisible(created is not None)
             if created is not None:
-                self.note_label.setText(f"{bmaya.core.posesolvers.split_node(created.node)[1]} exists in this scene only: a rebuild "
+                self.note_label.setText(f"{bmaya.core.nodenames.split_node(created.node)[1]} exists in this scene only: a rebuild "
                                         "from the template loses it. Copy its entry and paste it into the rig template's poseSolvers.")
 
             self.pose_tree.clear()
@@ -646,9 +647,9 @@ class PoseSolversWindow(QtWidgets.QWidget):
         text += f", {file.poses} poses" if file.poses is not None else ""
         text += f": {file.detail}" if file.detail else ""
         self.file_label.setText(text + ")")
-        self.file_label.setProperty("error", file.state in bmaya.core.asset.posefiles.PROBLEMS)
-        self.file_label.setProperty("muted", file.state not in bmaya.core.asset.posefiles.PROBLEMS)
-        self.file_label.setStyleSheet(self.file_label.styleSheet())   # applies the property change without widget.style()
+        problem = file.state in bmaya.core.asset.posefiles.PROBLEMS
+        self.file_label.setProperty("muted", not problem)
+        theme.set_flag(self.file_label, "error", problem)
         self.file_label.setToolTip(file.path)
 
     def reload_weights(self) -> None:
@@ -704,7 +705,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.rename_button.setEnabled(len(selected) == 1)
         self.remove_button.setEnabled(bool(selected))
         self.mirror_button.setEnabled(bool(pose is not None and twin is not None and len(selected) == 1))
-        self.mirror_button.setText(f"Mirror to {bmaya.core.posesolvers.split_node(twin)[1]}" if twin else "Mirror to")
+        self.mirror_button.setText(f"Mirror to {bmaya.core.nodenames.split_node(twin)[1]}" if twin else "Mirror to")
         self.mirror_button.setToolTip("Copy the pose to the other side's solver, reflected across X." if twin else
                                       "Needs the other side's solver (_L_ and _R_ in the names) in the scene.")
         self.capture_button.setEnabled(pose is not None and len(selected) == 1)
@@ -733,23 +734,24 @@ class PoseSolversWindow(QtWidgets.QWidget):
         """Runs a session call. A refusal or a Maya error goes to the log and the status line. Returns the result, or None."""
         try:
             result = action(*args, **kwargs)
-            self.status_label.setText("")
-            self.status_label.setProperty("error", False)
+            self._set_status("", False)
             return result
-        except RuntimeError as error:   # PoseSolverError is one
+        except (RuntimeError, OSError) as error:   # PoseSolverError is a RuntimeError; a file that cannot be read or written is an OSError
             bmaya.core.log.error(str(error))
             self.show_error(str(error))
             return None
 
-    def show_error(self, text: str) -> None:
-        """The status line in the error colour. The stylesheet is set again to apply the property, not widget.style()."""
-        self.status_label.setProperty("error", True)
+    def _set_status(self, text: str, error: bool) -> None:
+        """The status line: its text, and the error colour on or off (applied, so a red line does not stay red)."""
         self.status_label.setText(text)
-        self.status_label.setStyleSheet(self.status_label.styleSheet())
+        theme.set_flag(self.status_label, "error", error)
+
+    def show_error(self, text: str) -> None:
+        """The status line in the error colour."""
+        self._set_status(text, True)
 
     def say(self, text: str) -> None:
-        self.status_label.setProperty("error", False)
-        self.status_label.setText(text)
+        self._set_status(text, False)
 
     def selected_names(self) -> list[str]:
         return [item.data(0, NAME_ROLE) for item in self.pose_tree.selectedItems()]
@@ -882,7 +884,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if not nodes:
             self.run(self._fail, "There is no other solver with this one's mode and number of drivers and targets.")
             return
-        names = [bmaya.core.posesolvers.split_node(node)[1] for node in nodes]
+        names = [bmaya.core.nodenames.split_node(node)[1] for node in nodes]
         chosen = self.prompter.choose("Copy Poses", "Copy to solver (reflected across X):", names)
         if chosen not in names:
             return
@@ -923,7 +925,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if not nodes:
             self.run(self._no_remaps)
             return
-        names = [bmaya.core.posesolvers.split_node(node)[1] for node in nodes]
+        names = [bmaya.core.nodenames.split_node(node)[1] for node in nodes]
         node = nodes[0] if len(nodes) == 1 else None
         if node is None:
             chosen = self.prompter.choose("Print Remap", "Remap:", names)
@@ -942,7 +944,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if file:
             nodes = self.run(self.session.create_from_file, file)
             if nodes:
-                text = f"Created {', '.join(bmaya.core.posesolvers.split_node(node)[1] for node in nodes)}. They are in this scene only."
+                text = f"Created {', '.join(bmaya.core.nodenames.split_node(node)[1] for node in nodes)}. They are in this scene only."
                 found = self.session.asset_file()
                 if found is not None and found.loads:
                     text += f" Its poses are in {found.relative}: Tools > Load Poses from Asset puts them in."
@@ -988,7 +990,9 @@ class PoseSolversWindow(QtWidgets.QWidget):
     def _on_go(self) -> None:
         count = self.run(self.session.go_to_pose)
         if count:
-            self.say(f"Set {count} control channel(s). Nothing is keyed.")
+            skipped = self.session.skipped_plugs
+            self.say(f"Set {count} control channel(s). Nothing is keyed."
+                     + (f" {skipped} locked or driven channel(s) were skipped." if skipped else ""))
 
     def _on_capture(self) -> None:
         name = self.run(self.session.capture)

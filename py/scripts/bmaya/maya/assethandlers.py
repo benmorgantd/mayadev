@@ -560,21 +560,8 @@ class PoseFilesHandler(handlers.FileHandler):
         for node, file in files:
             os.makedirs(os.path.dirname(file), exist_ok=True)
             written.append(cmds.saveRigSolverPoses(node, file=file.replace("\\", "/")) or file)
-            self._write_solver_list(node, file)
+            bmaya.core.posesolvers.save_solver_list(cmds, node, file)   # the solver's definition beside its poses
         return written
-
-    @staticmethod
-    def _write_solver_list(node: str, file: str) -> None:
-        """The solver's definition beside its pose file, so a new scene can build it again (Create Solvers from File). A solver that
-        can't be read leaves the poses saved and writes nothing."""
-        try:
-            info = bmaya.core.posesolvers.parse_solver(node, cmds.getRigPoseSolver(node))
-            kernels = (cmds.attributeQuery("kernel", node=node, listEnum=True) or [""])[0].split(":")
-            index = int(cmds.getAttr(f"{node}.kernel"))
-            kernel = kernels[index] if 0 <= index < len(kernels) else ""
-            bmaya.core.posesolvers.write_sidecar(file, bmaya.core.posesolvers.solver_entry(info, kernel, float(cmds.getAttr(f"{node}.radius"))))
-        except (OSError, RuntimeError, bmaya.core.posesolvers.PoseSolverError) as error:
-            bmaya.core.log.warning(f"The poses of {node} are saved, but its solver list was not: {error}")
 
     def load(self, asset: Asset | None, path: str, files: list[tuple[str, str]] | None = None, **context) -> dict[str, str]:
         """cmds.loadRigSolverPoses for each pair, in one undo step. Returns the result of each by solver node: "ok", or

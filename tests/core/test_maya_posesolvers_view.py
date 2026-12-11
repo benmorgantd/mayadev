@@ -188,11 +188,33 @@ class Buttons(WindowTest):
         self.assertIn("already has a pose a", self.window.status_label.text())
         self.assertTrue(self.window.status_label.property("error"))
 
+    def test_a_file_error_goes_to_the_status_line_too(self):
+        def unreadable():
+            raise PermissionError("no access to the poses folder")
+
+        self.assertIsNone(self.window.run(unreadable))
+        self.assertIn("no access", self.window.status_label.text())
+        self.assertTrue(self.window.status_label.property("error"))
+
     def test_a_maya_error_goes_to_the_status_line(self):
         self.commands.fail_with = "setRigPose failed"
         self.answers("x")
         self.window.add_button.click()
         self.assertEqual(self.window.status_label.text(), "setRigPose failed")
+
+    def test_the_status_line_is_red_for_an_error_and_not_after_a_success(self):
+        import bmaya.maya_ui.theme as theme
+        theme.apply(self.window)   # host.show does this for a real window
+        self.window.show()
+        label = self.window.status_label
+        self.window.show_error("broken")
+        self.assertEqual(label.palette().windowText().color().name(), theme.DARK.error)
+        self.window.say("fine")
+        self.assertNotEqual(label.palette().windowText().color().name(), theme.DARK.error)
+        self.window.show_error("broken again")
+        self.window.run(lambda: None)   # a later success clears the line and the colour
+        self.assertEqual(label.text(), "")
+        self.assertNotEqual(label.palette().windowText().color().name(), theme.DARK.error)
 
     def test_combo_uses_the_selected_base_poses(self):
         self.add_captured("a", "b")

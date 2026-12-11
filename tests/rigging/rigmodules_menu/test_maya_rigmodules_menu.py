@@ -73,8 +73,7 @@ class MenuLayout(unittest.TestCase):
         self.assertEqual(len(ids), 73)
 
     def test_the_pose_solvers_submenu_has_a_tool_for_every_solver_command(self):
-        # RigModules D98: authoring, then files, then queries and creation. The Pose Solvers editor window is not here yet:
-        # pose-editor-ui adds its item at the top of this submenu (see the module docstring of bmaya.maya.posesolvertools).
+        # RigModules D98: authoring, then files, then queries and creation, then edit and delete.
         submenu = next(item for item in _layout().items if item.label == "pose solvers")
         groups, current = [], []
         for item in submenu.items:

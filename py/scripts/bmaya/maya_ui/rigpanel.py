@@ -12,6 +12,7 @@ from collections.abc import Callable
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.maya.rigpanel
 import bmaya.maya_ui.driver_picker
 import bmaya.maya_ui.publishedload
@@ -22,11 +23,6 @@ OBJECT_NAME = "bmayaRigPanel"
 EMPTY_TEXT = "There is no RigModules rig in the scene."
 SLIDER_STEPS = 100   # a weight slider moves in hundredths
 ADD_MODIFIERS = QtCore.Qt.KeyboardModifier.ControlModifier | QtCore.Qt.KeyboardModifier.ShiftModifier
-
-
-def leaf_name(name: str) -> str:
-    """A node name without its namespace and path."""
-    return name.rsplit("|", 1)[-1].rsplit(":", 1)[-1]
 
 
 def driver_text(space: bmaya.maya.rigpanel.SpaceState) -> str:
@@ -40,7 +36,7 @@ def driver_text(space: bmaya.maya.rigpanel.SpaceState) -> str:
 
 def group_labels(groups: list[bmaya.maya.rigpanel.ControlGroup]) -> list[str]:
     """A button label for each group: its module's name, plus its side when two groups share the module name."""
-    names = [leaf_name(group.module) for group in groups]
+    names = [bmaya.core.nodenames.leaf_name(group.module) for group in groups]
     return [f"{name} {group.side}" if names.count(name) > 1 else name for name, group in zip(names, groups)]
 
 
@@ -247,7 +243,7 @@ class RigPanel(QtWidgets.QWidget):
         self.space_section.setVisible(space is not None)
         if space is None:
             return
-        self.space_label.setText(leaf_name(space.control))
+        self.space_label.setText(bmaya.core.nodenames.leaf_name(space.control))
         self.driver_label.setText(driver_text(space))
         self.driver_label.setVisible(space.blendable)
         self.add_driver_button.setVisible(space.blendable)
@@ -277,8 +273,8 @@ class RigPanel(QtWidgets.QWidget):
         self.limb_section.setVisible(limb is not None)
         if limb is None:
             return
-        self.limb_label.setText(f"{leaf_name(limb.module)}: {limb.mode}" if limb.mode != "Blend"
-                                else f"{leaf_name(limb.module)}: blend {limb.blend:.2f}")
+        self.limb_label.setText(f"{bmaya.core.nodenames.leaf_name(limb.module)}: {limb.mode}" if limb.mode != "Blend"
+                                else f"{bmaya.core.nodenames.leaf_name(limb.module)}: blend {limb.blend:.2f}")
         for mode, button in self.limb_buttons.items():
             button.setChecked(limb.mode == mode)
 

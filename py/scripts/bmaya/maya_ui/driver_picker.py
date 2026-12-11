@@ -15,6 +15,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.driver_catalog
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.maya.rigpanel
 from bmaya.maya_ui import theme
 from bmaya.maya_ui.widgets import CollapsibleSection
@@ -62,7 +63,7 @@ class DriverPicker(QtWidgets.QDialog):
         super().__init__(parent)
         theme.apply(self)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        self.setWindowTitle(f"Add Driver: {bmaya.core.driver_catalog.leaf_name(control)}")
+        self.setWindowTitle(f"Add Driver: {bmaya.core.nodenames.leaf_name(control)}")
         self.setMinimumSize(520, 320)
         self.session = session
         self.control = control
@@ -237,7 +238,7 @@ class DriverPicker(QtWidgets.QDialog):
         self.status_label = QtWidgets.QLabel()
         self.mirror_box = QtWidgets.QCheckBox("Add to mirror too")
         self.mirror_box.setEnabled(bool(self.catalog.mirror_control))
-        self.mirror_box.setToolTip(f"Also give {bmaya.core.driver_catalog.leaf_name(self.catalog.mirror_control)} the mirrored drivers, when it "
+        self.mirror_box.setToolTip(f"Also give {bmaya.core.nodenames.leaf_name(self.catalog.mirror_control)} the mirrored drivers, when it "
                                    "has a constraint and may take them" if self.catalog.mirror_control
                                    else "This control has no mirror control")
         self.selection_button = QtWidgets.QPushButton("Add from selection")

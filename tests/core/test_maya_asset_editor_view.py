@@ -537,6 +537,43 @@ class EditorView(unittest.TestCase):
         table.clicked.emit(model.index(1, 2))
         self.assertIn("Open Pose Solvers", table.more_dialog.findChild(QtWidgets.QPlainTextEdit).toPlainText())
 
+    def test_the_more_dialog_is_deleted_when_it_closes_so_clicks_do_not_pile_up(self):
+        import dataclasses
+        from PySide6 import QtCore, QtWidgets
+        window = self.window()
+        poses = dataclasses.replace(row("poses", "Poses", None, None), more="Make the solver first.")
+        window.files_table.set_rows([poses])
+        table = window.files_table
+        def click_and_close():
+            table.clicked.emit(table.row_model.index(0, 2))
+            table.more_dialog.close()
+            QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+        click_and_close()
+        before = len(window.findChildren(QtWidgets.QWidget))
+        for _ in range(4):
+            click_and_close()
+        self.assertEqual(len(window.findChildren(QtWidgets.QDialog)), 0)
+        self.assertEqual(len(window.findChildren(QtWidgets.QWidget)), before)
+
+    def test_the_status_delegate_finds_the_row_through_a_proxy(self):
+        import dataclasses
+        from PySide6 import QtCore, QtWidgets
+        window = self.window()
+        plain = row("model", "Model", "skeleton", "default")
+        poses = dataclasses.replace(row("poses", "Poses", None, None), more="Make the solver first.")
+        window.files_table.set_rows([plain, poses])
+        table = window.files_table
+        proxy = QtCore.QSortFilterProxyModel()
+        proxy.setSourceModel(table.row_model)
+        proxy.sort(0, QtCore.Qt.SortOrder.DescendingOrder)   # the proxy's row 0 is not the source's row 0
+        delegate = table.itemDelegateForColumn(2)
+        for number in range(2):
+            option = QtWidgets.QStyleOptionViewItem()
+            delegate.initStyleOption(option, proxy.index(number, 2))
+            source = proxy.mapToSource(proxy.index(number, 2)).row()
+            self.assertEqual(option.icon.isNull(), source == 0)
+
     def test_the_import_textures_menu_item_asks_the_files_model_and_says_where_it_went(self):
         import dataclasses
         window = self.window()
