@@ -171,7 +171,7 @@ Most tools act on the **active rig**, so nobody selects a rig root ([below](#the
 |---|---|
 | Active Rig Panel | Opens the [active rig panel](#the-active-rig-panel), docked beside the Attribute Editor (`bmaya.maya_ui.rigpanel.show_window`) |
 | Library Browser | Opens the [library browser](#the-library-browser), docked the same way (`bmaya.maya_ui.librarybrowser.show_window`) |
-| Pose Solvers | Opens the [Pose Solvers editor](pose-solvers.md), docked the same way (`bmaya.maya_ui.posesolvers.show_window`): a rig's pose solvers and their poses with live weights, New solver (a name, mode, drivers and targets, made on the rig and kept in the scene only, with **Copy template entry** for the template), Add, Combo, Rename, Remove, Mirror to, Capture, Go to Pose, ghosts, Save and Load |
+| Pose Solvers | Opens the [Pose Solvers editor](pose-solvers.md), docked the same way (`bmaya.maya_ui.posesolvers.show_window`): a rig's pose solvers and their poses with live weights, New solver (a name, mode, drivers and targets, made on the rig and kept in the scene only, with **Copy template entry** for the template), Zero, ghosts, Add, Combo, Rename, Remove, Mirror to, Capture, Go to Pose, and a **Tools** menu (Save, Load, Copy Template Entry, Create Solvers from File, Print Solver, Print Remap) and a **Help** menu |
 | Asset Editor | Opens the [Asset Editor](#the-asset-editor), docked the same way (`bmaya.maya_ui.asseteditor.show_window`) |
 
 #### asset
@@ -337,7 +337,7 @@ Authoring and files for the RBF pose solvers (RigModules [`pose-solver.md`](../.
 | Print Remap | `cmds.getRigRemap`: a `rigRemap`'s channels as the template's JSON, with the ramp as sculpted now |
 | Create Pose Solvers... | `cmds.createRigPoseSolvers` (through `create_pose_solvers`, which the editor's New solver shares) on the active rig from a JSON file: a template (its `poseSolvers` list, and its path for a relative `poseFile`) or a bare list |
 
-The Pose Solvers editor window is a separate tool and is not in this submenu yet.
+The [Pose Solvers editor](pose-solvers.md) is a separate window (RigModules menu, panels). Its Tools menu holds the same files, prints and Create from file as this submenu, acting on the solver selected in the window.
 
 #### clip
 

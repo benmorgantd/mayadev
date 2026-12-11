@@ -12,12 +12,24 @@ A docked window (RigModules menu, panels, **Pose Solvers**; `bmaya.maya_ui.poses
 
 ## The window
 
-- **Toolbar:** the rig's namespace, **New solver** (below), **Ghosts** (a toggle: `showRigPoseSolvers` / `hideRigPoseSolvers`), **Save**, **Load**, Refresh.
+- **Menu bar.** **Tools** holds what is needed now and then: Save Poses, Load Poses, Copy Template Entry, Create Solvers from File (a template or a list of `poseSolvers` entries, scene only), Print Solver and Print Remap (to the log and the status line). **Help** opens this page and the RigModules pages it relies on (`pose-solver.md`, `remap.md`, `templates.md`, `commands.md`) in the default app; an entry is off when the install has no copy of the page. The same Tools-and-Help layout is the rule for the editors (`.claude/rules/ui.md`).
+- **Toolbar:** the rig's namespace, **New solver** (below), **Ghosts** (a toggle: `showRigPoseSolvers` / `hideRigPoseSolvers`), **Zero** (every control of the rig back to rest, one undo step: the pose tools' Zero, on this rig whatever is selected) and Refresh.
 - **Solvers:** name, mode, status. A status that is an id mismatch or an error is red.
-- **Poses:** name, kind (Base, Combo, Undefined) and a live weight bar. **Add** (an undefined slot), **Combo** (the 2 to 4 selected base poses, captured now), **Rename** (also a double click), **Remove** (confirms; several at once, combos first), **Mirror to** (named for the other side's solver, off with none in the scene).
+- **Poses:** name, kind (Base, Combo, Undefined) and a live weight bar. **Double click a pose to go to it** (Go to Pose). **Add** (an undefined slot), **Combo** (the 2 to 4 selected base poses, captured now), **Rename** (F2 too), **Remove** (confirms; several at once, combos first), **Mirror to** (named for the other side's solver, off with none in the scene).
 - **Detail** of the first selected pose: drivers, combo parents and fixups as read from the solver. **Go to Pose** and **Capture**.
-- The window reads the scene every 250 ms while it shows, so the bars move with the rig and an undo, a redo or an edit made elsewhere shows.
+- The window reads the scene every 400 ms while it shows, so the bars move with the rig and an undo, a redo or an edit made elsewhere shows. A weight that moved less than the two decimals shown is not a change.
 - Every edit shows the ghosts again when they are on (the pose display is a snapshot). Closing, or destroying, the window hides them.
+
+## Capturing a pose
+
+One **Capture** does both halves, in one command (`setRigPose capture=True`): it reads the **drivers as they are now** (the pose's location) and **the ghosts' offsets** (its fixups). So:
+
+1. **Add** a pose (an undefined slot), and select it.
+2. **Pose the rig** so the drivers are where this pose should be. A matrix pose needs the drivers off rest (capturing at rest is an error).
+3. With **Ghosts** on, **move the sphere** of each target to where the target should sit. A ghost you leave alone adds nothing, so a capture with no ghost move records the location only.
+4. **Capture.** To refine later, double click the pose (Go to Pose), move a ghost again and **Capture again**: the new move is added to the stored fixup, and the drivers are read again from the rig as it is then, so go to the pose first.
+
+The Capture button reads "Capture location" for an undefined pose and "Capture again" for a base pose, and a line under it says what to do for the selected pose's kind.
 
 ## New solver
 
@@ -27,10 +39,10 @@ A docked window (RigModules menu, panels, **Pose Solvers**; `bmaya.maya_ui.poses
 |---|---|
 | **Name** | `<camelCaseName>_<##>_<L\|R\|M>_CON`, such as `shoulderFix_00_L_CON` (RigModules `docs/naming.md`). It starts as the first free `poseFix_00_M_CON`, and the first target you add suggests one (`deltoidHelperFix_00_L_CON`) until you type your own. A name that is not in the convention, or that the rig's solvers already have, is refused in the dialog |
 | **Mode** | `matrix` (drivers are sockets or controls, measured as motion since rest) or `float` (drivers are control channels) |
-| **Drivers** | One or more. Matrix: a socket id like `armFk_00_L_MOD.start`, and an optional `space` socket whose frame the motion is measured in. Float: a `control.channel` id like `armFk_00_L_CTRL.rotateZ`, and no space |
+| **Drivers** | One or more. Matrix: any control or bind joint (socket) of the rig, such as `armFk_00_L_MOD.start` or the control entry `spine_00_M_MOD.spine_00_M`, and an optional **measure relative to** entry. Without it the driver's motion is measured from its rest in the world; with it, in that entry's frame, so the pose holds when that entry (the spine, say) moves. It does not switch the pose on or off by space. Float: a `control.channel` id like `armFk_00_L_CTRL.rotateZ`, and no space |
 | **Targets** | One or more child plugs, like `deltoidHelper_00_L_MOD.start`. A plug is the target of one solver at most, and a module cannot drive its own child plug: both are refused in the dialog |
 
-The pickers list the rig's real sockets (the candidates `getRigConstraintCandidates` gives, asked of one control per module) and control channels (`rigmodules.query.get_channels`). They are editable, so an id can be typed. RigModules has no query for a module's child plugs, so the target picker comes from a table of the module types' plugs (`bmaya.core.posesolvers.CHILD_PLUGS_BY_MODULE_TYPE`, from `docs/modules.md`): a plug it lacks (a ReverseFoot's) is typed. Ids carry no namespace, as in a template; one typed with a namespace has it dropped.
+The pickers are searchable (type words in any order to filter the list; the arrow opens it whole) and list the rig's real controls and sockets (the candidates `getRigConstraintCandidates` gives, asked of one control per module) and control channels (`rigmodules.query.get_channels`). They are editable, so an id can be typed. RigModules has no query for a module's child plugs, so the target picker comes from a table of the module types' plugs (`bmaya.core.posesolvers.CHILD_PLUGS_BY_MODULE_TYPE`, from `docs/modules.md`): a plug it lacks (a ReverseFoot's) is typed. Ids carry no namespace, as in a template; one typed with a namespace has it dropped.
 
 Create builds the entry (`bmaya.core.posesolvers.build_solver_entry`, checked before anything is sent) and calls `createRigPoseSolvers` through `bmaya.maya.posesolvertools.create_pose_solvers`, the function Create Pose Solvers (menu) uses too. It is one undo step with the ghosts shown again. The new solver is selected in the list. No `mirror` key is made: the command does not accept it, so make each side's solver.
 
@@ -47,6 +59,15 @@ Create builds the entry (`bmaya.core.posesolvers.build_solver_entry`, checked be
   ]
 }
 ```
+
+## Not built yet
+
+These came out of the first trial in a GUI Maya and are waiting on RigModules changes or the template editor, so the window does not do them:
+
+- **Edit a solver's targets and drivers after creating it, and remove a solver.** RigModules has no command that deletes or edits a `rigPoseSolver` (proposed: `deleteRigPoseSolver` and `editRigPoseSolver`).
+- **Early validation of targets and drivers.** A target with no control, or a driver downstream of a target (a dependency cycle, as `getRigConstraintCandidates` already filters for constraints), is found when the solver is created. Proposed: `getRigPoseSolverCandidates`. Until then the targets still come from the module-type table and only the error names what is wrong.
+- **Any control as a target.** A fixup sits on a child plug, so a control with no child plug (a mid-chain FkChain control) cannot be a target. This is a pass of its own on RigModules, with a matrix input array if needed.
+- **Copy or mirror a whole solver from the window, a falloff (kernel, radius) editor.** Planned after the above; the menu tools still do the pose mirror.
 
 ## Not built yet: the rig template editor
 

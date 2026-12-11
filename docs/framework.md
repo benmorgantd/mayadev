@@ -159,6 +159,17 @@ Layouts are written in Python: there are no Qt Designer files.
 
 A widget that must differ sets a property the sheet reads and not a style sheet of its own: `button.setProperty("primary", True)` for the accent button, `setProperty("muted", True)` or `setProperty("error", True)` on a label. A checked `QPushButton` (the Space buttons) shows in the accent colour by design. `ERROR_STYLE` in `widgets.py` takes its colour from the palette. The Naming Tool's orange Rename button still sets its own colours, and `QtPrompter`'s text, choice and file dialogs are Qt's static dialogs, which have no instance to style, so they keep Maya's look.
 
+### Menus, Help and the searchable combo
+
+The shared pieces of the editors' surface (the rule that decides what goes where is in `.claude/rules/ui.md`).
+
+| Name | Is |
+|---|---|
+| `bmaya.maya_ui.helpmenu` | `add_menu` and `add_action` (a `QMenu` and a `QAction` made with a parent, not `addMenu(text)` and `addAction(text)`, which a GUI Maya finds deleted), and `add_help_menu(menu_bar, [HelpLink(label, path)])`: a **Help** menu whose entries open a `.md` file in the default app (`QDesktopServices.openUrl`). `mayadev_doc(name)` and `rigmodules_doc(name)` find a page of this repo's or RigModules' `docs/` ('' when missing, and its entry shows off). Wired into the Pose Solvers editor, the Menu Layout editor and the Tool Registry editor |
+| `bmaya.maya_ui.filtercombo.FilterCombo` | A `QComboBox` you type in: the popup lists the items that have every word typed, in any order, ignoring case (`bmaya.core.textfilter`), best fit first. The arrow still opens the whole list. `allow_free_text` (default on) lets an id the list lacks be typed; off, `value()` is `""` unless the text is an item. `committed(text)` on a taken item or Enter. Themed by `theme` like the other fields |
+
+Candidates to adopt `FilterCombo` later (not changed): the Asset Editor's `AssetPicker` and `OwnerCombo`, the Guides panel's parent combo, the Library Browser's scope combo. Candidates for a Tools menu: the Asset Editor (its per-file buttons), the Rig panel, the Guides panel, the Library Browser, the Skin Brush panel.
+
 ### Host
 
 `bmaya.maya_ui.host` is Maya as the host of a window. It and `menus.py` are the only files in `maya_ui` that import Maya, and a test checks that. Outside Maya every function still works.
