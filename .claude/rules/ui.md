@@ -9,5 +9,7 @@ paths:
 - **One helper for menus:** `bmaya.maya_ui.helpmenu` (`add_menu`, `add_action`, `add_help_menu` with `mayadev_doc` and `rigmodules_doc` links that open the `.md` file in the default app). Never `addMenu(text)` or `addAction(text)`: in a GUI Maya they return objects that are found deleted. Build the `QMenu` and `QAction` with a parent, then add them.
 - **One searchable combo:** `bmaya.maya_ui.filtercombo.FilterCombo` for any list a person must pick from that can pass about ten items. Do not hand-roll a combo with a completer.
 - **A long note is an icon, not a label.** Text that can run to many lines (what a picker left out and why, a list of problems) never goes in a wrapped label that can take over a window. Use `bmaya.maya_ui.widgets.NoticeBar`: a one-line summary and an info or warning icon that opens the full text in a dialog.
+- **A docked window deletes itself at Maya exit.** A window docked in Maya calls `host.delete_at_maya_exit(self, before)`, with `before` stopping its timers and hiding what it shows. Without it Maya crashes at exit (`docs/framework.md`, Host).
+- **A table cell that has more to say gets the info icon.** Set `FileRow.more` and the Status cell shows the icon, which opens the text in a dialog. Do not widen the row or wrap the cell.
 - **Theme only:** colours, fonts and icons come from `bmaya.maya_ui.theme` (dark, flat). No ad-hoc colours or stylesheets in a window.
 - **`widget.style()`** fails in a GUI Maya: set a property and call `theme` helpers instead of polishing by hand where you can.

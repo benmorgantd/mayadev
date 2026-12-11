@@ -204,9 +204,9 @@ Which file a solver uses, in this order:
 
 1. The `poseFile` of its entry in the rig's template (a path from the asset folder). The template is read, never written.
 2. `poses/<solver name>.rigposes.json`, for a solver the template has no entry or no `poseFile` for.
+3. A solver the template mirrors (`"mirror": true`) is the other side's copy: it uses its source's file and is never saved.
 
 Saving a pose file also writes `<same name>.rigsolver.json` beside it: a list with the solver's `poseSolvers` entry, so a new scene can build the solver again (Pose Solvers editor, Tools > Create Solvers from File) before the poses load. The row does not count it as a pose file.
-3. A solver the template mirrors (`"mirror": true`) is the other side's copy: it uses its source's file and is never saved.
 
 | State | Means |
 |---|---|
@@ -220,7 +220,7 @@ Saving a pose file also writes `<same name>.rigsolver.json` beside it: a list wi
 
 The state is worked out from the files and the scene each time the rows are read, and is never stored. The ids a file names are compared with the solver's, not the file's `idHash`, which is RigModules' to compute.
 
-The **Poses** row (owner: the chosen rig; its file type `poses` belongs to the asset, so rigs of an asset share the files) is for reading. It has no Save or Load button. Its status says `3 solvers: 2 saved, 1 scene differs`, and its tool tip has a line for each solver. A rig that is not in the scene says how many files are on disk and blocks the tools. The row's right-click menu:
+The **Poses** row (owner: the chosen rig; its file type `poses` belongs to the asset, so rigs of an asset share the files) is for reading. It has no Save or Load button. Its status says `3 solvers: 2 saved, 1 scene differs`, and its tool tip has a line for each solver. A rig that is not built yet says `3 pose files. Build the rig to compare them with its solvers` and blocks the tools. A rig in the scene with **no solver** says `No pose solvers in the scene, 3 pose files`, and an info icon in the Status cell opens the steps: Open Pose Solvers, Tools > Create Solvers from File on the `.rigsolver.json` beside the poses (or New Solver), then Load Poses (here, or in the editor), because a pose file holds poses and not the solver they belong to. The row's right-click menu:
 
 | Item | Does |
 |---|---|
@@ -319,6 +319,7 @@ The Maya handlers are registered by `bmaya.maya.assethandlers.register()`:
 | `template` | `RigTemplateHandler` | `source=` (save) | Save writes the template file passed as `source=` into the rig's folder with its `rigName` set to the rig's name, because templates are shared between assets. It is written again as JSON: key order and indent are kept, other hand formatting is not. Load returns the template's path |
 | `shapes` | `RigShapesHandler` | `rig_root=` | RigModules `saveRigControlShapes` and `loadRigControlShapes` |
 | `weights` | `RigSkinWeightsHandler` | `namespace=` | One RigModules weight file per skinned mesh in the namespace, named after the mesh (`box_geo.json`). Save fails on a skinned mesh without a `meshId`, and removes a file left from a mesh's old name. Load matches each file to a mesh by the `meshId` inside it, never by name, skips a file whose mesh isn't in the scene with a warning, fails if two files name one `meshId`, and is one undo step |
+| `poses` | `PoseFilesHandler` | `files=` (save and load): a list of `(solver node, file path)` | The asset's pose solver files (RigModules D98), the pairs it is given and nothing else of the folder. Save is `cmds.saveRigSolverPoses` for each pair, and writes `<name>.rigsolver.json` beside each file (a sidecar that cannot be written only warns: the poses are saved). Load is `cmds.loadRigSolverPoses` for each pair in one undo step, and returns `"ok"` or `"idMismatch"` for each solver node. A local version is made of the whole poses folder first. Which pairs to pass: [Pose files](#pose-files) |
 | `controlposes` | `ControlPoseHandler` | `name=`, `scope=`, `meta=` (save), `mirror=` (load) | `<name>.controlpose.json` in the folder. `cmds.saveRigPose` and `loadRigPose`. A legacy `<name>.json` still loads |
 | `controlanims` | `ControlAnimHandler` | `name=`, `scope=`, `start_frame=`, `end_frame=`, `meta=` (save), `offset=`, `mirror=` (load) | `<name>.controlanim.json` in the folder. `cmds.saveRigAnimation` and `loadRigAnimation`. A legacy `<name>.json` still loads |
 | `guides` | `RigGuidesHandler` | `guides=`, `parent=` (load) and `guides=` (save) | The skeleton's guides file (RigModules D93). Save is `cmds.saveRigGuides` on the scene's guides, and raises when there are none. With `guides=` it writes only the named guides, and one whose parent is left out is written as a root, so the file loads under any guide. Load is `cmds.loadRigGuides`, hung under the guide pin `parent=` when given, and returns the first pin of each top guide. User presets are guides files too: [Guide presets](#guide-presets) |

@@ -99,6 +99,8 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `core/asset/records.py` | `rig.json` and `look.json`: `SkeletonRef`, `RigRef`, `RigRecord`, `LookRecord` and their readers and writers |
 | `core/asset/registry.py` | `Registry`: the in-memory index of a project |
 | `core/asset/context.py` | `AssetContext`: the asset id and the chosen skeleton, rig and look the Asset Editor works on, with a `changed` event. `current()` is `None` unless the editor is open |
+| `core/posesolvers.py` | `PoseSolverSession`, the Pose Solvers editor's model with no Maya and no Qt (`commands` is injected), and its data: `SolverInfo`, `PoseInfo`, `RigChoices`, `CheckReport`, `EditResult`, `build_solver_entry`, `parse_solver`, the `.rigsolver.json` sidecar ([`pose-solvers.md`](pose-solvers.md)) |
+| `core/textfilter.py` | The filter behind the searchable combo: a word typed matches an item that has every word, in any order, ignoring case, best fit first |
 | `core/shapemath.py` | `decompose` and `compose`: a control's `shapeTransform` (16 numbers, row vector convention) as translate, rotate in degrees (XYZ) and scale, with a negative X scale for a reflection |
 | `core/fieldset.py` | `FieldSpec`, `FieldState` and `combine`: fields edited across a selection, and a field's one value or "mixed" over it. The Asset Editor's markup and shape tabs share it |
 | `core/asset/catalog.py` | `project_folders` and `asset_ids`: every project and asset below the projects root, for the Asset Editor's list |
@@ -120,7 +122,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `core/batch/base_batch_framework.py` | `BaseBatchEnvironment`, `BaseBatchPackage` |
 | `maya/startup.py` | `register()`: the Maya layer's registration pass |
 | `maya/constants.py` | `MAYADEV_ROOT`, the toolset paths, `MenuSpec`, `MENUS` and `menu_layout_paths`, `RIGMODULES_PLUGIN`, `IS_BATCH` |
-| `maya/assethandlers.py` | The Maya handlers (`RigSkeletonHandler`, `ModelHandler` with `export_meshes`) and `register()`, `AnimClip`, `save_control_file`, `save_anim_clip`, `save_skeleton_export` |
+| `maya/assethandlers.py` | The Maya handlers (`RigSkeletonHandler`, `ModelHandler` with `export_meshes`, `PoseFilesHandler`) and `register()`, `AnimClip`, `save_control_file`, `save_anim_clip`, `save_skeleton_export` |
 | `maya/assettextures.py` | Reads a rig scene's standardSurface shading into a `TextureMap` and builds it again from one: `read_scene`, `save_file`, `apply`, `remove_materials` |
 | `maya/assettools.py` | The asset, pose, clip and weight tools: plain functions, then the `*_interactive` menu entry points, which ask through a `Prompter`, and `ClipSettings` |
 | `maya/posetools.py` | Zero, mirror, flip, key, load pose and load animation tools on the selection or the active rig: plain functions with a scope, and the `*_interactive` entry points |
@@ -132,6 +134,8 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya/namingmodel.py` | `NamingModel`, the Asset Editor's Naming tab view-model with no Qt: the selection's name root, side and start number (filled from its first node that is in the convention), renaming it in selection order (joints, controls, modules, constraints and meshes) and mirroring Left and Right names, all through RigModules' `renameRigNodes` |
 | `maya/assetfiles.py` | `AssetFilesModel`, `FileRow`, `RowTool` and the `FileAction` table: one row per file of the chosen asset, with its status, Save, Load, its scene tools (the Markers row's Add Marker and Add Foot Markers) and Build Rig |
 | `maya/posefiles.py` | The scene side of the pose files: a rig's solvers read as `SolverData`, the report for a rig or one solver, and Save and Load through the `poses` handler. The Asset Editor's Poses row and the Pose Solvers editor both call it |
+| `maya/posesolvers.py` | `make_session()`: the Pose Solvers editor's session on a real Maya (`maya.cmds`, the active rig's namespace, the asset's `poses/` folder) |
+| `maya/posesolvertools.py` | The menu tools of the pose solvers submenu (`*_interactive`), each a thin wrapper over one RigModules command, and `create_pose_solvers`, which the editor's New solver shares |
 | `maya/publishedload.py` | `PublishedLoadModel` (the publishes of a rig and the looks it can wear, and the build from them) and `LoadPublishedSession` (an asset and rig for the Load Published Rig window), no Qt |
 | `maya/rigpanel.py` | `RigPanelSession`, `ControlGroup`, `SpaceState`, `LimbState` and `DriverCatalog`: the active rig panel's view-model, no Qt. `driver_catalog` and `add_drivers` serve the Add Driver picker |
 | `maya/devreload.py` | Reload and unload RigModules, and the reload hooks slot |
@@ -148,10 +152,13 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `core/asset/guidepresets.py` | Guide presets with no Maya: the shipped folders (`RIGMODULES_GUIDES`) and the project's user folder `presets/rigging/guides`, listing, names, and rename and delete for user presets only |
 | `maya_ui/guidespanel.py` | `GuidesPanel`, the Guides tab: a scroll area with the guide tree, Make Skeleton with a preview, and the presets list |
 | `maya_ui/asseteditor.py` | `AssetEditor`, the Asset Editor's window over an `AssetEditorSession`, and `show_window` (docked) |
+| `maya_ui/posesolvers.py` | The Pose Solvers editor's window over a `PoseSolverSession`, its New and Edit solver dialog, and `show_window` (docked) |
+| `maya_ui/filtercombo.py` | `FilterCombo`, the one searchable combo: type words in any order to filter, Tab takes the first match |
+| `maya_ui/helpmenu.py` | `add_menu`, `add_action`, `add_help_menu` and the `mayadev_doc` and `rigmodules_doc` links: the menus and the Help menu every editor shares |
 | `maya_ui/assetwidgets.py` | `AssetPicker`, `OwnerCombo`, `FileStatusTable` and `MixedFieldForm`: the Asset Editor's reusable widgets, over plain lists and `FieldSpec`s |
 | `maya_ui/librarybrowser.py` | `LibraryBrowser`, the library browser's window over a `LibrarySession` (one `QTableView` as List or Details, search, filter menu, scope and apply, save, context menu), `EditMetaDialog`, and `show_window` (docked) |
 | `maya_ui/menus.py` | The Maya menus (`ToolMenu`, `build_menus`, `delete_plugin_menus`, `reload_menus`) and the Menu Editor |
-| `maya_ui/widgets.py` | `field_widget`, `show_value` and `read_value` (an editor chosen by a type hint), `DataclassForm`, `SignatureForm`, `ListModel` (a Qt item model over a list), `TagsEdit` (a line of comma-separated tags that completes the one being typed) |
+| `maya_ui/widgets.py` | `field_widget`, `show_value` and `read_value` (an editor chosen by a type hint), `DataclassForm`, `SignatureForm`, `ListModel` (a Qt item model over a list), `TagsEdit` (a line of comma-separated tags that completes the one being typed), `NoticeBar` (a one-line note with an icon that opens the whole text) and `scroll_page` (a page in a scroll area) |
 | `maya_ui/qtbase.py` | Window, widget, tree, dialog and progress window base classes |
 | `maya_ui/tool_registry_editor.py` | The Registry Editor window, widgets over a `RegistryEditSession` |
 | `maya_ui/namingTool/` | A small naming window |
