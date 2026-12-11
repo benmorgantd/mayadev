@@ -18,7 +18,7 @@ A docked window (RigModules menu, panels, **Pose Solvers**; `bmaya.maya_ui.poses
 - **Poses:** name, kind (Base, Combo, Undefined) and a live weight bar. **Double click a pose to go to it** (Go to Pose). **Add** (an undefined slot), **Combo** (the 2 to 4 selected base poses, captured now), **Rename** (F2 too), **Remove** (confirms; several at once, combos first), **Mirror to** (named for the other side's solver, off with none in the scene).
 - **Detail** of the first selected pose: drivers, combo parents and fixups as read from the solver. **Go to Pose** and **Capture**.
 - The window reads the scene every 400 ms while it shows, so the bars move with the rig and an undo, a redo or an edit made elsewhere shows. A weight that moved less than the two decimals shown is not a change.
-- The ghosts are drawn as the `Axis` shape (red, green and blue arrows, so they show direction) at half opacity, not RigModules' orange sphere: the editor sets `shapeType` and `wireframeAlpha` on the `*_ghost` nodes when it shows them, and leaves a ghost alone once it is styled. Display only.
+- The ghosts are drawn as the `Pivot` shape (three flat double arrows, one per axis, so they show direction) at half opacity, not RigModules' orange sphere: the editor sets `shapeType` and `wireframeAlpha` on the `*_ghost` nodes when it shows them, and leaves a ghost alone once it is styled. Display only.
 - Every edit shows the ghosts again when they are on (the pose display is a snapshot). Closing, or destroying, the window hides them.
 
 ## Capturing a pose

@@ -601,7 +601,7 @@ class Round2(unittest.TestCase):
         self.assertIn("at rest", str(caught.exception))
         self.assertIn(("close",), commands.chunks[-1:])   # the undo chunk was closed
 
-    def test_shown_ghosts_are_drawn_as_a_half_opaque_axis(self):
+    def test_shown_ghosts_are_drawn_as_a_half_opaque_pivot(self):
         commands, session = scene()
         commands.ghost_names = ["deltoidStartFixup_00_L_CON"]
         session.show_ghosts()
