@@ -66,6 +66,59 @@ class Combo(unittest.TestCase):
         combo.lineEdit().returnPressed.emit()
         self.assertEqual(got, ["typed.id"])
 
+    def tab_setup(self):
+        """The combo and a button after it in a shown window, the combo's line edit focused."""
+        from PySide6 import QtCore, QtTest
+        combo = self.make()
+        window = QtWidgets.QWidget()
+        self.addCleanup(window.deleteLater)
+        layout = QtWidgets.QVBoxLayout(window)
+        button = QtWidgets.QPushButton("Add")
+        layout.addWidget(combo)
+        layout.addWidget(button)
+        window.show()
+        window.activateWindow()
+        combo.lineEdit().setFocus()
+        QtWidgets.QApplication.processEvents()
+        return combo, button, QtTest, QtCore
+
+    def test_tab_takes_the_first_match_and_moves_on(self):
+        combo, button, QtTest, QtCore = self.tab_setup()
+        got, changes = [], []
+        combo.committed.connect(got.append)
+        combo.currentIndexChanged.connect(changes.append)
+        QtTest.QTest.keyClicks(combo.lineEdit(), "_R_ start")
+        self.assertEqual(combo.matching_items(), [ITEMS[1]])
+        QtTest.QTest.keyClick(combo.lineEdit(), QtCore.Qt.Key.Key_Tab)
+        self.assertEqual((combo.currentText(), combo.currentIndex(), got, changes), (ITEMS[1], 1, [ITEMS[1]], [1]))
+        self.assertFalse(combo.completer().popup().isVisible())
+        self.assertEqual(combo.matching_items(), ITEMS)
+        self.assertTrue(button.hasFocus())
+
+    def test_tab_takes_the_best_of_several_matches(self):
+        combo, button, QtTest, QtCore = self.tab_setup()
+        QtTest.QTest.keyClicks(combo.lineEdit(), "armfk")
+        QtTest.QTest.keyClick(combo.lineEdit(), QtCore.Qt.Key.Key_Tab)
+        self.assertEqual(combo.currentText(), ITEMS[0])
+
+    def test_tab_with_no_match_or_no_filter_only_moves_focus(self):
+        combo, button, QtTest, QtCore = self.tab_setup()
+        got = []
+        combo.committed.connect(got.append)
+        QtTest.QTest.keyClicks(combo.lineEdit(), "zzz")
+        QtTest.QTest.keyClick(combo.lineEdit(), QtCore.Qt.Key.Key_Tab)
+        self.assertEqual((combo.currentText(), combo.currentIndex(), got, button.hasFocus()), ("zzz", -1, [], True))
+        combo.clear_value()
+        combo.lineEdit().setFocus()
+        QtTest.QTest.keyClick(combo.lineEdit(), QtCore.Qt.Key.Key_Tab)
+        self.assertEqual((combo.currentText(), combo.currentIndex(), got, button.hasFocus()), ("", -1, [], True))
+
+    def test_shift_tab_changes_nothing(self):
+        combo, button, QtTest, QtCore = self.tab_setup()
+        QtTest.QTest.keyClicks(combo.lineEdit(), "_R_ start")
+        QtTest.QTest.keyClick(combo.lineEdit(), QtCore.Qt.Key.Key_Backtab, QtCore.Qt.KeyboardModifier.ShiftModifier)
+        self.assertEqual((combo.currentIndex(), combo.currentText()), (-1, "_R_ start"))
+
     def test_free_text_off_takes_only_an_item_in_its_spelling(self):
         combo = self.make(allow_free_text=False)
         self.type(combo, "typed.id")
