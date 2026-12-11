@@ -12,7 +12,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core.fieldset import FieldSpec, FieldState
 from bmaya.maya_ui import theme
-from bmaya.maya_ui.widgets import ListModel, menu_action
+from bmaya.maya_ui.widgets import ListModel, NoticeBar, menu_action
 
 FILE, NAME, STATUS, VERSIONS, SAVE, LOAD = range(6)
 ICON_SIZE = 32   # the Save and Load buttons show only an icon, so it fills the button
@@ -103,6 +103,18 @@ def _status(row) -> str:
     return datetime.datetime.fromtimestamp(row.modified).strftime("%Y-%m-%d %H:%M")
 
 
+class _StatusDelegate(QtWidgets.QStyledItemDelegate):
+    """Draws the info icon in the Status cell of a row that has more to say (FileRow.more)."""
+
+    def initStyleOption(self, option, index) -> None:
+        super().initStyleOption(option, index)
+        row = index.model().item(index.row())
+        if row.more:
+            option.icon = theme.icon("info")
+            option.features |= QtWidgets.QStyleOptionViewItem.ViewItemFeature.HasDecoration
+            option.decorationSize = QtCore.QSize(16, 16)
+
+
 class FileStatusTable(QtWidgets.QTableView):
     """A table of FileRow, one per file, with a Save and a Load button in each row that has the command. A button is
     disabled when the row says it is blocked, and its tool tip says why. Right-clicking a row (its Versions cell, say)
@@ -155,6 +167,22 @@ class FileStatusTable(QtWidgets.QTableView):
         self.setShowGrid(False)
         self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
+        self.setItemDelegateForColumn(STATUS, _StatusDelegate(self))
+        self.more_dialog: QtWidgets.QDialog | None = None
+        self.clicked.connect(self._on_clicked)
+
+    def _on_clicked(self, index: QtCore.QModelIndex) -> None:
+        """A click on the Status cell of a row with more to say opens the whole text in a dialog."""
+        row = self.row_model.item(index.row())
+        if index.column() == STATUS and row.more:
+            self.show_more(row)
+
+    def show_more(self, row) -> None:
+        """The row's long text (FileRow.more) in a read-only dialog, which scrolls."""
+        bar = NoticeBar(row.label, parent=self)   # hidden: only its details dialog is used
+        bar.details = row.more
+        bar.show_details()
+        self.more_dialog = bar.details_dialog
 
     def row_menu(self, key: str) -> QtWidgets.QMenu | None:
         """A row's right-click menu: its scene tools first (Add Foot Markers on the Markers row), then Open Folder for

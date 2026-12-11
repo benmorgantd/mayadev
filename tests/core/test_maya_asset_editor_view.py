@@ -511,6 +511,31 @@ class EditorView(unittest.TestCase):
         self.assertFalse(blocked.isEnabled())
         self.assertEqual(blocked.toolTip(), "The asset has no look.")
 
+    def test_a_long_status_is_an_info_icon_that_opens_a_dialog(self):
+        import dataclasses
+        from PySide6 import QtWidgets
+        window = self.window()
+        plain =row("model", "Model", "skeleton", "default")
+        poses = dataclasses.replace(row("poses", "Poses", None, None), summary="No pose solvers in the scene, 1 pose file",
+                                    more="Make the solver first.\n\n1. Open Pose Solvers.")
+        window.files_table.set_rows([plain, poses])
+        table = window.files_table
+        model = table.row_model
+        delegate = table.itemDelegateForColumn(2)
+        option = QtWidgets.QStyleOptionViewItem()
+        delegate.initStyleOption(option, model.index(1, 2))
+        self.assertFalse(option.icon.isNull())
+        plain_option = QtWidgets.QStyleOptionViewItem()
+        delegate.initStyleOption(plain_option, model.index(0, 2))
+        self.assertTrue(plain_option.icon.isNull())
+        self.assertEqual(model.data(model.index(1, 2)), "No pose solvers in the scene, 1 pose file")
+        table.clicked.emit(model.index(0, 2))
+        self.assertIsNone(table.more_dialog)
+        table.clicked.emit(model.index(1, 0))
+        self.assertIsNone(table.more_dialog)
+        table.clicked.emit(model.index(1, 2))
+        self.assertIn("Open Pose Solvers", table.more_dialog.findChild(QtWidgets.QPlainTextEdit).toPlainText())
+
     def test_the_import_textures_menu_item_asks_the_files_model_and_says_where_it_went(self):
         import dataclasses
         window = self.window()

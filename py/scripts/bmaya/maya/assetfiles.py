@@ -79,6 +79,7 @@ class FileRow:
     summary: str = ""   # a row that is several files says how they stand here, instead of the file's date (Poses)
     problem: bool = False   # the summary is shown as a problem
     detail: str = ""   # the row's tool tip, one line per file, in place of its path
+    more: str = ""   # a long explanation: the Status cell shows an info icon, and a click opens this text in a dialog
 
 
 @dataclasses.dataclass(frozen=True)
@@ -132,6 +133,11 @@ class FileAction:
     def status(self, model: AssetFilesModel) -> tuple[str, bool, str]:
         """(summary, problem, detail) for a row that is several files. ("", False, "") shows the file's own state."""
         return "", False, ""
+
+    def more(self, model: AssetFilesModel) -> str:
+        """A long explanation of the row's status ("" for none), kept out of the cell: the row shows an info icon that
+        opens it in a dialog."""
+        return ""
 
     def tools(self, model: AssetFilesModel) -> tuple[RowTool, ...]:
         """The row's scene tools, each with why it can't run now. A subclass that has some overrides run_tool too."""
@@ -434,9 +440,22 @@ class PosesAction(FileAction):
             count = len(bmaya.core.asset.posefiles.poses_folder_files(model.asset.path(self.key)))
             if count:
                 files = f"{count} pose file" + ("" if count == 1 else "s")
-                return (f"no pose solvers in the scene, {files} in the folder: make the solver first (Open Pose Solvers, "
-                        "Tools > Create Solvers from File with the .rigsolver.json beside the poses), then Load Poses"), False, report.detail
+                return f"No pose solvers in the scene, {files}", False, report.detail
         return report.summary, report.has_problem, report.detail
+
+    def more(self, model):
+        report = model.pose_report
+        if model.context.rig is None or report is None or report.files:
+            return ""
+        if not bmaya.core.asset.posefiles.poses_folder_files(model.asset.path(self.key)):
+            return ""
+        return ("The scene has no pose solver, and the poses folder has pose files.\n\n"
+                "A pose file holds poses, not the solver they belong to, and solvers made in the Pose Solvers editor live "
+                "in the scene only. Make the solver first, then load the poses:\n\n"
+                "1. Open Pose Solvers (this row's right-click menu).\n"
+                "2. Tools > Create Solvers from File, and pick the .rigsolver.json that sits beside the poses (written "
+                "every time poses are saved), or use New Solver.\n"
+                "3. Load Poses here, or Tools > Load Poses From... in the editor.")
 
     def tools(self, model):
         blocked = model.rig_blocked()
@@ -683,7 +702,7 @@ class AssetFilesModel:
             opens_folder=action.opens_folder, imports_images=action.imports_images, open_blocked=action.open_blocked(self) if action.opens_folder else "",
             file_count=len(action.list_files(self)) if action.opens_folder and os.path.isdir(os.path.dirname(path)) else None,
             note=action.note(self) if action.opens_folder and has_owner else "", tools=action.tools(self),
-            summary=summary, problem=problem, detail=detail)
+            summary=summary, problem=problem, detail=detail, more=action.more(self) if has_owner else "")
 
     # ---- commands --------------------------------------------------------------------------
 
