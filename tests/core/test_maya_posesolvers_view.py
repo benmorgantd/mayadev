@@ -333,7 +333,7 @@ class NewSolverTest(unittest.TestCase):
         self.assertEqual([dialog.source_combo.itemText(i) for i in range(dialog.source_combo.count())], list(CHOICES_SOCKETS))
         self.assertEqual([dialog.target_combo.itemText(i) for i in range(dialog.target_combo.count())], 
                          sorted(self.commands.plugs))   # only the plugs that have a control, none taken on an empty rig
-        self.assertFalse(dialog.taken_label.isVisibleTo(dialog))
+        self.assertFalse(dialog.notice.isVisibleTo(dialog))
         self.assertTrue(dialog.space_combo.isEnabled())
 
     def test_the_dialog_opens_no_smaller_than_its_rows_need(self):
@@ -501,9 +501,10 @@ class EditSolverTest(unittest.TestCase):
         self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["spine_00_M_MOD.end"]}   # the space counts as a driver
         dialog = self.dialog()
         self.assertNotIn("deltoidHelper_00_L_MOD.start", self.items(dialog.target_combo))
-        self.assertTrue(dialog.blocked_label.isVisibleTo(dialog))
-        self.assertIn("deltoidHelper_00_L_MOD.start", dialog.blocked_label.text())
-        self.assertIn("dependency cycle", dialog.blocked_label.text())
+        self.assertTrue(dialog.notice.isVisibleTo(dialog))
+        self.assertIn("deltoidHelper_00_L_MOD.start", dialog.notice.details)
+        self.assertIn("dependency cycle", dialog.notice.details)
+        self.assertNotIn("deltoidHelper_00_L_MOD.start", dialog.notice.label.text())   # the line is a summary: the ids are in the details
 
     def test_removing_the_driver_lets_the_target_back_in(self):
         self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["spine_00_M_MOD.end"]}
@@ -511,13 +512,13 @@ class EditSolverTest(unittest.TestCase):
         dialog.driver_list.setCurrentRow(0)
         dialog.remove_driver_button.click()
         self.assertIn("deltoidHelper_00_L_MOD.start", self.items(dialog.target_combo))
-        self.assertFalse(dialog.blocked_label.isVisibleTo(dialog))
+        self.assertNotIn("dependency cycle", dialog.notice.details)   # what another solver has is still listed, the cycle is not
 
     def test_the_driver_picker_leaves_out_what_a_target_would_make_a_cycle_with(self):
         self.commands.downstream = {"deltoid_00_L_MOD.start": ["spine_00_M_MOD.end"]}
         dialog = self.dialog()
         self.assertNotIn("spine_00_M_MOD.end", self.items(dialog.source_combo))
-        self.assertIn("spine_00_M_MOD.end", dialog.blocked_label.text())
+        self.assertIn("spine_00_M_MOD.end", dialog.notice.details)
 
     def test_a_refusal_stays_in_the_dialog(self):
         self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["armFk_00_L_MOD.start"]}
@@ -543,7 +544,27 @@ class EditSolverTest(unittest.TestCase):
         dialog.source_combo.setCurrentText("armFk_00_L_MOD.start")
         dialog.add_driver_button.click()
         self.assertNotIn("deltoidHelper_00_L_MOD.start", self.items(dialog.target_combo))
-        self.assertIn("deltoidHelper_00_L_MOD.start", dialog.blocked_label.text())
+        self.assertIn("deltoidHelper_00_L_MOD.start", dialog.notice.details)
+
+    def test_a_long_left_out_list_stays_one_line_and_opens_in_a_dialog(self):
+        # The text used to be a wrapped label under the lists: dozens of lines took over the dialog and pushed the rows out of view.
+        self.commands.downstream = {plug: ["spine_00_M_MOD.end"] for plug in self.commands.plugs}
+        dialog = self.dialog()
+        dialog.show()
+        self.addCleanup(dialog.close)
+        _APP.processEvents()
+        bar = dialog.notice
+        self.assertTrue(bar.isVisibleTo(dialog))
+        self.assertFalse(bar.label.wordWrap())
+        self.assertLess(bar.height(), 60)
+        self.assertLess(dialog.height(), 900)
+        self.assertIsNone(bar.details_dialog)
+        bar.button.click()   # the icon opens the whole text
+        self.assertIsNotNone(bar.details_dialog)
+        text = bar.details_dialog.findChild(QtWidgets.QPlainTextEdit)
+        self.assertTrue(text.isReadOnly())
+        self.assertEqual(text.toPlainText(), bar.details)
+        self.addCleanup(bar.details_dialog.close)
 
     def test_the_actions_follow_the_selection(self):
         self.assertTrue(self.window.edit_solver_action.isEnabled())
@@ -611,8 +632,8 @@ class Round3(WindowTest):
         offered = [dialog.target_combo.itemText(i) for i in range(dialog.target_combo.count())]
         self.assertNotIn("deltoid_00_L_MOD.start", offered)
         self.assertIn("deltoidHelper_00_L_MOD.start", offered)
-        self.assertIn("deltoid_00_L_MOD.start (", dialog.taken_label.text())
-        self.assertFalse(dialog.taken_label.isHidden())
+        self.assertIn("deltoid_00_L_MOD.start (", dialog.notice.details)
+        self.assertFalse(dialog.notice.isHidden())
 
     def test_the_driver_picker_hides_a_driver_that_would_make_a_cycle(self):
         self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["spine_00_M_MOD.end"]}

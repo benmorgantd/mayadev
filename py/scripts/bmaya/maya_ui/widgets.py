@@ -35,6 +35,55 @@ def menu_action(menu: QtWidgets.QMenu, text: str) -> QtGui.QAction:
     return action
 
 
+class NoticeBar(QtWidgets.QWidget):
+    """A one-line note with an icon, for text that can be long: the line is a short summary, the icon opens the whole text in
+    a dialog (read-only, scrolls). The bar never grows with the text, so a long list cannot push the rest of a window out of
+    view. It is hidden while there is no text. `kind` is "info" (a blue circle with an i, for what was left out or done for the
+    user) or "warning" (a yellow triangle, for something that may need their attention)."""
+
+    def __init__(self, title: str, kind: str = "info", parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.title = title
+        self.details = ""
+        self.details_dialog: QtWidgets.QDialog | None = None
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.button = QtWidgets.QToolButton()
+        self.button.setAutoRaise(True)
+        self.button.setIcon(theme.sized_icon(kind, 18))
+        self.button.setIconSize(QtCore.QSize(18, 18))
+        self.button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.button.clicked.connect(self.show_details)
+        self.label = QtWidgets.QLabel()
+        self.label.setProperty("muted", True)
+        self.label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)   # one line, whatever it says
+        layout.addWidget(self.button)
+        layout.addWidget(self.label, 1)
+        self.setVisible(False)
+
+    def set_notice(self, summary: str, details: str) -> None:
+        """The summary line and the full text. Empty details hide the bar."""
+        self.details = details
+        self.label.setText(summary)
+        self.button.setToolTip(f"{summary}\nClick for details.")
+        self.setVisible(bool(details))
+
+    def show_details(self) -> None:
+        dialog = QtWidgets.QDialog(self.window())
+        dialog.setWindowTitle(self.title)
+        theme.apply(dialog)
+        dialog.resize(560, 360)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        text = QtWidgets.QPlainTextEdit(self.details)
+        text.setReadOnly(True)
+        layout.addWidget(text, 1)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        self.details_dialog = dialog   # kept for the caller to inspect, and so the dialog is not collected while it shows
+        dialog.open()
+
+
 class FlowBox(QtWidgets.QWidget):
     """A row of widgets that wraps onto more rows when the window is narrow, so a button keeps its own size hint instead
     of being squeezed. Its minimum width is its widest child. It is a plain widget that places its children itself, with no

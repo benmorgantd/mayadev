@@ -14,7 +14,7 @@ import bmaya.core.asset.posefiles
 import bmaya.core.log
 import bmaya.core.posesolvers
 import bmaya.core.prompts
-from bmaya.maya_ui import filtercombo, helpmenu, host, theme
+from bmaya.maya_ui import filtercombo, helpmenu, host, theme, widgets
 
 OBJECT_NAME = "bmayaPoseSolvers"
 POLL_MS = 400   # the weight bars move at about 2.5 fps: enough to read a weight, and one getRigPoseSolver per solver each tick
@@ -124,19 +124,10 @@ class NewSolverDialog(QtWidgets.QDialog):
         row.addWidget(self.add_target_button)
         row.addWidget(self.remove_target_button)
         layout.addLayout(row)
-        self.taken_label = QtWidgets.QLabel()   # the plugs a solver has already: left out of the picker
-        self.taken_label.setWordWrap(True)
-        self.taken_label.setProperty("muted", True)
-        taken = self.choices.taken_plugs
-        self.taken_label.setText("Already corrected by a solver (not offered): " + ", ".join(
-            f"{plug} ({bmaya.core.posesolvers.split_node(solver)[1]})" for plug, solver in taken.items()) if taken else "")
-        self.taken_label.setVisible(bool(taken))
-        layout.addWidget(self.taken_label)
-        self.blocked_label = QtWidgets.QLabel()   # what the pickers left out because it would make a dependency cycle, and why
-        self.blocked_label.setWordWrap(True)
-        self.blocked_label.setProperty("muted", True)
-        self.blocked_label.setVisible(False)
-        layout.addWidget(self.blocked_label)
+        # What the pickers leave out (plugs a solver has already, and what would make a dependency cycle, with the reason for each) is
+        # long on a big rig: one line and an icon here, the full text in a dialog, so it never pushes the dialog's rows out of view.
+        self.notice = widgets.NoticeBar("Left out of the lists")
+        layout.addWidget(self.notice)
 
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
@@ -253,10 +244,19 @@ class NewSolverDialog(QtWidgets.QDialog):
         self._show_left_out()
 
     def _show_left_out(self) -> None:
-        lines = [f"{driver}: {reason}" for driver, reason in getattr(self, "_blocked_drivers", {}).items()]
-        lines += [f"{target}: {reason}" for target, reason in getattr(self, "_blocked_targets", {}).items()]
-        self.blocked_label.setText("Left out of the lists (would make a dependency cycle):\n" + "\n".join(lines) if lines else "")
-        self.blocked_label.setVisible(bool(lines))
+        taken = self.choices.taken_plugs
+        cycle = [f"{driver}: {reason}" for driver, reason in getattr(self, "_blocked_drivers", {}).items()]
+        cycle += [f"{target}: {reason}" for target, reason in getattr(self, "_blocked_targets", {}).items()]
+        sections = []
+        counts = []
+        if taken:
+            sections.append("Already corrected by a solver (a plug has one solver at most):\n" + "\n".join(
+                f"{plug} ({bmaya.core.posesolvers.split_node(solver)[1]})" for plug, solver in taken.items()))
+            counts.append(f"{len(taken)} already have a solver")
+        if cycle:
+            sections.append("Left out because they would make a dependency cycle:\n" + "\n".join(cycle))
+            counts.append(f"{len(cycle)} would make a dependency cycle")
+        self.notice.set_notice(f"Left out of the lists: {', '.join(counts)}." if counts else "", "\n\n".join(sections))
 
     def _append_driver(self, spec: bmaya.core.posesolvers.DriverSpec) -> None:
         self.drivers.append(spec)

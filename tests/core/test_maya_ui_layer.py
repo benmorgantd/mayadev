@@ -401,7 +401,7 @@ class ThemeTest(MayaUiTest):
         import bmaya.maya_ui.theme as theme
         for name in ("chevron_down", "chevron_right", "chevron_up", "check", "dot", "plus", "minus", "mirror",
                      "rotate", "scale", "translate", "key", "pose", "module",
-                     "save", "load", "folder"):
+                     "save", "load", "folder", "info", "warning"):
             image = theme.icon(name).pixmap(16, 16).toImage()
             opaque = [image.pixelColor(x, y).alpha() for x in range(16) for y in range(16)]
             self.assertTrue(any(opaque), name)

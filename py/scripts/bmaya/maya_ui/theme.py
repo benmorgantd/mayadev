@@ -608,6 +608,30 @@ def _dot(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
     painter.drawEllipse(QtCore.QPointF(size / 2, size / 2), size * 0.22, size * 0.22)
 
 
+def _filled_dot(painter: QtGui.QPainter, size: int, color: QtGui.QColor, x: float, y: float, radius: float) -> None:
+    """A small solid dot at (x, y) of the 16 grid, then the pen back (the shapes above stroke with it)."""
+    pen = painter.pen()
+    painter.setPen(QtCore.Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    painter.drawEllipse(QtCore.QPointF(x * size / 16, y * size / 16), radius * size / 16, radius * size / 16)
+    painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+    painter.setPen(pen)
+
+
+def _info(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """A circle with an i: the dot above a short stem."""
+    k = size / 16
+    painter.drawEllipse(QtCore.QRectF(2 * k, 2 * k, 12 * k, 12 * k))
+    _strokes(((8, 7.3), (8, 11.3)))(painter, size, color)
+    _filled_dot(painter, size, color, 8, 5, 0.95)
+
+
+def _warning(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """A triangle with an exclamation mark: the stem above a dot."""
+    _strokes(((8, 2.5), (14.2, 13.2), (1.8, 13.2), (8, 2.5)), ((8, 6.3), (8, 9.5)))(painter, size, color)
+    _filled_dot(painter, size, color, 8, 11.3, 0.95)
+
+
 # icon name -> (colour field of the palette, painter function). The shapes are in a 16 x 16 grid.
 _ICONS = {
     "chevron_down": ("text", _polyline((3.5, 6), (8, 10.5), (12.5, 6))),
@@ -652,6 +676,9 @@ _ICONS = {
     "pencil": ("text", _strokes(((3, 13), (3.5, 10), (11, 2.5), (13.5, 5), (6, 12.5), (3, 13)), ((9, 4.5), (11.5, 7)))),
     # a folder with its tab
     "folder": ("text", _strokes(((2, 4.5), (6.5, 4.5), (8, 6.5), (14, 6.5), (14, 13), (2, 13), (2, 4.5)))),
+    # a note's icons, in the accent and warning colours: a circle with an i, and a triangle with an exclamation mark
+    "info": ("accent_hover", _info),
+    "warning": ("warning", _warning),
 }
 
 
@@ -672,7 +699,8 @@ def icon_folder(palette: Palette = DARK) -> pathlib.Path:
 def icon(name: str, palette: Palette = DARK) -> QtGui.QIcon:
     """A theme icon for widgets that set one in code (button.setIcon(theme.icon("key"))). The names are the keys of
     _ICONS: chevron_down, chevron_right, chevron_up, check, dot (the last two are white, for the accent colour), and,
-    in the text colour, plus, minus, mirror, rotate, scale, translate, key, pose, module, save, load, eye, target, pencil and folder."""
+    in the text colour, plus, minus, mirror, rotate, scale, translate, key, pose, module, save, load, eye, target, pencil and folder,
+    and two coloured ones for a note: info (the accent, a circle with an i) and warning (a triangle with an exclamation mark)."""
     return QtGui.QIcon(str(icon_folder(palette) / f"{name}.png"))
 
 
