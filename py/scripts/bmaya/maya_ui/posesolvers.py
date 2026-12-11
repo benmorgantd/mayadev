@@ -68,6 +68,7 @@ class NewSolverDialog(QtWidgets.QDialog):
         theme.apply(self)
         self.setWindowTitle("New Pose Solver")
         self.setMinimumWidth(460)
+        self.resize(520, 520)
         self.session = session
         namespace = session.create_namespace()
         self.choices = session.choices(namespace)
@@ -87,8 +88,8 @@ class NewSolverDialog(QtWidgets.QDialog):
 
         layout.addWidget(QtWidgets.QLabel("Drivers"))
         self.driver_list = QtWidgets.QListWidget()
-        self.driver_list.setMaximumHeight(90)
-        layout.addWidget(self.driver_list)
+        self.driver_list.setMinimumHeight(90)
+        layout.addWidget(self.driver_list, 1)   # takes the extra height when the dialog is made taller
         row = QtWidgets.QHBoxLayout()
         self.source_combo = self._combo("A control or a bind joint (socket) such as armFk_00_L_MOD.start (matrix), or a control channel such as "
                                         "armFk_00_L_CTRL.rotateZ (float). Type to filter.")
@@ -105,8 +106,8 @@ class NewSolverDialog(QtWidgets.QDialog):
 
         layout.addWidget(QtWidgets.QLabel("Targets"))
         self.target_list = QtWidgets.QListWidget()
-        self.target_list.setMaximumHeight(90)
-        layout.addWidget(self.target_list)
+        self.target_list.setMinimumHeight(90)
+        layout.addWidget(self.target_list, 1)   # takes the extra height when the dialog is made taller
         row = QtWidgets.QHBoxLayout()
         self.target_combo = self._combo("A child plug that has a control and gets a fixup, such as deltoidHelper_00_L_MOD.start. A plug has one solver at most. Type to filter.")
         self.add_target_button = _button("Add target", "plus", "Add this child plug to the solver.")
