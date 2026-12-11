@@ -335,6 +335,8 @@ Authoring and files for the RBF pose solvers (RigModules [`pose-solver.md`](../.
 | Save Solver Poses... / Load Solver Poses... | `cmds.saveRigSolverPoses` and `loadRigSolverPoses`, with a file dialog for a `*.rigposes.json`. A load whose ids differ from the solver's warns |
 | Print Pose Solver | `cmds.getRigPoseSolver`: drivers, targets, status and live weights, to the log |
 | Print Remap | `cmds.getRigRemap`: a `rigRemap`'s channels as the template's JSON, with the ramp as sculpted now |
+| Edit Solver... | `cmds.editRigPoseSolver` through prompts: pick the solver, then add or remove a target or a driver (only candidates that would not make a dependency cycle are offered). One undo step |
+| Delete Solver... | `cmds.deleteRigPoseSolver` after a confirmation: the solver, its fixups, ghosts and draw. One undo step |
 | Create Pose Solvers... | `cmds.createRigPoseSolvers` (through `create_pose_solvers`, which the editor's New solver shares) on the active rig from a JSON file: a template (its `poseSolvers` list, and its path for a relative `poseFile`) or a bare list |
 
 The [Pose Solvers editor](pose-solvers.md) is a separate window (RigModules menu, panels). Its Tools menu holds the same files, prints and Create from file as this submenu, acting on the solver selected in the window.

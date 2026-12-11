@@ -61,23 +61,30 @@ class NewSolverDialog(QtWidgets.QDialog):
     The pickers list the active rig's sockets, control channels and the child plugs that have a control and no solver yet
     (`getRigPoseSolverCandidates`), and are editable: an id the rig does not list can be typed, and Check or Create says what
     RigModules would refuse. Once a target is chosen, the matrix driver picker offers only the drivers that would not make a
-    dependency cycle with the targets."""
+    dependency cycle with the targets, and the target picker leaves out the plugs the drivers (and their spaces) already depend on;
+    a muted line says which were left out and why.
 
-    def __init__(self, session: bmaya.core.posesolvers.PoseSolverSession, parent: QtWidgets.QWidget | None = None) -> None:
+    With `solver` (the selected solver's SolverInfo) it edits that solver instead: the name and mode are fixed, the lists start as the
+    solver's, its own targets are free to keep, and values() is what PoseSolverSession.edit_solver takes."""
+
+    def __init__(self, session: bmaya.core.posesolvers.PoseSolverSession, parent: QtWidgets.QWidget | None = None,
+                 solver: bmaya.core.posesolvers.SolverInfo | None = None) -> None:
         super().__init__(parent)
         theme.apply(self)
-        self.setWindowTitle("New Pose Solver")
+        self.editing = solver is not None
+        self.setWindowTitle(f"Edit Pose Solver: {solver.name}" if solver else "New Pose Solver")
         self.setMinimumWidth(460)
         self.resize(520, 520)
         self.session = session
-        namespace = session.create_namespace()
-        self.choices = session.choices(namespace)
+        self.solver = solver
+        namespace = solver.namespace if solver else session.create_namespace()
+        self.choices = session.edit_choices() if solver else session.choices(namespace)
         self._name_edited = False
         self.drivers: list[bmaya.core.posesolvers.DriverSpec] = []
 
         layout = QtWidgets.QVBoxLayout(self)
         form = QtWidgets.QFormLayout()
-        self.name_edit = QtWidgets.QLineEdit(bmaya.core.posesolvers.default_solver_name(session.taken_names()))
+        self.name_edit = QtWidgets.QLineEdit(solver.name if solver else bmaya.core.posesolvers.default_solver_name(session.taken_names()))
         self.name_edit.setToolTip("<camelCaseName>_<##>_<L|R|M>_CON, such as shoulderFix_00_L_CON. It names the solver node and its template entry.")
         self.mode_combo = QtWidgets.QComboBox()
         self.mode_combo.addItems(list(bmaya.core.posesolvers.MODES))
@@ -124,6 +131,11 @@ class NewSolverDialog(QtWidgets.QDialog):
             f"{plug} ({bmaya.core.posesolvers.split_node(solver)[1]})" for plug, solver in taken.items()) if taken else "")
         self.taken_label.setVisible(bool(taken))
         layout.addWidget(self.taken_label)
+        self.blocked_label = QtWidgets.QLabel()   # what the pickers left out because it would make a dependency cycle, and why
+        self.blocked_label.setWordWrap(True)
+        self.blocked_label.setProperty("muted", True)
+        self.blocked_label.setVisible(False)
+        layout.addWidget(self.blocked_label)
 
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
@@ -135,12 +147,11 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
         self.check_button = self.buttons.addButton("Check", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
         self.check_button.setToolTip("Dry run: test the name, drivers and targets against this rig without making the solver.")
-        self.create_button = self.buttons.addButton("Create", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+        self.create_button = self.buttons.addButton("Apply" if solver else "Create", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
         self.create_button.setProperty("primary", True)
         layout.addWidget(self.buttons)
 
-        self.target_combo.addItems(self.choices.free_plugs if self.choices.targets else ())
-        self.target_combo.setCurrentIndex(-1)
+        self._refresh_targets()
         self.name_edit.textEdited.connect(self._on_name_edited)
         self.mode_combo.currentTextChanged.connect(self._on_mode)
         self.add_driver_button.clicked.connect(self.add_driver)
@@ -150,7 +161,20 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.check_button.clicked.connect(self.check)
         self.buttons.accepted.connect(self.try_accept)
         self.buttons.rejected.connect(self.reject)
+        if solver:
+            self.name_edit.setEnabled(False)
+            self.name_edit.setToolTip("An edit keeps the solver's name. To rename it, make a new solver.")
+            self.mode_combo.setCurrentText(solver.mode)
+            self.mode_combo.setEnabled(False)
+            self.mode_combo.setToolTip("An edit keeps the solver's mode. To change it, make a new solver.")
         self._on_mode(self.mode_combo.currentText())
+        for spec in solver.driver_specs if solver else ():
+            self._append_driver(spec)
+        for target in solver.targets if solver else ():
+            self.target_list.addItem(target)
+        if solver:
+            self._refresh_sources()
+            self._refresh_targets()
 
     @staticmethod
     def _combo(tip: str) -> filtercombo.FilterCombo:
@@ -186,30 +210,69 @@ class NewSolverDialog(QtWidgets.QDialog):
         with the targets chosen so far (matrix; all of them while there is no target)."""
         is_matrix = self.mode == bmaya.core.posesolvers.MATRIX
         items = self.choices.channels
+        blocked: dict[str, str] = {}
         if is_matrix:
-            allowed = self.session.driver_candidates(self.targets)
+            allowed = self.session.driver_candidates(self.targets, self.solver.namespace if self.solver else None)
             items = tuple(item for item in self.choices.sockets if allowed is None or item in allowed)
+            blocked = self.session.blocked_drivers(self.targets, self.solver.namespace if self.solver else None)
         self.source_combo.clear()
         self.source_combo.addItems(items)
         self.source_combo.setCurrentIndex(-1)
+        self._blocked_drivers = blocked
+        self._show_left_out()
+
+    def _refresh_targets(self) -> None:
+        """The target picker's list: the plugs that have a control, no other solver, and that none of the drivers (or their spaces) depend
+        on. What the drivers rule out is kept for the muted line."""
+        self._blocked_targets: dict[str, str] = {}
+        namespace = self.solver.namespace if self.solver else self.session.create_namespace()
+        offered: tuple[str, ...] = ()
+        if namespace is not None and self.choices.targets:
+            try:
+                found, _ = self.session.candidates(namespace, drivers=[driver.source for driver in self.drivers],
+                                                   spaces=[driver.space for driver in self.drivers if driver.space],
+                                                   solver=self.solver.node if self.solver else "",
+                                                   mode=bmaya.core.posesolvers.FLOAT if self.mode == bmaya.core.posesolvers.FLOAT else "")
+            except RuntimeError:
+                found = self.choices.targets
+            offered = tuple(target.id for target in found if not target.solver and not target.loops_with)
+            self._blocked_targets = {target.id: target.reason for target in found if not target.solver and target.loops_with}
+        typed = self.target_combo.currentText()   # an id typed and not added yet survives the list changing
+        self.target_combo.clear()
+        self.target_combo.addItems(offered)
+        self.target_combo.setCurrentIndex(-1)
+        self.target_combo.setEditText(typed)
+        self._show_left_out()
+
+    def _show_left_out(self) -> None:
+        lines = [f"{driver}: {reason}" for driver, reason in getattr(self, "_blocked_drivers", {}).items()]
+        lines += [f"{target}: {reason}" for target, reason in getattr(self, "_blocked_targets", {}).items()]
+        self.blocked_label.setText("Left out of the lists (would make a dependency cycle):\n" + "\n".join(lines) if lines else "")
+        self.blocked_label.setVisible(bool(lines))
+
+    def _append_driver(self, spec: bmaya.core.posesolvers.DriverSpec) -> None:
+        self.drivers.append(spec)
+        text = f"{spec.source}   (relative to {spec.space})" if spec.space else spec.source
+        self.driver_list.addItem(f"{text}   (weight {spec.weight:g})" if spec.weight != 1.0 else text)
 
     def add_driver(self) -> None:
         source = self.source_combo.currentText().strip()
         space = self.space_combo.currentText().strip() if self.space_combo.isEnabled() else ""
         if not source:
             return
-        self.drivers.append(bmaya.core.posesolvers.DriverSpec(source, space))
-        self.driver_list.addItem(f"{source}   (relative to {space})" if space else source)
+        self._append_driver(bmaya.core.posesolvers.DriverSpec(source, space))
         self.source_combo.setCurrentIndex(-1)
         self.source_combo.clearEditText()
         self.space_combo.setCurrentIndex(-1)
         self.space_combo.clearEditText()
+        self._refresh_targets()
 
     def remove_driver(self) -> None:
         row = self.driver_list.currentRow()
         if row >= 0:
             del self.drivers[row]
             self.driver_list.takeItem(row)
+            self._refresh_targets()
 
     def add_target(self) -> None:
         target = self.target_combo.currentText().strip()
@@ -219,7 +282,7 @@ class NewSolverDialog(QtWidgets.QDialog):
         self._refresh_sources()
         self.target_combo.setCurrentIndex(-1)
         self.target_combo.clearEditText()
-        if not self._name_edited and self.target_list.count() == 1:
+        if not self.editing and not self._name_edited and self.target_list.count() == 1:
             self.name_edit.setText(bmaya.core.posesolvers.suggest_solver_name(target, self.session.taken_names()))
 
     def remove_target(self) -> None:
@@ -229,14 +292,16 @@ class NewSolverDialog(QtWidgets.QDialog):
             self._refresh_sources()
 
     def values(self) -> dict:
-        """The arguments of PoseSolverSession.create_solver."""
+        """The arguments of PoseSolverSession.create_solver, or with a solver to edit, of edit_solver."""
+        if self.editing:
+            return {"drivers": list(self.drivers), "targets": self.targets}
         return {"name": self.name_edit.text(), "mode": self.mode, "drivers": list(self.drivers), "targets": self.targets}
 
     def check(self) -> bmaya.core.posesolvers.CheckReport:
-        """The dry run: shows what creating would refuse (in red) or note, and creates nothing. Does not close the dialog."""
+        """The dry run: shows what creating (or applying) would refuse (in red) or note, and changes nothing. Does not close the dialog."""
         self.add_driver()
         self.add_target()
-        report = self.session.check_entry(**self.values())
+        report = self.session.check_edit(**self.values()) if self.editing else self.session.check_entry(**self.values())
         self.error_label.setText("\n".join(report.errors))
         self.check_label.setText("\n".join(f"Note: {note}" for note in report.notes) if report.ok and report.notes
                                  else "No problems found." if report.ok else "")
@@ -246,8 +311,13 @@ class NewSolverDialog(QtWidgets.QDialog):
         """Closes with the choices when the session accepts them, else shows what is wrong and stays open."""
         self.add_driver()
         self.add_target()
+        report = self.session.check_edit(**self.values()) if self.editing else None
         try:
-            self.session.build_entry(**self.values())
+            if report is not None:
+                if not report.ok:
+                    raise bmaya.core.posesolvers.PoseSolverError("\n".join(report.errors))
+            else:
+                self.session.build_entry(**self.values())
         except RuntimeError as error:   # PoseSolverError is one
             self.error_label.setText(str(error))
             return
@@ -408,6 +478,10 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.solver_tree.itemSelectionChanged.connect(self._on_solver_selected)
         self.pose_tree.itemSelectionChanged.connect(self._on_poses_selected)
         self.pose_tree.itemDoubleClicked.connect(lambda *args: self._on_go())
+        self.solver_tree.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.solver_tree.customContextMenuRequested.connect(self._on_solver_menu)
+        self.pose_tree.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.pose_tree.customContextMenuRequested.connect(self._on_pose_menu)
         self.rename_shortcut = QtGui.QShortcut(QtGui.QKeySequence("F2"), self.pose_tree)
         self.rename_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
         self.rename_shortcut.activated.connect(self._on_rename)
@@ -435,6 +509,11 @@ class PoseSolversWindow(QtWidgets.QWidget):
         add = lambda text, callback, tip: helpmenu.add_action(self.tools_menu, text, callback, tip)
         self.select_controls_action = add("Select Target Controls", self._on_select_controls,
                                           "Select the controls of the selected solver's targets, to pose them before Capture.")
+        self.tools_menu.addSeparator()
+        self.edit_solver_action = add("Edit Solver Drivers and Targets...", self._on_edit_solver,
+                                      "Add or remove the selected solver's drivers and targets. The solver is rebuilt in place: poses for ids it keeps stay, a pose made with other drivers is listed to capture again. One undo step.")
+        self.delete_solver_action = add("Delete Solver...", self._on_delete_solver,
+                                        "Delete the selected solver with its fixups, ghosts and display, and put each corrected control back as it was. One undo step.")
         self.tools_menu.addSeparator()
         self.save_action = add("Save Poses...", self._on_save, "Write the selected solver's poses to a pose file (not undoable).")
         self.load_action = add("Load Poses...", self._on_load, "Replace the selected solver's poses with a pose file's.")
@@ -557,6 +636,8 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.check_solver_action.setEnabled(has_solver)
         self.select_controls_action.setEnabled(has_solver)
         self.settings_action.setEnabled(has_solver)
+        self.edit_solver_action.setEnabled(has_solver)
+        self.delete_solver_action.setEnabled(has_solver)
         self.mirror_solver_action.setEnabled(bool(has_solver and solver.poses and twin is not None))
         self.copy_poses_action.setEnabled(bool(has_solver and solver.poses))
         self.copy_entry_action.setEnabled(session.created is not None)
@@ -654,6 +735,59 @@ class PoseSolversWindow(QtWidgets.QWidget):
         created = self.run(self.session.create_solver, **dialog.values())
         if created:
             self.say(f"Created {created.node}. It is in this scene only: copy its template entry to keep it.")
+
+    def make_edit_solver_dialog(self) -> NewSolverDialog:
+        return NewSolverDialog(self.session, parent=self, solver=self.session.solver)
+
+    def _on_edit_solver(self) -> None:
+        """Opens the dialog on the selected solver (not blocking); accepting it rebuilds the solver with the new lists."""
+        if self.session.solver is None:
+            return
+        self.edit_dialog = self.make_edit_solver_dialog()
+        self.edit_dialog.accepted.connect(lambda: self.edit_solver_from(self.edit_dialog))
+        self.edit_dialog.open()
+
+    def edit_solver_from(self, dialog: NewSolverDialog) -> None:
+        result = self.run(self.session.edit_solver, **dialog.values())
+        if result is not None:
+            self.say(result.text)
+            if result.recapture:
+                bmaya.core.log.warning(f"{result.name}: capture again {', '.join(result.recapture)}: their drivers are not the ones they were made with.")
+
+    def _on_delete_solver(self) -> None:
+        solver = self.session.solver
+        if solver is None:
+            return
+        poses = f" and its {len(solver.poses)} pose(s)" if solver.poses else ""
+        if self.prompter.confirm("Delete Solver", f"Delete {solver.name}{poses}? Its targets go back to following their parents. "
+                                 "It stays in the rig template, so a rebuild brings it back. Undo brings it back here.", "Delete"):
+            names = self.run(self.session.delete_solver)
+            if names:
+                self.say(f"Deleted {solver.name}.")
+
+    def _on_solver_menu(self, position: QtCore.QPoint) -> None:
+        """Right click on the solver list: New, Edit and Delete, on the solver under the cursor."""
+        item = self.solver_tree.itemAt(position)
+        if item is not None:
+            self.solver_tree.setCurrentItem(item)
+        menu = QtWidgets.QMenu(self)
+        helpmenu.add_action(menu, "New Solver...", self._on_new, "Make a pose solver on this rig.").setEnabled(self.new_button.isEnabled())
+        has_solver = item is not None and self.session.solver is not None
+        helpmenu.add_action(menu, "Edit Drivers and Targets...", self._on_edit_solver, "Add or remove this solver's drivers and targets.").setEnabled(has_solver)
+        helpmenu.add_action(menu, "Delete Solver...", self._on_delete_solver, "Delete this solver and put its targets back.").setEnabled(has_solver)
+        menu.exec(self.solver_tree.viewport().mapToGlobal(position))
+
+    def _on_pose_menu(self, position: QtCore.QPoint) -> None:
+        """Right click on the pose list: the buttons below it, on the pose under the cursor."""
+        item = self.pose_tree.itemAt(position)
+        if item is not None and not item.isSelected():
+            self.pose_tree.setCurrentItem(item)
+        menu = QtWidgets.QMenu(self)
+        for button, callback in ((self.add_button, self._on_add), (self.combo_button, self._on_combo), (self.rename_button, self._on_rename),
+                                 (self.remove_button, self._on_remove), (self.mirror_button, self._on_mirror), (self.go_button, self._on_go),
+                                 (self.capture_button, self._on_capture)):
+            helpmenu.add_action(menu, button.text(), callback, button.toolTip()).setEnabled(button.isEnabled())
+        menu.exec(self.pose_tree.viewport().mapToGlobal(position))
 
     def _on_zero(self) -> None:
         count = self.run(self.session.zero)

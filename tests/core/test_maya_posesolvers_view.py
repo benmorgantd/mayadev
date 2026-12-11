@@ -423,6 +423,134 @@ class NewSolverTest(unittest.TestCase):
         self.assertFalse(self.window.note_row.isVisibleTo(self.window))
 
 
+class EditSolverTest(unittest.TestCase):
+    """The Edit Solver dialog (the New Solver dialog on an existing solver), Delete Solver, the actions that follow the selection and
+    the muted line about what the pickers leave out."""
+
+    NODE = "hero:armFix_00_L_CON"
+
+    def setUp(self):
+        import bmaya.core.posesolvers as posesolvers
+        import bmaya.core.prompts as prompts
+        import bmaya.maya_ui.posesolvers as view
+        from fake_posesolver_commands import FakeCommands
+        self.view, self.posesolvers = view, posesolvers
+        self.commands = FakeCommands()
+        self.solver = self.commands.add_solver(self.NODE, drivers=["armFk_00_L_MOD.start"], targets=["deltoid_00_L_MOD.start"])
+        self.solver.driver_specs = [{"source": "armFk_00_L_MOD.start", "space": "spine_00_M_MOD.end", "weight": 1.0}]
+        self.commands.add_solver("hero:other_00_L_CON", drivers=["armFk_00_L_MOD.start"], targets=["elbowHelper_00_L_MOD.start"])
+        choices = posesolvers.RigChoices(CHOICES_SOCKETS, (), CHOICES_CHANNELS)
+        self.session = posesolvers.PoseSolverSession(self.commands, active_namespace=lambda: "hero", rig_choices=lambda namespace: choices)
+        self.session.select_solver(self.NODE)
+        self.prompter = prompts.ScriptedPrompter()
+        self.window = view.PoseSolversWindow(self.session, prompter=self.prompter)
+        self.addCleanup(self.window.deleteLater)
+
+    def dialog(self):
+        dialog = self.window.make_edit_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        return dialog
+
+    @staticmethod
+    def items(combo):
+        return [combo.itemText(i) for i in range(combo.count())]
+
+    def test_the_dialog_starts_as_the_solver_with_its_name_and_mode_fixed(self):
+        dialog = self.dialog()
+        self.assertEqual(dialog.windowTitle(), "Edit Pose Solver: armFix_00_L_CON")
+        self.assertEqual(dialog.name_edit.text(), "armFix_00_L_CON")
+        self.assertFalse(dialog.name_edit.isEnabled())
+        self.assertFalse(dialog.mode_combo.isEnabled())
+        self.assertEqual(dialog.drivers, [self.posesolvers.DriverSpec("armFk_00_L_MOD.start", "spine_00_M_MOD.end")])
+        self.assertEqual(dialog.targets, ["deltoid_00_L_MOD.start"])
+        self.assertIn("relative to spine_00_M_MOD.end", dialog.driver_list.item(0).text())
+        self.assertEqual(dialog.create_button.text(), "Apply")
+
+    def test_another_solvers_target_is_not_offered_and_this_ones_is_free(self):
+        offered = self.items(self.dialog().target_combo)
+        self.assertNotIn("elbowHelper_00_L_MOD.start", offered)
+        self.assertIn("deltoidHelper_00_L_MOD.start", offered)
+
+    def test_values_are_what_edit_solver_takes_and_apply_sends_them(self):
+        dialog = self.dialog()
+        dialog.target_combo.setCurrentText("deltoidHelper_00_L_MOD.start")
+        dialog.add_target_button.click()
+        self.assertEqual(set(dialog.values()), {"drivers", "targets"})
+        dialog.create_button.click()
+        self.assertEqual(dialog.result(), 1)
+        self.window.edit_solver_from(dialog)
+        flags = self.commands.called("editRigPoseSolver")[0][1]
+        self.assertEqual(flags["target"], ["deltoid_00_L_MOD.start", "deltoidHelper_00_L_MOD.start"])
+        self.assertEqual(json.loads(flags["drivers"]), [{"source": "armFk_00_L_MOD.start", "space": "spine_00_M_MOD.end"}])
+        self.assertIn("Edited hero:armFix_00_L_CON", self.window.status_label.text())
+
+    def test_a_target_the_drivers_depend_on_is_left_out_and_the_muted_line_says_why(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["spine_00_M_MOD.end"]}   # the space counts as a driver
+        dialog = self.dialog()
+        self.assertNotIn("deltoidHelper_00_L_MOD.start", self.items(dialog.target_combo))
+        self.assertTrue(dialog.blocked_label.isVisibleTo(dialog))
+        self.assertIn("deltoidHelper_00_L_MOD.start", dialog.blocked_label.text())
+        self.assertIn("dependency cycle", dialog.blocked_label.text())
+
+    def test_removing_the_driver_lets_the_target_back_in(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["spine_00_M_MOD.end"]}
+        dialog = self.dialog()
+        dialog.driver_list.setCurrentRow(0)
+        dialog.remove_driver_button.click()
+        self.assertIn("deltoidHelper_00_L_MOD.start", self.items(dialog.target_combo))
+        self.assertFalse(dialog.blocked_label.isVisibleTo(dialog))
+
+    def test_the_driver_picker_leaves_out_what_a_target_would_make_a_cycle_with(self):
+        self.commands.downstream = {"deltoid_00_L_MOD.start": ["spine_00_M_MOD.end"]}
+        dialog = self.dialog()
+        self.assertNotIn("spine_00_M_MOD.end", self.items(dialog.source_combo))
+        self.assertIn("spine_00_M_MOD.end", dialog.blocked_label.text())
+
+    def test_a_refusal_stays_in_the_dialog(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["armFk_00_L_MOD.start"]}
+        dialog = self.dialog()
+        dialog.target_combo.setCurrentText("deltoidHelper_00_L_MOD.start")   # typed: the picker no longer offers it
+        dialog.create_button.click()
+        self.assertEqual(dialog.result(), 0)
+        self.assertIn("dependency cycle", dialog.error_label.text())
+        self.assertEqual(self.commands.called("editRigPoseSolver"), [])
+
+    def test_check_changes_nothing_and_says_what_is_wrong(self):
+        dialog = self.dialog()
+        dialog.target_combo.setCurrentText("elbowHelper_00_L_MOD.start")
+        self.assertFalse(dialog.check().ok)
+        self.assertIn("another solver", dialog.error_label.text())
+        self.assertEqual(self.commands.called("editRigPoseSolver"), [])
+
+    def test_the_new_solver_dialog_also_leaves_out_what_the_drivers_depend_on(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["armFk_00_L_MOD.start"]}
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        self.assertIn("deltoidHelper_00_L_MOD.start", self.items(dialog.target_combo))
+        dialog.source_combo.setCurrentText("armFk_00_L_MOD.start")
+        dialog.add_driver_button.click()
+        self.assertNotIn("deltoidHelper_00_L_MOD.start", self.items(dialog.target_combo))
+        self.assertIn("deltoidHelper_00_L_MOD.start", dialog.blocked_label.text())
+
+    def test_the_actions_follow_the_selection(self):
+        self.assertTrue(self.window.edit_solver_action.isEnabled())
+        self.assertTrue(self.window.delete_solver_action.isEnabled())
+        self.session.solver = None
+        self.window.reload_selection()
+        self.assertFalse(self.window.edit_solver_action.isEnabled())
+        self.assertFalse(self.window.delete_solver_action.isEnabled())
+
+    def test_delete_asks_first(self):
+        self.prompter.__init__([False])
+        self.window._on_delete_solver()
+        self.assertEqual(self.commands.called("deleteRigPoseSolver"), [])
+        self.prompter.__init__([True])
+        self.window._on_delete_solver()
+        self.assertEqual(self.commands.called("deleteRigPoseSolver")[0][0], (self.NODE,))
+        self.assertIn("Deleted armFix_00_L_CON", self.window.status_label.text())
+        self.assertEqual(self.session.solver.node, "hero:other_00_L_CON")
+
+
 class Round3(WindowTest):
     """The dry-run Check, Mirror All and Copy Poses, and the kernel and radius dialog."""
 
@@ -563,7 +691,7 @@ class Round2(WindowTest):
         titles = [action.text() for action in self.window.menu_bar.actions()]
         self.assertEqual(titles, ["Tools", "Help"])
         tools = [action.text() for action in self.window.tools_menu.actions() if not action.isSeparator()]
-        self.assertEqual(tools, ["Select Target Controls", "Save Poses...", "Load Poses...", "Mirror All Poses to Twin", "Copy Poses to Solver...", "Solver Settings...",
+        self.assertEqual(tools, ["Select Target Controls", "Edit Solver Drivers and Targets...", "Delete Solver...", "Save Poses...", "Load Poses...", "Mirror All Poses to Twin", "Copy Poses to Solver...", "Solver Settings...",
                                 "Copy Template Entry", "Create Solvers from File...", "Check Solver", "Print Solver", "Print Remap"])
         helps = self.window.help_menu.actions()
         self.assertEqual(helps[0].text(), "Pose Solvers editor")

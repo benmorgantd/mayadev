@@ -255,5 +255,70 @@ class RigChoices(unittest.TestCase):
             self.assertEqual(glue.read_rig_choices("hero"), core.RigChoices())
 
 
+class DeleteAndEditTools(unittest.TestCase):
+    """delete_solver_interactive and edit_solver_interactive: the confirmation, the choices offered, and the command each sends."""
+
+    NODE = "hero:armFix_00_L_CON"
+
+    def setUp(self):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import fake_posesolver_commands
+        import bmaya.core.posesolvers
+        self.core = bmaya.core.posesolvers
+        self.commands = fake_posesolver_commands.FakeCommands()
+        self.commands.add_solver(self.NODE, drivers=["armFk_00_L_MOD.start"], targets=["deltoid_00_L_MOD.start"])
+        self.session = bmaya.core.posesolvers.PoseSolverSession(self.commands, active_namespace=lambda: "hero",
+                                                                rig_choices=lambda namespace: bmaya.core.posesolvers.RigChoices(
+                                                                    sockets=("armFk_00_L_MOD.start", "spine_00_M_MOD.end", "spine_00_M_MOD.spine_00_M")))
+        for patcher in (mock.patch.object(tools, "pick_solver", return_value=self.NODE), mock.patch.object(tools, "cmds", self.commands)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def prompter(self, *answers):
+        return bmaya.core.prompts.ScriptedPrompter(answers)
+
+    def test_delete_asks_first_and_then_deletes(self):
+        prompter = self.prompter(True)
+        self.assertEqual(tools.delete_solver_interactive(prompter), [self.NODE])
+        self.assertEqual(prompter.asked[0].kind, "confirm")
+        self.assertEqual(self.commands.called("deleteRigPoseSolver")[0][0], (self.NODE,))
+
+    def test_declining_the_confirmation_deletes_nothing(self):
+        self.assertIsNone(tools.delete_solver_interactive(self.prompter(False)))
+        self.assertEqual(self.commands.called("deleteRigPoseSolver"), [])
+
+    def test_adding_a_target_offers_the_free_plugs_and_sends_the_edit(self):
+        prompter = self.prompter(tools.ADD_TARGET, "deltoidHelper_00_L_MOD.start")
+        result = tools.edit_solver_interactive(prompter, self.session)
+        self.assertEqual(prompter.asked[0].options, tools.EDIT_ACTIONS)
+        self.assertNotIn("deltoid_00_L_MOD.start", prompter.asked[1].options)   # it is already a target
+        self.assertEqual(self.commands.called("editRigPoseSolver")[0][1]["target"], ["deltoid_00_L_MOD.start", "deltoidHelper_00_L_MOD.start"])
+        self.assertEqual(result.name, self.NODE)
+
+    def test_a_target_a_driver_depends_on_is_not_offered(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["armFk_00_L_MOD.start"]}
+        prompter = self.prompter(tools.ADD_TARGET, "elbowHelper_00_L_MOD.start")
+        tools.edit_solver_interactive(prompter, self.session)
+        self.assertNotIn("deltoidHelper_00_L_MOD.start", prompter.asked[1].options)
+
+    def test_adding_a_driver_offers_the_sockets_that_make_no_cycle(self):
+        self.commands.downstream = {"deltoid_00_L_MOD.start": ["spine_00_M_MOD.end"]}
+        prompter = self.prompter(tools.ADD_DRIVER, "spine_00_M_MOD.spine_00_M")
+        tools.edit_solver_interactive(prompter, self.session)
+        self.assertEqual(prompter.asked[1].options, ("spine_00_M_MOD.spine_00_M",))   # the driver it has, and the blocked one, are left out
+        sent = json.loads(self.commands.called("editRigPoseSolver")[0][1]["drivers"])
+        self.assertEqual([driver["source"] for driver in sent], ["armFk_00_L_MOD.start", "spine_00_M_MOD.spine_00_M"])
+
+    def test_removing_the_only_driver_is_refused_before_the_command(self):
+        with self.assertRaisesRegex(RuntimeError, "at least one driver"):
+            tools.edit_solver_interactive(self.prompter(tools.REMOVE_DRIVER, "armFk_00_L_MOD.start"), self.session)
+        self.assertEqual(self.commands.called("editRigPoseSolver"), [])
+
+    def test_cancelling_a_choice_changes_nothing(self):
+        self.assertIsNone(tools.edit_solver_interactive(self.prompter(None), self.session))
+        self.assertIsNone(tools.edit_solver_interactive(self.prompter(tools.ADD_TARGET, None), self.session))
+        self.assertEqual(self.commands.called("editRigPoseSolver"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

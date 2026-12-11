@@ -70,6 +70,15 @@ Create builds the entry (`bmaya.core.posesolvers.build_solver_entry`, checked be
 }
 ```
 
+## Edit and delete a solver
+
+- **Edit Solver Drivers and Targets** (Tools menu, or right-click the solver or a pose) opens the New Solver dialog on the selected solver, titled `Edit Pose Solver: <name>`. The name and mode are fixed; the lists start as the solver's drivers (with their spaces) and targets, and the button is **Apply**. Add and remove entries as in New Solver, then Apply calls `editRigPoseSolver` (`bmaya.core.posesolvers.PoseSolverSession.edit_solver`) in one undo step with the ghosts shown again.
+- **What the pickers leave out.** A target the current drivers (or their spaces) depend on, and a driver a target depends on, are not offered, because a fixup there would make a dependency cycle. A muted line under the lists names each one and the reason, so the author is not left guessing why a plug is missing. The question is asked of RigModules (`getRigPoseSolverCandidates` with `space`, `solver` and `mode`), not worked out here. A plug another solver corrects is left out as well; the solver's own targets are not.
+- **Apply refuses** a cycle, a plug another solver corrects, no driver or no target, or an edit that would leave the poses unsolvable, and nothing changes. The mode cannot change: make a new solver.
+- **Recapture.** Poses are fitted to the new lists as a pose file load fits them. A base pose made with other drivers is named in the status line: capture it again.
+- **Delete Solver...** (Tools menu, or right-click) asks first, then calls `deleteRigPoseSolver`: the solver, its fixups, ghosts and draw go in one undo step, and the corrected plugs are as before the solver. Something else that read the solver's weights is left unconnected, and the log says which.
+- Both act on the scene only, like New Solver: a rebuild from the template brings the template's solver back, so copy the change into the template by hand. The menu tools **Edit Solver...** and **Delete Solver...** (`bmaya.maya.posesolvertools.edit_solver_interactive` and `delete_solver_interactive`) do the same through prompts for the solver, the change and a candidate.
+
 ## Check, mirror, copy and settings
 
 - **Check (dry run).** The New Solver dialog has a **Check** button: it runs the same checks Create makes (name, ids, a plug taken by another solver, a driver on a target's own module), then looks each id up in the rig's lists. What Create would refuse shows in red as a problem; an id the lists do not show (a driver, a space, a child plug) is a *note*, because the lists are incomplete (RigModules has no query for every plug) and the plugin has the last word. Check creates nothing: it only reads (`getRigPoseSolverCandidates`, which also finds a target with no control and a dependency cycle, both problems). **Tools > Check Solver** does the same lookup of ids for the selected solver's drivers and targets and reports its status; a mismatch or error is a problem.
@@ -81,7 +90,6 @@ Create builds the entry (`bmaya.core.posesolvers.build_solver_entry`, checked be
 
 These came out of the first trial in a GUI Maya and are waiting on RigModules changes or the template editor, so the window does not do them:
 
-- **Edit a solver's targets and drivers after creating it, and remove a solver.** RigModules has no command that deletes or edits a `rigPoseSolver` (proposed: `deleteRigPoseSolver` and `editRigPoseSolver`).
 - **Any control as a target.** A fixup sits on a child plug, so a control with no child plug (a mid-chain FkChain control) cannot be a target. This is a pass of its own on RigModules, with a matrix input array if needed.
 - **A per-pose falloff** (softness per pose) and **setting a solver's kernel and radius in the template from the window.** The window sets the scene's node only (RigModules R4/R5).
 

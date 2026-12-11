@@ -896,6 +896,30 @@
             "enabled": true
         },
         {
+            "id": "rigmodules.pose_solver.edit_solver",
+            "name": "Edit Solver Drivers and Targets...",
+            "short_name": "Edit Solver",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "edit_solver_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
+            "id": "rigmodules.pose_solver.delete_solver",
+            "name": "Delete Solver...",
+            "short_name": "Delete Solver",
+            "call": {
+                "module": "bmaya.maya.posesolvertools",
+                "function": "delete_solver_interactive",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
             "id": "rigmodules.pose_solver.mirror_solver_pose",
             "name": "Mirror Solver Pose...",
             "short_name": "Mirror Solver Pose",

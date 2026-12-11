@@ -17,6 +17,7 @@ import json
 import maya.cmds as cmds
 
 import bmaya.core.log
+import bmaya.core.posesolvers
 import bmaya.core.prompts
 import bmaya.maya.activerig
 
@@ -25,6 +26,8 @@ REMAP_TYPE = "rigRemap"
 POSE_FILE_FILTER = "Pose solver files (*.rigposes.json);;JSON files (*.json)"
 SOLVER_LIST_FILTER = "Pose solver lists or templates (*.json)"
 NEW_POSE = "<new pose>"
+ADD_TARGET, REMOVE_TARGET, ADD_DRIVER, REMOVE_DRIVER = "Add target", "Remove target", "Add driver", "Remove driver"
+EDIT_ACTIONS = (ADD_TARGET, REMOVE_TARGET, ADD_DRIVER, REMOVE_DRIVER)
 
 
 def _prompter(prompter: bmaya.core.prompts.Prompter | None) -> bmaya.core.prompts.Prompter:
@@ -208,6 +211,79 @@ def mirror_pose_to_solver_interactive(prompter: bmaya.core.prompts.Prompter | No
     name = cmds.mirrorRigSolverPose(solver, pose=pose, toSolver=target)
     bmaya.core.log.info(f"Mirrored pose {name!r} from {_short(solver)} onto {_short(target)}.")
     return name
+
+
+def delete_solver_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> list[str] | None:
+    """Deletes a solver with its fixups, ghosts and display (deleteRigPoseSolver), after a confirmation. Each corrected control goes
+    back to following what fed it. The rig template keeps the solver, so a rebuild brings it back. One undo step. Returns the
+    deleted node names, or None when cancelled."""
+    solver = pick_solver("Delete Pose Solver", prompter)
+    if solver is None:
+        return None
+    if not _prompter(prompter).confirm("Delete Pose Solver", f"Delete {_short(solver)}? Its targets go back to following their parents. "
+                                       "Undo brings it back.", "Delete"):
+        return None
+    names = list(cmds.deleteRigPoseSolver(solver) or [])
+    bmaya.core.log.info(f"Deleted {_short(solver)} ({len(names)} node(s)).")
+    return names
+
+
+def edit_solver_interactive(prompter: bmaya.core.prompts.Prompter | None = None, session: bmaya.core.posesolvers.PoseSolverSession | None = None
+                            ) -> bmaya.core.posesolvers.EditResult | None:
+    """Adds or removes one driver or one target of a solver (editRigPoseSolver, through the Pose Solvers session's checks: a dependency
+    cycle, a target another solver has). The window's Edit Solver changes several at once and keeps a driver's space. Returns what the
+    edit says to capture again, or None when cancelled."""
+    solver = pick_solver("Edit Pose Solver", prompter)
+    if solver is None:
+        return None
+    session = session or _make_session()
+    session.select_solver(solver)
+    info = session.solver
+    asker = _prompter(prompter)
+    action = asker.choose("Edit Pose Solver", f"Change {info.name}:", list(EDIT_ACTIONS))
+    if action is None:
+        return None
+    drivers, targets = list(info.driver_specs), list(info.targets)
+    is_float = info.mode == bmaya.core.posesolvers.FLOAT
+    if action == ADD_TARGET:
+        found, _ = session.candidates(info.namespace, drivers=[driver.source for driver in drivers],
+                                      spaces=[driver.space for driver in drivers if driver.space], solver=info.node,
+                                      mode=bmaya.core.posesolvers.FLOAT if is_float else "")
+        options = [target.id for target in found if not target.solver and not target.loops_with and target.id not in targets]
+        picked = _choose(asker, action, f"Target to add to {info.name}:", options, "No child plug can be added: each has a solver or follows a driver.")
+        targets.append(picked) if picked else None
+    elif action == REMOVE_TARGET:
+        picked = _choose(asker, action, f"Target to remove from {info.name}:", targets, f"{info.name} has no targets.")
+        targets.remove(picked) if picked else None
+    elif action == ADD_DRIVER:
+        choices = session.edit_choices()
+        allowed = None if is_float else session.driver_candidates(targets, info.namespace)
+        pool = choices.channels if is_float else choices.sockets
+        taken = {driver.source for driver in drivers}
+        options = [item for item in pool if item not in taken and (allowed is None or item in allowed)]
+        picked = _choose(asker, action, f"Driver to add to {info.name}:", options, "The rig offers no driver that can be added.")
+        drivers.append(bmaya.core.posesolvers.DriverSpec(picked)) if picked else None
+    else:
+        picked = _choose(asker, action, f"Driver to remove from {info.name}:", [driver.source for driver in drivers], f"{info.name} has no drivers.")
+        drivers = [driver for driver in drivers if driver.source != picked] if picked else drivers
+    if not picked:
+        return None
+    result = session.edit_solver(drivers, targets)
+    bmaya.core.log.info(result.text)
+    if result.recapture:
+        bmaya.core.log.warning(f"{info.name}: capture again {', '.join(result.recapture)}: their drivers are not the ones they were made with.")
+    return result
+
+
+def _make_session() -> bmaya.core.posesolvers.PoseSolverSession:
+    import bmaya.maya.posesolvers   # here: that module imports this one
+    return bmaya.maya.posesolvers.make_session()
+
+
+def _choose(asker: bmaya.core.prompts.Prompter, title: str, message: str, options: list[str], none_text: str) -> str | None:
+    if not options:
+        raise RuntimeError(none_text)
+    return asker.choose(title, message, options)
 
 
 def show_pose_solvers_interactive() -> list[str]:

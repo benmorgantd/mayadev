@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bmaya.core.posesolvers as posesolvers  # noqa: E402
+import fake_posesolver_commands  # noqa: E402
 from fake_posesolver_commands import FakeCommands  # noqa: E402
 
 LEFT, RIGHT, SPINE = "hero:shoulderFix_00_L_CON", "hero:shoulderFix_00_R_CON", "hero:spineFix_00_M_CON"
@@ -597,10 +598,31 @@ class Candidates(unittest.TestCase):
             self.session.create_solver("deltoidFix_00_L_CON", "matrix", self.DRIVER, ["deltoidHelper_00_L_MOD.start"])
         self.assertEqual(self.commands.called("createRigPoseSolvers"), [])
 
-    def test_a_float_solver_is_not_asked_about_drivers(self):
+    def test_a_float_solver_asks_with_its_channels_and_the_float_mode(self):
         self.session.create_solver("deltoidFix_00_L_CON", "float", [posesolvers.DriverSpec("armFk_00_L_CTRL.rotateZ")],
                                    ["deltoidHelper_00_L_MOD.start"])
-        self.assertIsNone(self.commands.called("getRigPoseSolverCandidates")[-1][1]["driver"])
+        flags = self.commands.called("getRigPoseSolverCandidates")[-1][1]
+        self.assertEqual((flags["driver"], flags["mode"]), (["armFk_00_L_CTRL.rotateZ"], "float"))
+
+    def test_a_matrix_drivers_space_is_asked_about_too(self):
+        self.session.create_solver("deltoidFix_00_L_CON", "matrix", [posesolvers.DriverSpec("armFk_00_L_MOD.start", "spine_00_M_MOD.end")],
+                                   ["deltoidHelper_00_L_MOD.start"])
+        self.assertEqual(self.commands.called("getRigPoseSolverCandidates")[-1][1]["space"], ["spine_00_M_MOD.end"])
+
+    def test_a_space_that_would_make_a_cycle_is_refused_with_the_plugins_reason(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["spine_00_M_MOD.end"]}
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "driver spine_00_M_MOD.end depends on deltoidHelper_00_L_MOD.start"):
+            self.session.create_solver("deltoidFix_00_L_CON", "matrix", [posesolvers.DriverSpec("armFk_00_L_MOD.start", "spine_00_M_MOD.end")],
+                                       ["deltoidHelper_00_L_MOD.start"])
+        self.assertEqual(self.commands.called("createRigPoseSolvers"), [])
+
+    def test_blocked_drivers_come_with_their_reasons(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["spine_00_M_MOD.end"]}
+        self.assertEqual(self.session.blocked_drivers(["deltoidHelper_00_L_MOD.start"]),
+                         {"spine_00_M_MOD.end": fake_posesolver_commands.reason("spine_00_M_MOD.end", "deltoidHelper_00_L_MOD.start")})
+        self.assertEqual(self.session.blocked_drivers([]), {})
+        self.commands.candidates_fail = "x"
+        self.assertEqual(self.session.blocked_drivers(["deltoidHelper_00_L_MOD.start"]), {})
 
     def test_a_query_that_fails_leaves_the_decision_to_create(self):
         self.commands.candidates_fail = "no such command"
@@ -938,6 +960,114 @@ class Round3(unittest.TestCase):
             with self.assertRaises(posesolvers.PoseSolverError):
                 session.set_settings(kernel, radius)
         self.assertEqual(commands.called("setAttr"), [])
+
+
+class DeleteAndEdit(unittest.TestCase):
+    """deleteRigPoseSolver and editRigPoseSolver through the session: one undo chunk each, the checks made before the command, the
+    parsed report, and the entry kept for the template."""
+
+    NODE = "hero:armFix_00_L_CON"
+
+    def setUp(self):
+        self.commands = FakeCommands()
+        self.solver = self.commands.add_solver(self.NODE, drivers=["armFk_00_L_MOD.start"], targets=["deltoid_00_L_MOD.start"])
+        self.commands.add_solver("hero:other_00_L_CON", drivers=["armFk_00_L_MOD.start"], targets=["elbowHelper_00_L_MOD.start"])
+        self.session = posesolvers.PoseSolverSession(self.commands, active_namespace=lambda: "hero")
+        self.session.select_solver(self.NODE)
+
+    def test_delete_removes_the_solver_in_one_chunk_and_selects_another(self):
+        before = len(self.commands.chunks)
+        self.session.delete_solver()
+        self.assertEqual(self.commands.chunks[before:], [("open", "Delete solver"), ("close",)])
+        self.assertEqual(self.commands.called("deleteRigPoseSolver")[0][0], (self.NODE,))
+        self.assertNotIn(self.NODE, self.session.nodes)
+        self.assertEqual(self.session.solver.node, "hero:other_00_L_CON")
+
+    def test_delete_forgets_the_entry_kept_for_a_solver_made_here(self):
+        self.session.created = posesolvers.CreatedSolver(self.NODE, {})
+        self.session.delete_solver()
+        self.assertIsNone(self.session.created)
+
+    def test_delete_with_no_solver_selected_is_refused(self):
+        self.session.solver = None
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "no pose solver selected"):
+            self.session.delete_solver()
+
+    def test_edit_sends_both_lists_and_reports_what_to_capture_again(self):
+        self.solver.poses = [{"name": "raised", "drivers": {"armFk_00_L_MOD.start": {"rotate": [0, 0, 90]}}}]
+        result = self.session.edit_solver(drivers=[posesolvers.DriverSpec("armFk_00_L_MOD.start"), posesolvers.DriverSpec("spine_00_M_MOD.end")])
+        flags = self.commands.called("editRigPoseSolver")[0][1]
+        self.assertEqual(json.loads(flags["drivers"]), [{"source": "armFk_00_L_MOD.start"}, {"source": "spine_00_M_MOD.end"}])
+        self.assertEqual(flags["target"], ["deltoid_00_L_MOD.start"])
+        self.assertEqual(result.recapture, ("raised",))
+        self.assertIn("capture again: raised", result.text)
+        self.assertEqual(self.session.solver.drivers, ("armFk_00_L_MOD.start", "spine_00_M_MOD.end"))
+        self.assertEqual(self.session.created.entry["targets"], ["deltoid_00_L_MOD.start"])
+
+    def test_an_edit_that_changes_nothing_sends_the_lists_it_has(self):
+        self.session.edit_solver()
+        flags = self.commands.called("editRigPoseSolver")[0][1]
+        self.assertEqual(json.loads(flags["drivers"]), [{"source": "armFk_00_L_MOD.start"}])
+        self.assertEqual(flags["target"], ["deltoid_00_L_MOD.start"])
+
+    def test_an_edit_keeps_a_drivers_space_and_weight(self):
+        self.solver.driver_specs = [{"source": "armFk_00_L_MOD.start", "space": "spine_00_M_MOD.end", "weight": 2.0}]
+        self.session.refresh()
+        self.session.edit_solver(targets=["deltoid_00_L_MOD.start", "deltoidHelper_00_L_MOD.start"])
+        sent = json.loads(self.commands.called("editRigPoseSolver")[0][1]["drivers"])
+        self.assertEqual(sent, [{"source": "armFk_00_L_MOD.start", "space": "spine_00_M_MOD.end", "weight": 2.0}])
+
+    def test_a_target_another_solver_has_is_refused_before_the_command(self):
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "another solver"):
+            self.session.edit_solver(targets=["deltoid_00_L_MOD.start", "elbowHelper_00_L_MOD.start"])
+        self.assertEqual(self.commands.called("editRigPoseSolver"), [])
+
+    def test_its_own_targets_are_not_taken(self):
+        self.session.edit_solver(targets=["deltoid_00_L_MOD.start"])
+        self.assertEqual(len(self.commands.called("editRigPoseSolver")), 1)
+        self.assertEqual(self.commands.called("getRigPoseSolverCandidates")[-1][1]["solver"], self.NODE)
+
+    def test_a_cycle_is_refused_before_the_command_with_the_plugins_reason(self):
+        self.commands.downstream = {"deltoidHelper_00_L_MOD.start": ["armFk_00_L_MOD.start"]}
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "driver armFk_00_L_MOD.start depends on deltoidHelper_00_L_MOD.start"):
+            self.session.edit_solver(targets=["deltoid_00_L_MOD.start", "deltoidHelper_00_L_MOD.start"])
+        self.assertEqual(self.commands.called("editRigPoseSolver"), [])
+
+    def test_no_driver_and_no_target_and_repeats_are_refused(self):
+        for drivers, targets, text in (([], None, "driver"), (None, [], "target"),
+                                       ([posesolvers.DriverSpec("a_00_L_MOD.start")] * 2, None, "twice")):
+            with self.assertRaisesRegex(posesolvers.PoseSolverError, text):
+                self.session.edit_solver(drivers=drivers, targets=targets)
+
+    def test_a_float_solvers_driver_cannot_take_a_space(self):
+        self.commands.add_solver("hero:floaty_00_L_CON", mode="float", drivers=["armFk_00_L_CTRL.rotateZ"], targets=["a_00_L_MOD.start"])
+        self.session.refresh()
+        self.session.select_solver("hero:floaty_00_L_CON")
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "no space"):
+            self.session.edit_solver(drivers=[posesolvers.DriverSpec("armFk_00_L_CTRL.rotateZ", "spine_00_M_MOD.end")])
+
+    def test_a_command_refusal_comes_through_and_the_chunk_closes(self):
+        self.commands.fail_with = "the poses could not be solved"
+        with self.assertRaisesRegex(RuntimeError, "could not be solved"):
+            self.session.edit_solver()
+        self.assertEqual(self.commands.chunks[-1], ("close",))
+
+    def test_the_edit_report_text_names_what_dropped(self):
+        result = posesolvers.parse_edit_result(json.dumps({"name": "x_00_L_CON", "recapture": ["a"], "droppedDrivers": ["d"], "droppedTargets": ["t"]}))
+        self.assertEqual(result.text.count(";"), 2)
+        self.assertRaises(posesolvers.PoseSolverError, posesolvers.parse_edit_result, "not json")
+
+    def test_driver_specs_are_read_with_their_space_and_weight(self):
+        text = json.dumps({"mode": "matrix", "drivers": [{"source": "a_00_L_MOD.start"}], "targets": [],
+                           "driverSpecs": [{"source": "a_00_L_MOD.start", "space": "b_00_L_MOD.end", "weight": 0.5}]})
+        info = posesolvers.parse_solver("n", text)
+        self.assertEqual(info.driver_specs, (posesolvers.DriverSpec("a_00_L_MOD.start", "b_00_L_MOD.end", 0.5),))
+
+    def test_a_driver_weight_other_than_one_goes_into_the_entry(self):
+        entry = posesolvers.build_solver_entry("armFix_00_L_CON", "matrix", [posesolvers.DriverSpec("a_00_L_MOD.start", weight=2.0)], ["b_00_L_MOD.start"])
+        self.assertEqual(entry["drivers"], [{"source": "a_00_L_MOD.start", "weight": 2.0}])
+        with self.assertRaisesRegex(posesolvers.PoseSolverError, "weight"):
+            posesolvers.build_solver_entry("armFix_00_L_CON", "matrix", [posesolvers.DriverSpec("a_00_L_MOD.start", weight=0.0)], ["b_00_L_MOD.start"])
 
 
 if __name__ == "__main__":

@@ -4,6 +4,10 @@ docs/commands.md describes them, and every call recorded in `calls`. Plain Pytho
 import json
 
 
+def reason(driver, plug):
+    return f"driver {driver} depends on {plug}'s child plug or is on its module, so a fixup there would make a dependency cycle"
+
+
 class FakeSolver:
     def __init__(self, mode="matrix", status="ok", drivers=("armFk_00_L_MOD.start",), targets=("deltoid_00_L_MOD.start",)):
         self.mode = mode
@@ -12,6 +16,7 @@ class FakeSolver:
         self.targets = list(targets)
         self.poses = []          # the pose file's entries
         self.weights = {}
+        self.driver_specs = None   # [{source, space, weight}] once an edit or a test sets them; else derived from drivers
 
 
 DEFAULT_PLUGS = ("a_00_L_MOD.start", "deltoid_00_L_MOD.start", "deltoidHelper_00_L_MOD.start", "elbowHelper_00_L_MOD.start",
@@ -82,25 +87,52 @@ class FakeCommands:
         solver = self.solvers[node]
         return json.dumps({"name": node, "mode": solver.mode, "status": solver.status,
                            "drivers": [{"source": d} for d in solver.drivers], "targets": list(solver.targets),
+                           "driverSpecs": solver.driver_specs or [{"source": d, "space": "", "weight": 1.0} for d in solver.drivers],
                            "weights": solver.weights, "poses": {"version": 1, "poses": solver.poses}})
 
     def select(self, nodes, replace=False):
         self.calls.append(("select", (nodes,), {"replace": replace}))
         self.selection = list(nodes)
 
-    def getRigPoseSolverCandidates(self, namespace=None, driver=None, target=None):
-        self.calls.append(("getRigPoseSolverCandidates", (), {"namespace": namespace, "driver": driver, "target": target}))   # a read: fail_with is for the pose commands
+    def getRigPoseSolverCandidates(self, namespace=None, driver=None, target=None, space=None, solver=None, mode=None):
+        self.calls.append(("getRigPoseSolverCandidates", (), {"namespace": namespace, "driver": driver, "target": target,
+                                                              "space": space, "solver": solver, "mode": mode}))   # a read: fail_with is for the pose commands
         if self.candidates_fail:
             raise RuntimeError(self.candidates_fail)
-        owner = {plug: node.rpartition(":")[2] for node, solver in self.solvers.items() for plug in solver.targets}
-        targets = [{"id": plug, "control": f"{namespace}:{plug.partition('.')[0][:-4]}_CTRL", "solver": owner.get(plug, ""),
-                    "loopsWith": [d for d in (driver or []) if d in self.downstream.get(plug, ())]} for plug in sorted(self.plugs)]
+        owner = {plug: node.rpartition(":")[2] for node, other in self.solvers.items() if node != solver for plug in other.targets}
+        asked = list(driver or []) + list(space or [])
+        targets = []
+        for plug in sorted(self.plugs):
+            loops = [d for d in asked if d in self.downstream.get(plug, ())]
+            targets.append({"id": plug, "control": f"{namespace}:{plug.partition('.')[0][:-4]}_CTRL", "solver": owner.get(plug, ""),
+                            "loopsWith": loops, "reason": "; ".join(reason(d, plug) for d in loops)})
         result = {"targets": targets}
         if target:
-            blocked = {d for plug in target for d in self.downstream.get(plug, ())}
+            blocked = {d: plug for plug in target for d in self.downstream.get(plug, ())}
             modules = {plug.partition(".")[0] for plug in target}
             result["drivers"] = [d for d in self.driver_ids if d not in blocked and d.partition(".")[0] not in modules]
+            result["blockedDrivers"] = [{"id": d, "target": plug, "reason": reason(d, plug)} for d, plug in blocked.items()]
         return json.dumps(result)
+
+    def deleteRigPoseSolver(self, node):
+        self._record("deleteRigPoseSolver", node)
+        if node not in self.solvers:
+            raise RuntimeError(f"No object matches name: {node}")
+        del self.solvers[node]
+        return [node]
+
+    def editRigPoseSolver(self, node, drivers=None, target=None):
+        self._record("editRigPoseSolver", node, drivers=drivers, target=target)
+        solver = self.solvers[node]
+        old_drivers = list(solver.drivers)
+        if drivers is not None:
+            specs = json.loads(drivers)
+            solver.drivers = [d["source"] for d in specs]
+            solver.driver_specs = specs
+        if target is not None:
+            solver.targets = list(target)
+        recapture = [p["name"] for p in solver.poses if p.get("drivers")] if solver.drivers != old_drivers else []
+        return json.dumps({"name": node, "warnings": [], "recapture": recapture, "droppedDrivers": [], "droppedTargets": []})
 
     def setRigPose(self, node, pose=None, capture=False, combo=None, fixups=None, controlPose=None, fromControls=False):
         self._record("setRigPose", node, pose=pose, capture=capture, combo=combo, fixups=fixups, controlPose=controlPose,
@@ -163,8 +195,10 @@ class FakeCommands:
         made = []
         for entry in json.loads(solvers):
             node = f"{namespace}:{entry['name']}" if namespace else entry["name"]
-            self.add_solver(node, mode=entry.get("mode", "matrix"), status="", drivers=[d["source"] for d in entry["drivers"]],
-                            targets=entry["targets"])
+            made_solver = self.add_solver(node, mode=entry.get("mode", "matrix"), status="", drivers=[d["source"] for d in entry["drivers"]],
+                                          targets=entry["targets"])
+            made_solver.driver_specs = [{"source": d["source"], "space": d.get("space", ""), "weight": d.get("weight", 1.0)}
+                                        for d in entry["drivers"]]
             made.append(node)
         return made
 

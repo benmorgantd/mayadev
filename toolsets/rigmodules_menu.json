@@ -385,6 +385,19 @@
                     "type": "tool",
                     "tool": "rigmodules.pose_solver.create_solvers",
                     "enabled": true
+                },
+                {
+                    "type": "separator"
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.edit_solver",
+                    "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.pose_solver.delete_solver",
+                    "enabled": true
                 }
             ]
         },

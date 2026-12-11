@@ -70,7 +70,7 @@ class MenuLayout(unittest.TestCase):
     def test_every_tool_is_in_the_menu_once(self):
         ids = [item.tool for item in _layout().tool_items()]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 71)
+        self.assertEqual(len(ids), 73)
 
     def test_the_pose_solvers_submenu_has_a_tool_for_every_solver_command(self):
         # RigModules D98: authoring, then files, then queries and creation. The Pose Solvers editor window is not here yet:
@@ -86,13 +86,14 @@ class MenuLayout(unittest.TestCase):
         groups.append(current)
         self.assertEqual(groups, [["add_pose", "capture_pose", "remove_pose", "rename_pose", "mirror_solver_pose", "show", "hide"],
                                   ["save_poses", "load_poses"],
-                                  ["print_solver", "print_remap", "create_solvers"]])
+                                  ["print_solver", "print_remap", "create_solvers"],
+                                  ["edit_solver", "delete_solver"]])
 
     def test_the_pose_solver_tools_call_the_commands_the_tools_module_wraps(self):
         tools = _registry().tools
         calls = {tool_id: (tool.call.function, tool.call.kwargs) for tool_id, tool in tools.items()
                  if tool_id.startswith("rigmodules.pose_solver.")}
-        self.assertEqual(len(calls), 12)
+        self.assertEqual(len(calls), 14)
         self.assertEqual(calls["rigmodules.pose_solver.add_pose"], ("add_pose_interactive", {"capture": False}))
         self.assertEqual(calls["rigmodules.pose_solver.capture_pose"], ("add_pose_interactive", {"capture": True}))
         for tool_id in calls:
@@ -832,6 +833,24 @@ class MenuScripts(unittest.TestCase):
         with self.answers(path):
             self.run_tool("Create Pose Solvers...", None)
         self.assertEqual(self.cmds.ls("hero:armPose_00_L_CON", type="rigPoseSolver"), ["hero:armPose_00_L_CON"])
+
+    def test_delete_solver_removes_it_after_the_confirmation_and_undo_brings_it_back(self):
+        solver = self.build_with_solvers()
+        with self.answers(False):
+            self.run_tool("Delete Solver...", [solver])
+        self.assertEqual(len(self.cmds.ls(type="rigPoseSolver")), 2)
+        with self.answers(True):
+            self.run_tool("Delete Solver...", [solver])
+        self.assertEqual(self.cmds.ls(type="rigPoseSolver"), ["hero:armPose_00_R_CON"])
+        self.cmds.undo()
+        self.assertEqual(len(self.cmds.ls(type="rigPoseSolver")), 2)
+
+    def test_edit_solver_refuses_to_remove_the_only_driver_and_leaves_the_solver(self):
+        solver = self.build_with_solvers()
+        with self.answers("Remove driver", "spine_00_M_MOD.end"):
+            with self.assertRaisesRegex(RuntimeError, "at least one driver"):
+                self.run_tool("Edit Solver Drivers and Targets...", [solver])
+        self.assertEqual(json.loads(self.cmds.getRigPoseSolver(solver))["drivers"], ["spine_00_M_MOD.end"])
 
     def test_the_pose_solver_tools_need_a_solver_in_the_scene(self):
         for name in ("Add Pose...", "Remove Pose...", "Print Pose Solver", "Save Solver Poses..."):
