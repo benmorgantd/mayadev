@@ -147,6 +147,10 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.name_edit.textEdited.connect(self._on_name_edited)
         self.mode_combo.currentTextChanged.connect(self._on_mode)
         self.add_driver_button.clicked.connect(self.add_driver)
+        # Type, Tab to take the first match, Enter to add (the combo keeps focus after Tab and uses Enter up).
+        self.source_combo.lineEdit().returnPressed.connect(self.add_driver)
+        self.space_combo.lineEdit().returnPressed.connect(self.add_driver)
+        self.target_combo.lineEdit().returnPressed.connect(self.add_target)
         self.remove_driver_button.clicked.connect(self.remove_driver)
         self.add_target_button.clicked.connect(self.add_target)
         self.remove_target_button.clicked.connect(self.remove_target)

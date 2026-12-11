@@ -93,7 +93,18 @@ class Combo(unittest.TestCase):
         self.assertEqual((combo.currentText(), combo.currentIndex(), got, changes), (ITEMS[1], 1, [ITEMS[1]], [1]))
         self.assertFalse(combo.completer().popup().isVisible())
         self.assertEqual(combo.matching_items(), ITEMS)
+        self.assertTrue(combo.lineEdit().hasFocus())
+        QtTest.QTest.keyClick(combo.lineEdit(), QtCore.Qt.Key.Key_Tab)   # nothing typed now: moves on
         self.assertTrue(button.hasFocus())
+
+    def test_enter_after_tab_adds_and_does_not_press_the_default_button(self):
+        combo, button, QtTest, QtCore = self.tab_setup()
+        added = []
+        combo.lineEdit().returnPressed.connect(lambda: added.append(combo.value()))
+        QtTest.QTest.keyClicks(combo.lineEdit(), "_R_ start")
+        QtTest.QTest.keyClick(combo.lineEdit(), QtCore.Qt.Key.Key_Tab)
+        QtTest.QTest.keyClick(combo.lineEdit(), QtCore.Qt.Key.Key_Return)
+        self.assertEqual(added, [ITEMS[1]])
 
     def test_tab_takes_the_best_of_several_matches(self):
         combo, button, QtTest, QtCore = self.tab_setup()

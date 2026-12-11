@@ -1,8 +1,9 @@
 """A combo box you can type in to filter its list: the one searchable combo of the editors.
 
 Typing shows a popup of the items that have every word typed (bmaya.core.textfilter), best fit first; Enter or a click
-takes one, and so does Tab: it takes the first item of the list and lets focus move on, so Tab then Enter on the next button
-adds it. Tab with nothing typed or nothing matching only moves focus. The arrow opens the whole list. By default the text may be anything (an id the list lacks can be typed, as in
+takes one, and so does Tab: it takes the first item of the list and keeps focus here, so Tab then Enter (which the owner
+connects to its Add) adds it, and a second Tab moves on. Tab with nothing typed or nothing matching only moves focus. Enter
+with the popup closed is used up by the combo (`returnPressed`), so a dialog's default button is not pressed by it. The arrow opens the whole list. By default the text may be anything (an id the list lacks can be typed, as in
 the New Solver dialog); allow_free_text=False makes the combo take only an item, and `value()` is "" for text that is not
 one. The popup is themed by bmaya.maya_ui.theme like every other widget.
 
@@ -105,18 +106,25 @@ class FilterCombo(QtWidgets.QComboBox):
         self.filter_model.set_text("")
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
-        """Tab with a filter typed takes the first match. Returns False so the Tab still moves focus; Shift+Tab is left alone."""
-        if watched is self.lineEdit() and event.type() == QtCore.QEvent.Type.KeyPress and event.key() == QtCore.Qt.Key.Key_Tab \
-                and not event.modifiers() & ~QtCore.Qt.KeyboardModifier.KeypadModifier:
-            self._take_first_match()
+        """Tab with a filter typed takes the first match and is used up, so focus stays; with nothing to take, and for Shift+Tab, it
+        moves focus as usual. Enter with the popup closed emits returnPressed and is used up, so a dialog's default button is not pressed."""
+        if watched is self.lineEdit() and event.type() == QtCore.QEvent.Type.KeyPress:
+            key = event.key()
+            if key == QtCore.Qt.Key.Key_Tab and not event.modifiers() & ~QtCore.Qt.KeyboardModifier.KeypadModifier:
+                if self._take_first_match():
+                    return True
+            elif key in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter) and not self.completer().popup().isVisible():
+                self.lineEdit().returnPressed.emit()
+                return True
         return super().eventFilter(watched, event)
 
-    def _take_first_match(self) -> None:
+    def _take_first_match(self) -> bool:
         if not bmaya.core.textfilter.tokens(self.filter_model.text) or not self.filter_model.rowCount():
-            return
+            return False
         text = self.filter_model.index(0, 0).data()
         self.completer().popup().hide()
         self._on_activated(str(text))
+        return True
 
     def _on_text_edited(self, text: str) -> None:
         self.filter_model.set_text(text)
