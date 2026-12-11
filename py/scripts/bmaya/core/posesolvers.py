@@ -19,7 +19,9 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
+import bmaya.core.asset.posefiles
 import bmaya.core.observable
+from bmaya.core.asset.posefiles import SolverFile
 
 SOLVER_TYPE = "rigPoseSolver"
 GHOST_TYPE = "rigControlNode"
@@ -448,8 +450,12 @@ class PoseSolverSession:
                  poses_folder: Callable[[str], str] = lambda namespace: "",
                  rig_choices: Callable[[str], RigChoices] = lambda namespace: RigChoices(),
                  create_solvers: Callable[..., list[str]] | None = None,
-                 zero_rig: Callable[[str], int] | None = None) -> None:
+                 zero_rig: Callable[[str], int] | None = None,
+                 asset_file: Callable[[str], SolverFile | None] = lambda node: None,
+                 save_to_asset: Callable[[str], str] | None = None) -> None:
         self.commands = commands
+        self._asset_file = asset_file
+        self._save_to_asset = save_to_asset
         self.active_namespace = active_namespace
         self.poses_folder = poses_folder
         self.rig_choices = rig_choices
@@ -967,6 +973,46 @@ class PoseSolverSession:
 
     def default_folder(self) -> str:
         return self.poses_folder(self.namespace)
+
+    def asset_file(self) -> SolverFile | None:
+        """The selected solver's pose file in its asset and how it stands (bmaya.core.asset.posefiles), or None when no solver
+        is selected or its rig was not built from an asset. Read on each call: the files are not watched."""
+        solver = self.solver
+        return self._asset_file(solver.node) if solver is not None else None
+
+    def save_to_asset(self) -> str:
+        """Writes the selected solver's poses to its file in the asset: the template's poseFile, else poses/<name>.rigposes.json.
+        A local version of the poses folder is kept. Not undoable. Returns the path. A solver the template mirrors is the other
+        side's copy and has no file of its own."""
+        solver = self._need_solver()
+        file = self.asset_file()
+        if file is None or self._save_to_asset is None:
+            raise PoseSolverError("This rig was not built from an asset, so it has no poses folder. Save Poses As... writes anywhere.")
+        if not file.writes:
+            raise PoseSolverError(f"{solver.name} is the template's mirror of its other side and uses that side's file ({file.relative}). "
+                                  "Save the other side's solver.")
+        return self._save_to_asset(solver.node)
+
+    def load_from_asset(self) -> str:
+        """Replaces the selected solver's poses with its asset file's, in one undo step. Returns 'ok' or 'idMismatch'."""
+        file = self.asset_file()
+        if file is None:
+            raise PoseSolverError("This rig was not built from an asset, so it has no poses folder. Load Poses From... reads any file.")
+        if not file.loads:
+            raise PoseSolverError(f"There is no pose file to load: {file.relative} is {bmaya.core.asset.posefiles.STATE_TEXT[file.state]}.")
+        return self.load(file.path)
+
+    def created_text(self) -> str:
+        """The template entry of the solver made here, as JSON. With a pose file in the asset it also names it as `poseFile`, from
+        the asset folder, so pasting it into the template makes a rebuild read the poses. The template is not written."""
+        created = self.created
+        if created is None:
+            raise PoseSolverError("No solver was made in this window.")
+        entry = dict(created.entry)
+        file = self.asset_file() if self.solver is not None and self.solver.node == created.node else None
+        if file is not None and file.loads and file.writes and "poseFile" not in entry:
+            entry["poseFile"] = file.relative
+        return entry_text(entry)
 
     def save(self, file: str) -> str:
         """Writes the solver's poses to file. Not undoable. Returns the path the command wrote."""

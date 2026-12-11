@@ -12,6 +12,7 @@ import bmaya.core.asset
 import bmaya.core.driver_catalog
 import bmaya.core.posesolvers
 import bmaya.maya.activerig
+import bmaya.maya.posefiles
 import bmaya.maya.posesolvertools
 import bmaya.maya.posetools
 
@@ -30,8 +31,8 @@ def poses_folder(namespace: str) -> str:
     try:
         for rig in rigmodules.query.get_rigs():
             if rig.namespace == namespace and rig.asset_id:
-                return os.path.join(bmaya.core.asset.Asset(rig.asset_id).folder, "poses")
-    except (RuntimeError, ValueError, bmaya.core.asset.AssetError):
+                return bmaya.core.asset.Asset(rig.asset_id).path("poses")
+    except (RuntimeError, ValueError, bmaya.core.asset.AssetError, bmaya.core.asset.ProjectError):
         pass
     return ""
 
@@ -81,6 +82,7 @@ def make_session() -> bmaya.core.posesolvers.PoseSolverSession:
     session = bmaya.core.posesolvers.PoseSolverSession(cmds, active_namespace=active_namespace, poses_folder=poses_folder,
                                                         rig_choices=read_rig_choices,
                                                         create_solvers=bmaya.maya.posesolvertools.create_pose_solvers,
-                                                        zero_rig=zero_rig)
+                                                        zero_rig=zero_rig, asset_file=bmaya.maya.posefiles.solver_file,
+                                                        save_to_asset=bmaya.maya.posefiles.save_solver)
     bmaya.maya.activerig.ActiveRigTracker.changed.connect(session.follow_active_rig)
     return session

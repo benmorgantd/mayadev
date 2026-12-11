@@ -101,6 +101,9 @@ class PosesRow(unittest.TestCase):
             patcher = mock.patch.object(bmaya.maya.assetfiles.AssetFilesModel, scene_read, return_value=[])
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(bmaya.maya.posefiles.rigmodules.query, "get_rigs", return_value=[rig])
+        self.get_rigs = patcher.start()
+        self.addCleanup(patcher.stop)
         import bmaya.core.asset.context
         self.context = bmaya.core.asset.context.AssetContext.start(HERO)
         self.addCleanup(self.context.stop)
@@ -236,6 +239,32 @@ class PosesRow(unittest.TestCase):
         self.solver.poses = []
         self.files.refresh()
         self.assertTrue(self.tool("save_poses").blocked)
+
+    def test_the_editor_reads_one_solvers_file_and_saves_it_through_the_same_handler(self):
+        node = f"{NS}:shoulderFix_00_L_CON"
+        file = self.posefiles.solver_file(node)
+        self.assertEqual((file.relative, file.state), ("poses/shoulderFix_00_L_CON.rigposes.json", "noFile"))
+        self.assertEqual(self.posefiles.save_solver(node), self.pose_file())
+        self.assertEqual(self.posefiles.solver_file(node).state, "matches")
+        self.solver.poses.append({"name": "forward90"})
+        self.assertEqual(self.posefiles.solver_file(node).state, "differs")
+        self.posefiles.save_solver(node)
+        self.files.refresh()
+        self.assertEqual(self.files.row("poses").versions, 1, "the second save kept the first folder")
+
+    def test_a_rig_with_no_asset_has_no_file_and_cannot_save(self):
+        self.get_rigs.return_value = [types.SimpleNamespace(rig_root="x", namespace=NS, asset_id="", rig_name="game")]
+        node = f"{NS}:shoulderFix_00_L_CON"
+        self.assertIsNone(self.posefiles.solver_file(node))
+        with self.assertRaises(RuntimeError):
+            self.posefiles.save_solver(node)
+
+    def test_a_template_mirror_copy_refuses_to_save_from_the_editor(self):
+        self.write_template({"rigName": "game", "poseSolvers": [{"name": "shoulderFix_00_L_CON", "mirror": True}]})
+        self.commands.add_solver(f"{NS}:shoulderFix_00_R_CON").poses = [dict(RAISE)]
+        with self.assertRaises(RuntimeError) as raised:
+            self.posefiles.save_solver(f"{NS}:shoulderFix_00_R_CON")
+        self.assertIn("shoulderFix_00_L_CON", str(raised.exception) + self.posefiles.solver_file(f"{NS}:shoulderFix_00_R_CON").detail)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+import bmaya.core.asset.posefiles
 import bmaya.core.log
 import bmaya.core.posesolvers
 import bmaya.core.prompts
@@ -411,6 +412,10 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.empty_label.setProperty("muted", True)
         self.empty_label.setWordWrap(True)
         solver_layout.addWidget(self.empty_label)
+        self.file_label = QtWidgets.QLabel()
+        self.file_label.setWordWrap(True)
+        self.file_label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        solver_layout.addWidget(self.file_label)
         self.note_row = QtWidgets.QWidget()
         note_layout = QtWidgets.QHBoxLayout(self.note_row)
         note_layout.setContentsMargins(0, 0, 0, 0)
@@ -515,8 +520,12 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.delete_solver_action = add("Delete Solver...", self._on_delete_solver,
                                         "Delete the selected solver with its fixups, ghosts and display, and put each corrected control back as it was. One undo step.")
         self.tools_menu.addSeparator()
-        self.save_action = add("Save Poses...", self._on_save, "Write the selected solver's poses to a pose file (not undoable).")
-        self.load_action = add("Load Poses...", self._on_load, "Replace the selected solver's poses with a pose file's.")
+        self.save_asset_action = add("Save Poses to Asset", self._on_save_asset,
+                                     "Write the selected solver's poses to its file in the asset's poses folder: the rig template's poseFile, else poses/<solver>.rigposes.json. The old poses folder is kept as a local version (not undoable).")
+        self.load_asset_action = add("Load Poses from Asset", self._on_load_asset,
+                                     "Replace the selected solver's poses with its file in the asset's poses folder. One undo step.")
+        self.save_action = add("Save Poses As...", self._on_save, "Write the selected solver's poses to a pose file you choose (not undoable).")
+        self.load_action = add("Load Poses From...", self._on_load, "Replace the selected solver's poses with a pose file you choose.")
         self.tools_menu.addSeparator()
         self.mirror_solver_action = add("Mirror All Poses to Twin", self._on_mirror_solver,
                                         "Copy every pose to the other side's solver, reflected across X, in one undo step.")
@@ -574,6 +583,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
             if current is not None:
                 self.solver_tree.setCurrentItem(current)
             self.empty_label.setVisible(self.solver_tree.topLevelItemCount() == 0)
+            self.show_file()
             self.new_button.setEnabled(session.create_namespace() is not None)
             created = session.created
             self.note_row.setVisible(created is not None)
@@ -600,6 +610,23 @@ class PoseSolversWindow(QtWidgets.QWidget):
         finally:
             self._loading = False
         self.reload_selection()
+
+    def show_file(self) -> None:
+        """The selected solver's pose file in the asset: where it is and how it stands. Red for a file that is missing, stale
+        or unreadable. Read when the window reloads, not on the 400 ms tick."""
+        file = self.session.asset_file()
+        self.file_info = file
+        self.file_label.setVisible(file is not None)
+        if file is None:
+            return
+        text = f"Pose file: {file.relative} ({bmaya.core.asset.posefiles.STATE_TEXT[file.state]}"
+        text += f", {file.poses} poses" if file.poses is not None else ""
+        text += f": {file.detail}" if file.detail else ""
+        self.file_label.setText(text + ")")
+        self.file_label.setProperty("error", file.state in bmaya.core.asset.posefiles.PROBLEMS)
+        self.file_label.setProperty("muted", file.state not in bmaya.core.asset.posefiles.PROBLEMS)
+        self.file_label.setStyleSheet(self.file_label.styleSheet())   # applies the property change without widget.style()
+        self.file_label.setToolTip(file.path)
 
     def reload_weights(self) -> None:
         solver = self.session.solver
@@ -632,6 +659,9 @@ class PoseSolversWindow(QtWidgets.QWidget):
         twin = session.twin()
         self.save_action.setEnabled(has_solver)
         self.load_action.setEnabled(has_solver)
+        file = getattr(self, "file_info", None)
+        self.save_asset_action.setEnabled(bool(has_solver and file is not None and file.writes and solver.poses))
+        self.load_asset_action.setEnabled(bool(has_solver and file is not None and file.loads))
         self.print_solver_action.setEnabled(has_solver)
         self.check_solver_action.setEnabled(has_solver)
         self.select_controls_action.setEnabled(has_solver)
@@ -685,11 +715,14 @@ class PoseSolversWindow(QtWidgets.QWidget):
             return result
         except RuntimeError as error:   # PoseSolverError is one
             bmaya.core.log.error(str(error))
-            self.status_label.setText(str(error))
-            self.status_label.setProperty("error", True)
-            self.style().unpolish(self.status_label)
-            self.style().polish(self.status_label)
+            self.show_error(str(error))
             return None
+
+    def show_error(self, text: str) -> None:
+        """The status line in the error colour. The stylesheet is set again to apply the property, not widget.style()."""
+        self.status_label.setProperty("error", True)
+        self.status_label.setText(text)
+        self.status_label.setStyleSheet(self.status_label.styleSheet())
 
     def say(self, text: str) -> None:
         self.status_label.setProperty("error", False)
@@ -892,7 +925,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         created = self.session.created
         if created is None:
             return
-        QtWidgets.QApplication.clipboard().setText(created.text)
+        QtWidgets.QApplication.clipboard().setText(self.session.created_text())
         self.say(f"Copied the poseSolvers entry of {created.node} to the clipboard.")
 
     def _on_add(self) -> None:
@@ -935,6 +968,28 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if name:
             self.say(f"Captured {name}.")
 
+    def _on_save_asset(self) -> None:
+        file = self.session.asset_file()
+        if file is not None and file.state in (bmaya.core.asset.posefiles.MATCHES, bmaya.core.asset.posefiles.DIFFERS, bmaya.core.asset.posefiles.STALE,
+                                               bmaya.core.asset.posefiles.UNREADABLE) and not self.prompter.confirm(
+                "Save Poses to Asset", f"Replace {file.relative}? The old poses folder is kept as a local version.", accept="Replace"):
+            return
+        path = self.run(self.session.save_to_asset)
+        if path:
+            self.say(f"Saved {path}.")
+
+    def _on_load_asset(self) -> None:
+        file = self.session.asset_file()
+        if file is not None and file.state in (bmaya.core.asset.posefiles.DIFFERS, bmaya.core.asset.posefiles.STALE) and not self.prompter.confirm(
+                "Load Poses from Asset", ("The poses in the scene were edited since the file was saved, and are replaced. " if file.state == bmaya.core.asset.posefiles.DIFFERS
+                                          else f"The file {file.detail}: those ids are dropped. ") + "Ctrl + Z undoes the load.", accept="Load"):
+            return
+        result = self.run(self.session.load_from_asset)
+        if result == bmaya.core.posesolvers.LOAD_ID_MISMATCH:
+            self.show_error("Loaded, but the file's drivers and targets are not this solver's: ids it lacks were dropped and the solver reports idMismatch.")
+        elif result:
+            self.say("Loaded.")
+
     def _on_save(self) -> None:
         file = self.prompter.ask_file("Save Pose Solver Poses", FILE_FILTER, save=True, folder=self.session.default_folder())
         if file:
@@ -948,11 +1003,8 @@ class PoseSolversWindow(QtWidgets.QWidget):
             return
         result = self.run(self.session.load, file)
         if result == bmaya.core.posesolvers.LOAD_ID_MISMATCH:
-            self.status_label.setProperty("error", True)
-            self.status_label.setText("Loaded, but the file's drivers and targets are not this solver's: ids it lacks were dropped "
-                                      "and the solver reports idMismatch.")
-            self.style().unpolish(self.status_label)
-            self.style().polish(self.status_label)
+            self.show_error("Loaded, but the file's drivers and targets are not this solver's: ids it lacks were dropped "
+                            "and the solver reports idMismatch.")
         elif result:
             self.say("Loaded.")
 

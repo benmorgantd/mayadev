@@ -687,11 +687,94 @@ class Round3(WindowTest):
 class Round2(WindowTest):
     """The feedback round: Tools and Help menus, double click, Zero, the capture guidance, the filtering pickers."""
 
+    def asset_session(self, state="matches", writes=True, file=None, answers=()):
+        """The window over a session whose rig has an asset: its file is the one given, its save recorded."""
+        import bmaya.core.asset.posefiles as posefiles
+        found = file or posefiles.SolverFile(LEFT, "shoulderFix_00_L_CON", "poses/shoulderFix_00_L_CON.rigposes.json",
+                                             "C:/assets/hero/poses/shoulderFix_00_L_CON.rigposes.json", "default", state,
+                                             poses=2 if state != posefiles.NO_FILE else None)
+        if not writes:
+            found = type(found)(**{**found.__dict__, "state": posefiles.MIRRORED})
+        saved = []
+        self.prompter = self.prompts.ScriptedPrompter(answers)
+        self.session = self.posesolvers.PoseSolverSession(self.commands, asset_file=lambda node: found,
+                                                          save_to_asset=lambda node: saved.append(node) or found.path)
+        self.window = self.view.PoseSolversWindow(self.session, prompter=self.prompter)
+        self.addCleanup(self.window.deleteLater)
+        return saved
+
+    def test_the_selected_solvers_pose_file_is_shown_and_red_when_it_is_stale(self):
+        self.asset_session("matches")
+        self.assertIn("poses/shoulderFix_00_L_CON.rigposes.json (saved, 2 poses)", self.window.file_label.text())
+        self.assertFalse(self.window.file_label.property("error"))
+        self.asset_session("stale")
+        self.assertTrue(self.window.file_label.property("error"))
+        self.assertIn("file is stale", self.window.file_label.text())
+
+    def test_a_rig_with_no_asset_shows_no_pose_file_and_its_asset_items_are_off(self):
+        self.assertTrue(self.window.file_label.isHidden())
+        self.assertFalse(self.window.save_asset_action.isEnabled())
+        self.assertFalse(self.window.load_asset_action.isEnabled())
+
+    def test_save_poses_to_asset_asks_before_replacing_and_saves_with_no_dialog(self):
+        saved = self.asset_session("differs", answers=[False, True])
+        self.session.add_pose("a")
+        self.window.save_asset_action.trigger()
+        self.assertEqual(saved, [], "declined")
+        self.window.save_asset_action.trigger()
+        self.assertEqual(saved, [LEFT])
+        self.assertEqual(self.prompter.asked[-1].kind, "confirm")
+        self.assertIn("Saved C:/assets/hero/poses/shoulderFix_00_L_CON.rigposes.json", self.window.status_label.text())
+
+    def test_a_first_save_asks_nothing(self):
+        import bmaya.core.asset.posefiles as posefiles
+        saved = self.asset_session(posefiles.NO_FILE)
+        self.session.add_pose("a")
+        self.window.reload()
+        self.window.save_asset_action.trigger()
+        self.assertEqual(saved, [LEFT])
+        self.assertEqual(self.prompter.asked, [])
+
+    def test_a_mirror_copy_cannot_be_saved_and_says_whose_file_it_uses(self):
+        self.asset_session("matches", writes=False)
+        self.session.add_pose("a")
+        self.window.reload()
+        self.assertFalse(self.window.save_asset_action.isEnabled())
+        with self.assertRaises(self.posesolvers.PoseSolverError):
+            self.session.save_to_asset()
+
+    def test_load_poses_from_asset_loads_the_file_and_warns_about_an_unsaved_scene(self):
+        self.asset_session("differs", answers=[False, True])
+        self.window.load_asset_action.trigger()
+        self.assertEqual(self.commands.called("loadRigSolverPoses"), [], "declined")
+        self.window.load_asset_action.trigger()
+        self.assertEqual(self.commands.called("loadRigSolverPoses")[0][1]["file"], "C:/assets/hero/poses/shoulderFix_00_L_CON.rigposes.json")
+
+    def test_a_file_that_is_not_there_cannot_be_loaded(self):
+        import bmaya.core.asset.posefiles as posefiles
+        self.asset_session(posefiles.NO_FILE)
+        self.assertFalse(self.window.load_asset_action.isEnabled())
+        with self.assertRaises(self.posesolvers.PoseSolverError):
+            self.session.load_from_asset()
+
+    def test_copy_template_entry_names_the_pose_file_once_there_is_one(self):
+        import json
+        self.asset_session("matches")
+        self.session.created = self.posesolvers.CreatedSolver(LEFT, {"name": "shoulderFix_00_L_CON", "drivers": [{"source": "a_00_L_MOD.start"}],
+                                                                    "targets": ["b_00_L_MOD.start"]})
+        entry = json.loads(self.session.created_text())
+        self.assertEqual(entry["poseFile"], "poses/shoulderFix_00_L_CON.rigposes.json")
+        self.assertEqual(list(entry)[-1], "poseFile")
+        import bmaya.core.asset.posefiles as posefiles
+        self.asset_session(posefiles.NO_FILE)
+        self.session.created = self.posesolvers.CreatedSolver(LEFT, {"name": "shoulderFix_00_L_CON"})
+        self.assertNotIn("poseFile", json.loads(self.session.created_text()), "no file yet: the entry is as made")
+
     def test_the_menu_bar_has_tools_and_help(self):
         titles = [action.text() for action in self.window.menu_bar.actions()]
         self.assertEqual(titles, ["Tools", "Help"])
         tools = [action.text() for action in self.window.tools_menu.actions() if not action.isSeparator()]
-        self.assertEqual(tools, ["Select Target Controls", "Edit Solver Drivers and Targets...", "Delete Solver...", "Save Poses...", "Load Poses...", "Mirror All Poses to Twin", "Copy Poses to Solver...", "Solver Settings...",
+        self.assertEqual(tools, ["Select Target Controls", "Edit Solver Drivers and Targets...", "Delete Solver...", "Save Poses to Asset", "Load Poses from Asset", "Save Poses As...", "Load Poses From...", "Mirror All Poses to Twin", "Copy Poses to Solver...", "Solver Settings...",
                                 "Copy Template Entry", "Create Solvers from File...", "Check Solver", "Print Solver", "Print Remap"])
         helps = self.window.help_menu.actions()
         self.assertEqual(helps[0].text(), "Pose Solvers editor")
