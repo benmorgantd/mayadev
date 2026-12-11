@@ -53,7 +53,7 @@ class FakeCommands:
         return plug in self.attrs
 
     def attributeQuery(self, name, node=None, listEnum=False):
-        return ["Circle:Sphere:Axis"]
+        return ["Circle:Sphere:Pivot"]
 
     def getAttr(self, plug):
         return self.attrs.get(plug, 1)

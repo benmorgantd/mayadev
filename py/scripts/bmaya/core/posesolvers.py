@@ -22,7 +22,7 @@ import bmaya.core.observable
 
 SOLVER_TYPE = "rigPoseSolver"
 GHOST_TYPE = "rigControlNode"
-GHOST_SHAPE, GHOST_ALPHA = "Axis", 0.5   # a ghost is drawn as the marker axis (red, green, blue arrows: it shows direction), at half opacity
+GHOST_SHAPE, GHOST_ALPHA = "Pivot", 0.5   # a ghost is drawn as a Pivot (three flat double arrows, one per axis: it shows direction), at half opacity
 REMAP_TYPE = "rigRemap"
 WEIGHT_DECIMALS = 2   # a weight shows with this many decimals, so a smaller move is not a change
 BASE, COMBO, UNDEFINED = "base", "combo", "undefined"
@@ -774,7 +774,7 @@ class PoseSolverSession:
         return list(shown)
 
     def style_ghosts(self) -> int:
-        """Draws the shown ghosts as the Axis shape at half opacity instead of RigModules' orange sphere, which shows no
+        """Draws the shown ghosts as the Pivot shape at half opacity instead of RigModules' orange sphere, which shows no
         direction. Only the `shapeType` and `wireframeAlpha` attributes are set, on the ghosts (`*_ghost` control nodes of the
         namespace), and only when they differ, so a ghost the user changed again is kept after the next edit. Display only,
         and a failure is not an error of the edit. Returns how many ghosts it changed."""
