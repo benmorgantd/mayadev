@@ -122,7 +122,8 @@ class Showing(WindowTest):
         window = self.view.PoseSolversWindow(self.posesolvers.PoseSolverSession(FakeCommands()), prompter=self.prompter)
         self.addCleanup(window.deleteLater)
         self.assertEqual(window.solver_tree.topLevelItemCount(), 0)
-        for button in (window.add_button, window.save_button, window.load_button, window.ghosts_button, window.capture_button):
+        for button in (window.add_button, window.save_action, window.load_action, window.print_solver_action, window.ghosts_button,
+                       window.capture_button, window.zero_button):
             self.assertFalse(button.isEnabled())
 
     def test_picking_a_solver_loads_its_poses(self):
@@ -235,26 +236,26 @@ class Files(WindowTest):
 
     def test_save_asks_a_file_starting_in_the_assets_poses_folder(self):
         self.answers("C:/assets/hero/poses/x.rigposes.json")
-        self.window.save_button.click()
+        self.window.save_action.trigger()
         self.assertEqual(self.commands.called("saveRigSolverPoses"), [((LEFT,), {"file": "C:/assets/hero/poses/x.rigposes.json"})])
         self.assertEqual(self.prompter.asked[0].default, "C:/assets/hero/poses")
         self.assertIn("Saved", self.window.status_label.text())
 
     def test_load_reports_an_id_mismatch_as_an_error(self):
         self.answers("C:/a/other.rigposes.json")
-        self.window.load_button.click()
+        self.window.load_action.trigger()
         self.assertTrue(self.window.status_label.property("error"))
         self.assertIn("idMismatch", self.window.status_label.text())
 
     def test_load_ok(self):
         self.answers("C:/a/x.rigposes.json")
-        self.window.load_button.click()
+        self.window.load_action.trigger()
         self.assertEqual(self.window.status_label.text(), "Loaded.")
 
     def test_a_cancelled_file_dialog_sends_nothing(self):
         self.answers(None, None)
-        self.window.save_button.click()
-        self.window.load_button.click()
+        self.window.save_action.trigger()
+        self.window.load_action.trigger()
         self.assertEqual(self.commands.called("saveRigSolverPoses") + self.commands.called("loadRigSolverPoses"), [])
 
 
@@ -419,6 +420,96 @@ class NewSolverTest(unittest.TestCase):
         self.window.create_solver_from(dialog)
         self.assertEqual(self.window.status_label.text(), "bad plug")
         self.assertFalse(self.window.note_row.isVisibleTo(self.window))
+
+
+class Round2(WindowTest):
+    """The feedback round: Tools and Help menus, double click, Zero, the capture guidance, the filtering pickers."""
+
+    def test_the_menu_bar_has_tools_and_help(self):
+        titles = [action.text() for action in self.window.menu_bar.actions()]
+        self.assertEqual(titles, ["Tools", "Help"])
+        tools = [action.text() for action in self.window.tools_menu.actions() if not action.isSeparator()]
+        self.assertEqual(tools, ["Save Poses...", "Load Poses...", "Copy Template Entry", "Create Solvers from File...", "Print Solver", "Print Remap"])
+        helps = self.window.help_menu.actions()
+        self.assertEqual(helps[0].text(), "Pose Solvers editor")
+        self.assertTrue(helps[0].isEnabled())   # docs/pose-solvers.md is in this repo
+
+    def test_double_clicking_a_pose_goes_to_it(self):
+        self.add_captured("a")
+        self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"] = 0
+        self.window.pose_tree.itemDoubleClicked.emit(self.window.pose_tree.topLevelItem(0), 0)
+        self.assertEqual(self.commands.attrs["hero:armFk_00_L_CTRL.rotateZ"], 90)
+        self.assertEqual(self.prompter.asked if hasattr(self.prompter, "asked") else [], [])   # not a rename prompt
+
+    def test_f2_renames(self):
+        self.add_captured("a")
+        self.select_pose("a")
+        self.answers("b")
+        self.window.rename_shortcut.activated.emit()
+        self.assertEqual(self.pose_names(), ["b"])
+
+    def test_zero_calls_the_session_and_reports(self):
+        zeroed = []
+        self.session._zero_rig = lambda namespace: zeroed.append(namespace) or 7
+        self.session.active_namespace = lambda: "hero"
+        self.window.reload()
+        self.assertTrue(self.window.zero_button.isEnabled())
+        self.window.zero_button.click()
+        self.assertEqual(zeroed, ["hero"])
+        self.assertIn("Zeroed 7", self.window.status_label.text())
+
+    def test_zero_without_a_rig_is_off(self):
+        self.assertFalse(self.window.zero_button.isEnabled() and self.session.create_namespace() is None)
+
+    def test_the_capture_button_and_hint_follow_the_pose(self):
+        self.assertEqual(self.window.capture_button.text(), "Capture")
+        self.session.add_pose("slot")
+        self.select_pose("slot")
+        self.assertEqual(self.window.capture_button.text(), "Capture location")
+        self.assertIn("Pose the rig", self.window.capture_hint.text())
+        self.assertIn("Turn Ghosts on", self.window.capture_hint.text())
+        self.session.capture("slot")
+        self.select_pose("slot")
+        self.assertEqual(self.window.capture_button.text(), "Capture again")
+        self.assertIn("Go to Pose", self.window.capture_hint.text())
+
+    def test_print_solver_reports_to_the_status_line(self):
+        self.add_captured("a")
+        self.window.print_solver_action.trigger()
+        self.assertIn("shoulderFix_00_L_CON: mode matrix", self.window.status_label.text())
+        self.assertIn("a=1.000", self.window.status_label.text())
+
+    def test_print_remap_picks_the_only_remap_and_errors_with_none(self):
+        self.window.print_remap_action.trigger()
+        self.assertIn("no remap", self.window.status_label.text())
+        self.commands.remaps["hero:lidRemap_00_M_CON"] = [{"name": "blink"}]
+        self.window.print_remap_action.trigger()
+        self.assertIn('lidRemap_00_M_CON: [{"name": "blink"}]', self.window.status_label.text())
+
+    def test_create_from_file_makes_the_solvers_and_says_so(self):
+        import tempfile
+        self.session.active_namespace = lambda: "hero"
+        entry = {"name": "newFix_00_L_CON", "drivers": [{"source": "armFk_00_L_MOD.start"}], "targets": ["x_00_L_MOD.start"]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "t.json")
+            with open(path, "w") as handle:
+                json.dump({"poseSolvers": [entry]}, handle)
+            self.answers(path)
+            self.window.create_file_action.trigger()
+        self.assertEqual(self.session.solver.node, "hero:newFix_00_L_CON")
+        self.assertEqual(self.commands.called("createRigPoseSolvers")[-1][1]["templateFile"], path.replace("\\", "/"))
+        self.assertIn("newFix_00_L_CON", self.window.status_label.text())
+
+    def test_the_new_solver_dialog_uses_filtering_combos(self):
+        self.session.active_namespace = lambda: "hero"
+        self.session.rig_choices = lambda namespace: self.posesolvers.RigChoices(("armFk_00_L_MOD.start", "spine_00_M_MOD.spine_00_M"), ("x_00_L_MOD.start",), ())
+        dialog = self.window.make_new_solver_dialog()
+        self.addCleanup(dialog.deleteLater)
+        for combo in (dialog.source_combo, dialog.space_combo, dialog.target_combo):
+            self.assertTrue(hasattr(combo, "matching_items"))
+        dialog.source_combo.lineEdit().setText("spine")
+        dialog.source_combo.lineEdit().textEdited.emit("spine")
+        self.assertEqual(dialog.source_combo.matching_items(), ["spine_00_M_MOD.spine_00_M"])   # a control, not only sockets
 
 
 if __name__ == "__main__":

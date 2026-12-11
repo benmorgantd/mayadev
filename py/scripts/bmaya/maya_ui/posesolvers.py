@@ -1,8 +1,8 @@
 """The Pose Solvers editor window (RigModules D98): author a rig's pose solver poses. Qt only; the model is
 bmaya.core.posesolvers.PoseSolverSession and bmaya.maya.posesolvers makes the one that talks to Maya.
 
-Left to right in the docked window, top to bottom here: the toolbar (the rig's namespace, Ghosts, Save, Load, Refresh),
-the solver list, the pose list with a live weight bar per pose and its buttons, and the detail of the selected pose.
+Top to bottom in the docked window: the menu bar (Tools: Save, Load, Copy template entry, Create from file, the prints; Help:
+the markdown docs), the toolbar (the rig's namespace, New solver, Ghosts, Zero, Refresh), the solver list, the pose list with a live weight bar per pose and its buttons, and the detail of the selected pose.
 The window reads the session on a timer while it shows, so the weight bars move as the rig does and an undo shows.
 """
 
@@ -13,15 +13,27 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import bmaya.core.log
 import bmaya.core.posesolvers
 import bmaya.core.prompts
-from bmaya.maya_ui import host, theme
+from bmaya.maya_ui import filtercombo, helpmenu, host, theme
 
 OBJECT_NAME = "bmayaPoseSolvers"
-POLL_MS = 250
+POLL_MS = 400   # the weight bars move at about 2.5 fps: enough to read a weight, and one getRigPoseSolver per solver each tick
 BAR_STEPS = 1000
 FILE_FILTER = "Pose files (*.rigposes.json);;All files (*)"
+SOLVER_LIST_FILTER = "Pose solver lists or templates (*.json)"
 ROOT_NAMESPACE_LABEL = "(root)"
 KIND_LABELS = {bmaya.core.posesolvers.BASE: "Base", bmaya.core.posesolvers.COMBO: "Combo", bmaya.core.posesolvers.UNDEFINED: "Undefined"}
 NAME_ROLE = QtCore.Qt.ItemDataRole.UserRole
+HELP_TIP_CAPTURE = {
+    None: "Select a pose, or Add one, to capture it.",
+    bmaya.core.posesolvers.UNDEFINED: ("1. Pose the rig at this pose (the drivers). 2. Optionally move a target's ghost to where it should be. "
+                                       "3. Capture stores the drivers' location and the ghosts' offsets together."),
+    bmaya.core.posesolvers.BASE: ("To refine: Go to Pose (double click), move a ghost again, Capture. Capture reads the drivers as they are now "
+                                  "and adds the ghost's move to the stored fixup."),
+    bmaya.core.posesolvers.COMBO: ("Pose the rig at the combination, move a ghost if the parents leave an error, Capture. A combo stores only "
+                                   "the fixup on top of its parents."),
+}
+CAPTURE_TEXT = {None: "Capture", bmaya.core.posesolvers.UNDEFINED: "Capture location", bmaya.core.posesolvers.BASE: "Capture again",
+                bmaya.core.posesolvers.COMBO: "Capture combo"}
 
 
 def _button(text: str, icon: str | None, tip: str) -> QtWidgets.QPushButton:
@@ -75,9 +87,11 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.driver_list.setMaximumHeight(90)
         layout.addWidget(self.driver_list)
         row = QtWidgets.QHBoxLayout()
-        self.source_combo = self._combo("A socket such as armFk_00_L_MOD.start (matrix), or a control channel such as armFk_00_L_CTRL.rotateZ (float).")
-        self.space_combo = self._combo("Optional: a socket whose frame the motion is measured in, such as spine_00_M_MOD.end. Matrix mode only.")
-        self.space_combo.lineEdit().setPlaceholderText("space (optional)")
+        self.source_combo = self._combo("A control or a bind joint (socket) such as armFk_00_L_MOD.start (matrix), or a control channel such as "
+                                        "armFk_00_L_CTRL.rotateZ (float). Type to filter.")
+        self.space_combo = self._combo("Optional, matrix mode only. The driver's motion is measured in the frame of this control or socket, such as "
+                                       "spine_00_M_MOD.end: the pose then holds when the spine moves. Left empty, it is measured from the driver's rest in the world.")
+        self.space_combo.lineEdit().setPlaceholderText("measure relative to (optional)")
         self.add_driver_button = _button("Add driver", "plus", "Add this driver to the solver.")
         self.remove_driver_button = _button("", "minus", "Remove the selected driver.")
         row.addWidget(self.source_combo, 2)
@@ -91,7 +105,7 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.target_list.setMaximumHeight(90)
         layout.addWidget(self.target_list)
         row = QtWidgets.QHBoxLayout()
-        self.target_combo = self._combo("A child plug that gets a fixup, such as deltoidHelper_00_L_MOD.start. A plug has one solver at most.")
+        self.target_combo = self._combo("A child plug that gets a fixup, such as deltoidHelper_00_L_MOD.start. A plug has one solver at most. Type to filter.")
         self.add_target_button = _button("Add target", "plus", "Add this child plug to the solver.")
         self.remove_target_button = _button("", "minus", "Remove the selected target.")
         row.addWidget(self.target_combo, 1)
@@ -121,10 +135,8 @@ class NewSolverDialog(QtWidgets.QDialog):
         self._on_mode(self.mode_combo.currentText())
 
     @staticmethod
-    def _combo(tip: str) -> QtWidgets.QComboBox:
-        combo = QtWidgets.QComboBox()
-        combo.setEditable(True)
-        combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+    def _combo(tip: str) -> filtercombo.FilterCombo:
+        combo = filtercombo.FilterCombo()
         combo.setToolTip(tip)
         return combo
 
@@ -159,7 +171,7 @@ class NewSolverDialog(QtWidgets.QDialog):
         if not source:
             return
         self.drivers.append(bmaya.core.posesolvers.DriverSpec(source, space))
-        self.driver_list.addItem(f"{source}   (space {space})" if space else source)
+        self.driver_list.addItem(f"{source}   (relative to {space})" if space else source)
         self.source_combo.setCurrentIndex(-1)
         self.source_combo.clearEditText()
         self.space_combo.setCurrentIndex(-1)
@@ -220,6 +232,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
+        self._build_menu_bar(layout)
 
         toolbar = QtWidgets.QHBoxLayout()
         self.namespace_combo = QtWidgets.QComboBox()
@@ -227,11 +240,10 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.new_button = _button("New solver", "plus", "Make a pose solver on this rig: a name, drivers and targets. It lives in the scene only; Copy template entry gives the JSON to paste into the rig template.")
         self.ghosts_button = _button("Ghosts", "eye", "Show the ghosts and the pose display: move a ghost, then Capture to record it as the fixup. Hidden when the window closes.")
         self.ghosts_button.setCheckable(True)
-        self.save_button = _button("Save", "save", "Write the selected solver's poses to a pose file (not undoable).")
-        self.load_button = _button("Load", "load", "Replace the selected solver's poses with a pose file's.")
+        self.zero_button = _button("Zero", None, "Put every control of this rig back to rest (the bind pose), in one undo step.")
         self.refresh_button = _button("", "rotate", "Read the scene again.")
         toolbar.addWidget(self.namespace_combo, 1)
-        for button in (self.new_button, self.ghosts_button, self.save_button, self.load_button, self.refresh_button):
+        for button in (self.new_button, self.ghosts_button, self.zero_button, self.refresh_button):
             toolbar.addWidget(button)
         layout.addLayout(toolbar)
 
@@ -271,7 +283,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout()
         self.add_button = _button("Add", "plus", "Add an undefined pose slot (weight 0). Capture it with the rig posed.")
         self.combo_button = _button("Combo", "plus", "Add a combo of the 2 to 4 base poses selected, captured with the rig posed at the combination.")
-        self.rename_button = _button("Rename", "pencil", "Rename the pose. Combos that name it follow.")
+        self.rename_button = _button("Rename", "pencil", "Rename the pose (F2). Combos that name it follow.")
         self.remove_button = _button("Remove", "minus", "Remove the selected poses.")
         self.mirror_button = _button("Mirror to", "mirror", "Copy the pose to the other side's solver, reflected across X.")
         for button in (self.add_button, self.combo_button, self.rename_button, self.remove_button, self.mirror_button):
@@ -289,12 +301,16 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.detail_tree.setMinimumHeight(70)
         detail_layout.addWidget(self.detail_tree, 1)
         row = QtWidgets.QHBoxLayout()
-        self.go_button = _button("Go to Pose", "pose", "Set the controls to the pose stored with it. Nothing is keyed.")
+        self.go_button = _button("Go to Pose", "pose", "Set the controls to the pose stored with it. Nothing is keyed. Double click a pose does the same.")
         self.capture_button = _button("Capture", "target", "Store the drivers as they are now as the pose's location, and the ghosts as its fixups.")
         self.capture_button.setProperty("primary", True)
         row.addWidget(self.go_button)
         row.addWidget(self.capture_button)
         detail_layout.addLayout(row)
+        self.capture_hint = QtWidgets.QLabel()
+        self.capture_hint.setWordWrap(True)
+        self.capture_hint.setProperty("muted", True)
+        detail_layout.addWidget(self.capture_hint)
         splitter.addWidget(detail_box)
         splitter.setSizes([110, 220, 160])
 
@@ -307,12 +323,14 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.new_button.clicked.connect(self._on_new)
         self.copy_entry_button.clicked.connect(self._on_copy_entry)
         self.ghosts_button.clicked.connect(self._on_ghosts)
-        self.save_button.clicked.connect(self._on_save)
-        self.load_button.clicked.connect(self._on_load)
+        self.zero_button.clicked.connect(self._on_zero)
         self.refresh_button.clicked.connect(lambda: self.run(self.session.refresh))
         self.solver_tree.itemSelectionChanged.connect(self._on_solver_selected)
         self.pose_tree.itemSelectionChanged.connect(self._on_poses_selected)
-        self.pose_tree.itemDoubleClicked.connect(lambda *args: self._on_rename())
+        self.pose_tree.itemDoubleClicked.connect(lambda *args: self._on_go())
+        self.rename_shortcut = QtGui.QShortcut(QtGui.QKeySequence("F2"), self.pose_tree)
+        self.rename_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+        self.rename_shortcut.activated.connect(self._on_rename)
         self.add_button.clicked.connect(self._on_add)
         self.combo_button.clicked.connect(self._on_combo)
         self.rename_button.clicked.connect(self._on_rename)
@@ -328,6 +346,32 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.session.selection_changed.connect(self.reload_selection)
         self.session.weights_changed.connect(self.reload_weights)
         self.reload()
+
+    def _build_menu_bar(self, layout: QtWidgets.QVBoxLayout) -> None:
+        """Tools holds what is needed now and then (files, prints, creating from a file), Help opens the docs."""
+        self.menu_bar = QtWidgets.QMenuBar(self)
+        layout.setMenuBar(self.menu_bar)
+        self.tools_menu = helpmenu.add_menu(self.menu_bar, "Tools")
+        add = lambda text, callback, tip: helpmenu.add_action(self.tools_menu, text, callback, tip)
+        self.save_action = add("Save Poses...", self._on_save, "Write the selected solver's poses to a pose file (not undoable).")
+        self.load_action = add("Load Poses...", self._on_load, "Replace the selected solver's poses with a pose file's.")
+        self.tools_menu.addSeparator()
+        self.copy_entry_action = add("Copy Template Entry", self._on_copy_entry,
+                                     "Put the poseSolvers entry of the solver made here (JSON) on the clipboard, to paste into the rig template.")
+        self.create_file_action = add("Create Solvers from File...", self._on_create_from_file,
+                                      "Build solvers on this rig from a JSON file: a rig template, or a list of poseSolvers entries. Scene only.")
+        self.tools_menu.addSeparator()
+        self.print_solver_action = add("Print Solver", self._on_print_solver, "Log the selected solver's mode, drivers, targets, status and weights.")
+        self.print_remap_action = add("Print Remap", self._on_print_remap, "Log a rigRemap node's channels as the template's JSON (the ramp as sculpted now).")
+        self.help_menu = helpmenu.add_help_menu(self.menu_bar, self.help_links())
+
+    @staticmethod
+    def help_links() -> list[helpmenu.HelpLink]:
+        return [helpmenu.HelpLink("Pose Solvers editor", helpmenu.mayadev_doc("pose-solvers.md")),
+                helpmenu.HelpLink("RigModules: pose solver", helpmenu.rigmodules_doc("pose-solver.md")),
+                helpmenu.HelpLink("RigModules: remap", helpmenu.rigmodules_doc("remap.md")),
+                helpmenu.HelpLink("RigModules: template keys", helpmenu.rigmodules_doc("templates.md")),
+                helpmenu.HelpLink("RigModules: commands", helpmenu.rigmodules_doc("commands.md"))]
 
     # --- showing the session
 
@@ -416,8 +460,12 @@ class PoseSolversWindow(QtWidgets.QWidget):
         has_solver = solver is not None
         base_selected = [name for name in selected if solver and solver.pose(name) and solver.pose(name).kind == bmaya.core.posesolvers.BASE]
         twin = session.twin()
-        self.save_button.setEnabled(has_solver)
-        self.load_button.setEnabled(has_solver)
+        self.save_action.setEnabled(has_solver)
+        self.load_action.setEnabled(has_solver)
+        self.print_solver_action.setEnabled(has_solver)
+        self.copy_entry_action.setEnabled(session.created is not None)
+        self.create_file_action.setEnabled(session.create_namespace() is not None)
+        self.zero_button.setEnabled(session.create_namespace() is not None)
         self.ghosts_button.setEnabled(bool(session.namespaces))
         self.ghosts_button.setChecked(session.ghosts_visible)
         self.add_button.setEnabled(has_solver)
@@ -430,6 +478,12 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.mirror_button.setToolTip("Copy the pose to the other side's solver, reflected across X." if twin else
                                       "Needs the other side's solver (_L_ and _R_ in the names) in the scene.")
         self.capture_button.setEnabled(pose is not None and len(selected) == 1)
+        kind = pose.kind if pose is not None and len(selected) == 1 else None
+        self.capture_button.setText(CAPTURE_TEXT[kind])
+        hint = HELP_TIP_CAPTURE[kind]
+        if kind is not None and not session.ghosts_visible:
+            hint += " Turn Ghosts on to move a ghost."
+        self.capture_hint.setText(hint)
         self.go_button.setEnabled(bool(pose is not None and pose.can_go_to and len(selected) == 1))
         self.go_button.setToolTip("Set the controls to the pose stored with it. Nothing is keyed." if pose is None or pose.can_go_to
                                   else "This pose has no stored control pose: capture it with the rig posed first.")
@@ -506,6 +560,43 @@ class PoseSolversWindow(QtWidgets.QWidget):
         created = self.run(self.session.create_solver, **dialog.values())
         if created:
             self.say(f"Created {created.node}. It is in this scene only: copy its template entry to keep it.")
+
+    def _on_zero(self) -> None:
+        count = self.run(self.session.zero)
+        if count is not None:
+            self.say(f"Zeroed {count} control(s).")
+
+    def _on_print_solver(self) -> None:
+        text = self.run(self.session.report)
+        if text:
+            bmaya.core.log.info(text)
+            self.say(text)
+
+    def _on_print_remap(self) -> None:
+        nodes = self.session.remap_nodes()
+        if not nodes:
+            self.run(self._no_remaps)
+            return
+        names = [bmaya.core.posesolvers.split_node(node)[1] for node in nodes]
+        node = nodes[0] if len(nodes) == 1 else None
+        if node is None:
+            chosen = self.prompter.choose("Print Remap", "Remap:", names)
+            node = nodes[names.index(chosen)] if chosen in names else None
+        if node:
+            text = self.run(self.session.remap_report, node)
+            if text:
+                bmaya.core.log.info(text)
+                self.say(text)
+
+    def _no_remaps(self) -> None:
+        raise bmaya.core.posesolvers.PoseSolverError("This rig has no remap node.")
+
+    def _on_create_from_file(self) -> None:
+        file = self.prompter.ask_file("Create Pose Solvers", SOLVER_LIST_FILTER, save=False)
+        if file:
+            nodes = self.run(self.session.create_from_file, file)
+            if nodes:
+                self.say(f"Created {', '.join(bmaya.core.posesolvers.split_node(node)[1] for node in nodes)}. They are in this scene only.")
 
     def _on_copy_entry(self) -> None:
         created = self.session.created

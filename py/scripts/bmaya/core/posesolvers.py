@@ -21,6 +21,8 @@ from typing import Any
 import bmaya.core.observable
 
 SOLVER_TYPE = "rigPoseSolver"
+REMAP_TYPE = "rigRemap"
+WEIGHT_DECIMALS = 2   # a weight shows with this many decimals, so a smaller move is not a change
 BASE, COMBO, UNDEFINED = "base", "combo", "undefined"
 MIN_COMBO_PARENTS, MAX_COMBO_PARENTS = 2, 4
 SIDE_PATTERN = re.compile(r"_([LR])_")
@@ -333,12 +335,14 @@ class PoseSolverSession:
     def __init__(self, commands: Any, *, active_namespace: Callable[[], str | None] = lambda: None,
                  poses_folder: Callable[[str], str] = lambda namespace: "",
                  rig_choices: Callable[[str], RigChoices] = lambda namespace: RigChoices(),
-                 create_solvers: Callable[[list[dict], str], list[str]] | None = None) -> None:
+                 create_solvers: Callable[..., list[str]] | None = None,
+                 zero_rig: Callable[[str], int] | None = None) -> None:
         self.commands = commands
         self.active_namespace = active_namespace
         self.poses_folder = poses_folder
         self.rig_choices = rig_choices
         self._create_solvers = create_solvers or self._create_with_commands
+        self._zero_rig = zero_rig
         self.created: CreatedSolver | None = None   # the last solver made here, until it is gone
         self.changed = bmaya.core.observable.Event()
         self.weights_changed = bmaya.core.observable.Event()
@@ -422,8 +426,12 @@ class PoseSolverSession:
         new = (self.solver.structure() if self.solver else None, tuple(sorted(self.nodes)))
         if old != new:
             self.changed.emit()
-        elif previous and self.solver and [pose.weight for pose in previous.poses] != [pose.weight for pose in self.solver.poses]:
+        elif previous and self.solver and self._weights(previous) != self._weights(self.solver):
             self.weights_changed.emit()
+
+    @staticmethod
+    def _weights(solver: SolverInfo) -> list[float]:
+        return [round(pose.weight, WEIGHT_DECIMALS) for pose in solver.poses]
 
     # --- selection
 
@@ -627,8 +635,9 @@ class PoseSolverSession:
 
     # --- a new solver
 
-    def _create_with_commands(self, solvers: list[dict], namespace: str) -> list[str]:
-        return list(self.commands.createRigPoseSolvers(solvers=json.dumps(solvers), namespace=namespace) or [])
+    def _create_with_commands(self, solvers: list[dict], namespace: str, template_file: str | None = None) -> list[str]:
+        kwargs = {"templateFile": template_file.replace("\\", "/")} if template_file else {}
+        return list(self.commands.createRigPoseSolvers(solvers=json.dumps(solvers), namespace=namespace, **kwargs) or [])
 
     def create_namespace(self) -> str | None:
         """The rig a new solver goes on: the one the user picked, else the active rig, else the one shown. None when the
@@ -674,6 +683,68 @@ class PoseSolverSession:
             self.select_namespace(namespace)
         self.select_solver(nodes[0])   # emits changed, so created is set first
         return self.created
+
+    def create_from_file(self, file: str) -> list[str]:
+        """Makes the solvers of a JSON file on the rig a new solver would go on: a template (an object with a `poseSolvers` list,
+        which also gives the command its path, so a relative `poseFile` resolves from its asset) or a bare list of entries. The
+        file is checked for a name the rig's solvers already have. One undo step. Returns the node names; the first is selected."""
+        namespace = self.create_namespace()
+        if namespace is None:
+            raise PoseSolverError("There is no RigModules rig in the scene to put solvers on.")
+        try:
+            with open(file, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError) as error:
+            raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error
+        is_template = isinstance(data, dict) and isinstance(data.get("poseSolvers"), list)
+        solvers = data["poseSolvers"] if is_template else data
+        if not isinstance(solvers, list) or not solvers or not all(isinstance(entry, dict) for entry in solvers):
+            raise PoseSolverError(f"{file} holds neither a list of pose solvers nor a template with a poseSolvers list.")
+        taken = set(self.taken_names())
+        for entry in solvers:
+            if entry.get("name") in taken:
+                raise PoseSolverError(f"There is already a solver named {entry['name']}.")
+        nodes = self._edit("Create solvers", lambda: self._create_solvers(solvers, namespace, file if is_template else None))
+        if nodes:
+            if namespace != self.namespace and namespace in self.namespaces:
+                self.select_namespace(namespace)
+            self.select_solver(nodes[0])
+        return list(nodes)
+
+    # --- reports
+
+    def report(self) -> str:
+        """One line about the selected solver: mode, drivers, targets, status and each pose's live weight. For the log."""
+        solver = self._need_solver()
+        weights = ", ".join(f"{pose.name}={pose.weight:.3f}" for pose in solver.poses) or "no poses"
+        return (f"{solver.name}: mode {solver.mode}, drivers {list(solver.drivers)}, targets {list(solver.targets)}, "
+                f"status {solver.status or 'ok'}, weights: {weights}")
+
+    def remap_nodes(self) -> list[str]:
+        """The rigRemap nodes of the current namespace."""
+        return sorted(node for node in self.commands.ls(type=REMAP_TYPE) or [] if split_node(node)[0] == self.namespace)
+
+    def remap_report(self, node: str) -> str:
+        """A remap's channels as the template's JSON, the ramp as sculpted now (getRigRemap)."""
+        try:
+            channels = json.loads(self.commands.getRigRemap(node))
+        except ValueError as error:
+            raise PoseSolverError(f"getRigRemap({node}) returned text that is not JSON.") from error
+        return f"{split_node(node)[1]}: {json.dumps(channels)}"
+
+    # --- zero
+
+    def zero(self) -> int:
+        """Puts every control of the rig whose solvers are shown back to rest (the Zero pose of the pose tools) in one undo step,
+        and reads the scene again. Returns how many controls changed."""
+        if self._zero_rig is None:
+            raise PoseSolverError("This session has no way to zero a rig.")
+        namespace = self.create_namespace()
+        if namespace is None:
+            raise PoseSolverError("There is no RigModules rig in the scene to zero.")
+        count = self._zero_rig(namespace)
+        self.poll()
+        return count
 
     # --- the display
 

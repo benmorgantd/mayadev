@@ -21,6 +21,7 @@ class FakeCommands:
         self.attrs = {}          # plug -> value
         self.ghosts = []         # namespaces whose ghosts show
         self.chunks = []         # ("open", name) / ("close",)
+        self.remaps = {}         # remap node -> the channels getRigRemap returns
         self.fail_with = None    # a RuntimeError message the next pose command raises
 
     def add_solver(self, node, **kwargs):
@@ -38,7 +39,12 @@ class FakeCommands:
 
     # scene
     def ls(self, type=None):
+        if type == "rigRemap":
+            return list(self.remaps)
         return list(self.solvers) if type == "rigPoseSolver" else []
+
+    def getRigRemap(self, node):
+        return json.dumps(self.remaps[node])
 
     def objExists(self, plug):
         return plug in self.attrs

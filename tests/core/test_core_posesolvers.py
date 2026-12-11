@@ -588,5 +588,83 @@ class NewSolverSession(unittest.TestCase):
         self.assertEqual(session.rig_choices("hero"), choices)
 
 
+class Round2(unittest.TestCase):
+    """Zero, the reports, creating from a file and the weight rounding."""
+
+    def test_zero_goes_to_the_injected_rig_in_the_create_namespace(self):
+        zeroed = []
+        commands, session = scene(active_namespace=lambda: "hero", zero_rig=lambda namespace: zeroed.append(namespace) or 3)
+        self.assertEqual(session.zero(), 3)
+        self.assertEqual(zeroed, ["hero"])
+
+    def test_zero_needs_a_way_and_a_rig(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        with self.assertRaises(posesolvers.PoseSolverError):
+            session.zero()
+        empty = posesolvers.PoseSolverSession(FakeCommands(), zero_rig=lambda namespace: 0)
+        with self.assertRaises(posesolvers.PoseSolverError):
+            empty.zero()
+
+    def test_report_names_mode_drivers_targets_status_and_weights(self):
+        commands, session = scene()
+        session.add_pose("a")
+        session.capture("a")
+        self.assertEqual(session.report(), "shoulderFix_00_L_CON: mode matrix, drivers ['armFk_00_L_MOD.start'], "
+                                           "targets ['deltoid_00_L_MOD.start'], status ok, weights: a=1.000")
+
+    def test_remaps_of_the_namespace_and_their_report(self):
+        commands, session = scene()
+        commands.remaps = {"hero:lidRemap_00_M_CON": [{"name": "blink"}], "other:x_00_M_CON": []}
+        self.assertEqual(session.remap_nodes(), ["hero:lidRemap_00_M_CON"])
+        self.assertEqual(session.remap_report("hero:lidRemap_00_M_CON"), 'lidRemap_00_M_CON: [{"name": "blink"}]')
+
+    def write(self, data):
+        import tempfile
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        path = os.path.join(folder, "t.json")
+        with open(path, "w") as handle:
+            json.dump(data, handle)
+        return path
+
+    ENTRY = {"name": "newFix_00_L_CON", "drivers": [{"source": "armFk_00_L_MOD.start"}], "targets": ["x_00_L_MOD.start"]}
+
+    def test_create_from_a_bare_list_passes_no_template_file(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        nodes = session.create_from_file(self.write([self.ENTRY]))
+        self.assertEqual(nodes, ["hero:newFix_00_L_CON"])
+        self.assertIsNone(commands.called("createRigPoseSolvers")[-1][1]["templateFile"])
+        self.assertEqual(session.solver.node, "hero:newFix_00_L_CON")
+        self.assertIn(("open", "Create solvers"), commands.chunks)
+
+    def test_create_from_a_template_passes_its_path(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        path = self.write({"poseSolvers": [self.ENTRY]})
+        session.create_from_file(path)
+        self.assertEqual(commands.called("createRigPoseSolvers")[-1][1]["templateFile"], path.replace("\\", "/"))
+
+    def test_create_from_a_file_refuses_what_is_wrong_before_sending(self):
+        commands, session = scene(active_namespace=lambda: "hero")
+        for data in ({"nothing": 1}, [], [5], [dict(self.ENTRY, name="shoulderFix_00_L_CON")]):
+            with self.assertRaises(posesolvers.PoseSolverError):
+                session.create_from_file(self.write(data))
+        with self.assertRaises(posesolvers.PoseSolverError):
+            session.create_from_file(os.path.join(os.path.dirname(__file__), "no_such_file.json"))
+        self.assertEqual(commands.called("createRigPoseSolvers"), [])
+
+    def test_a_weight_moving_under_the_shown_precision_is_not_a_change(self):
+        commands, session = scene()
+        session.add_pose("a")
+        session.capture("a")
+        events = []
+        session.weights_changed.connect(lambda: events.append(1))
+        commands.solvers[LEFT].weights["a"] = 0.996
+        session.poll()
+        self.assertEqual(events, [])
+        commands.solvers[LEFT].weights["a"] = 0.9
+        session.poll()
+        self.assertEqual(events, [1])
+
+
 if __name__ == "__main__":
     unittest.main()

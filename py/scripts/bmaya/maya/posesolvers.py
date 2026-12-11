@@ -13,6 +13,7 @@ import bmaya.core.driver_catalog
 import bmaya.core.posesolvers
 import bmaya.maya.activerig
 import bmaya.maya.posesolvertools
+import bmaya.maya.posetools
 
 
 def active_namespace() -> str | None:
@@ -36,9 +37,9 @@ def poses_folder(namespace: str) -> str:
 
 
 def read_rig_choices(namespace: str) -> bmaya.core.posesolvers.RigChoices:
-    """What the New Solver pickers offer for the rig in a namespace. Sockets are the candidate drivers
-    (`getRigConstraintCandidates`) that are not controls, asked of one control per module so each module's sockets show
-    from another module; child plugs come from the module types (RigModules has no query for them); channels are every
+    """What the New Solver pickers offer for the rig in a namespace. `sockets` are every candidate driver
+    (`getRigConstraintCandidates`), controls and sockets (bind joints) alike, asked of one control per module so each
+    module's entries show from another module; child plugs come from the module types (RigModules has no query for them); channels are every
     control's channels. A part that cannot be read is left out: the dialog's pickers are editable."""
     rigs = rigmodules.query.get_rigs(namespace)
     if not rigs:
@@ -55,7 +56,7 @@ def read_rig_choices(namespace: str) -> bmaya.core.posesolvers.RigChoices:
         except RuntimeError:
             continue
     entries = bmaya.core.driver_catalog.build_entries(namespace, sorted(candidate_ids), controls)
-    sockets = tuple(entry.id for entry in entries if entry.kind == bmaya.core.driver_catalog.KIND_SOCKET)
+    sockets = tuple(entry.id for entry in entries)
     plugs = bmaya.core.posesolvers.child_plug_ids((leaf(control.module), control.module_type) for control in first_of_module.values())
     channels: list[str] = []
     try:
@@ -66,11 +67,20 @@ def read_rig_choices(namespace: str) -> bmaya.core.posesolvers.RigChoices:
     return bmaya.core.posesolvers.RigChoices(sockets, tuple(plugs), tuple(channels))
 
 
+def zero_rig(namespace: str) -> int:
+    """Puts the controls of the rig in a namespace to rest (the pose tools' Zero). Returns how many changed."""
+    rigs = rigmodules.query.get_rigs(namespace)
+    if not rigs:
+        raise RuntimeError(f"There is no rig in the namespace '{namespace}'.")
+    return bmaya.maya.posetools.zero_pose([rigs[0].rig_root])
+
+
 def make_session() -> bmaya.core.posesolvers.PoseSolverSession:
     """A session on this Maya. It follows the active rig tracker (a listener is held weakly, so a closed window's
     session is not kept alive by it)."""
     session = bmaya.core.posesolvers.PoseSolverSession(cmds, active_namespace=active_namespace, poses_folder=poses_folder,
                                                         rig_choices=read_rig_choices,
-                                                        create_solvers=bmaya.maya.posesolvertools.create_pose_solvers)
+                                                        create_solvers=bmaya.maya.posesolvertools.create_pose_solvers,
+                                                        zero_rig=zero_rig)
     bmaya.maya.activerig.ActiveRigTracker.changed.connect(session.follow_active_rig)
     return session
