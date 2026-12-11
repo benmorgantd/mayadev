@@ -16,6 +16,7 @@ from bmaya.maya_ui.widgets import ListModel, NoticeBar, menu_action
 
 FILE, NAME, STATUS, VERSIONS, SAVE, LOAD = range(6)
 ICON_SIZE = 32   # the Save and Load buttons show only an icon, so it fills the button
+INFO_ICON_SIZE = 32   # the info icon of a row that has more to say (twice the default icon size)
 MIN_TABLE_HEIGHT = 120   # the file table never shrinks below a few rows, whatever else the tab holds
 MIN_COLUMN_WIDTH = 60
 MIN_FIELD_CHARS = 12   # a drop-down in a form shows this many characters at least
@@ -110,9 +111,9 @@ class _StatusDelegate(QtWidgets.QStyledItemDelegate):
         super().initStyleOption(option, index)
         row = index.model().item(index.row())
         if row.more:
-            option.icon = theme.icon("info")
+            option.icon = theme.sized_icon("info", INFO_ICON_SIZE)
             option.features |= QtWidgets.QStyleOptionViewItem.ViewItemFeature.HasDecoration
-            option.decorationSize = QtCore.QSize(16, 16)
+            option.decorationSize = QtCore.QSize(INFO_ICON_SIZE, INFO_ICON_SIZE)
 
 
 class FileStatusTable(QtWidgets.QTableView):

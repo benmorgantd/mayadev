@@ -525,6 +525,7 @@ class EditorView(unittest.TestCase):
         option = QtWidgets.QStyleOptionViewItem()
         delegate.initStyleOption(option, model.index(1, 2))
         self.assertFalse(option.icon.isNull())
+        self.assertEqual(option.decorationSize.width(), 32)
         plain_option = QtWidgets.QStyleOptionViewItem()
         delegate.initStyleOption(plain_option, model.index(0, 2))
         self.assertTrue(plain_option.icon.isNull())
