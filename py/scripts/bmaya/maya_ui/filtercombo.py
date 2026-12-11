@@ -69,8 +69,11 @@ class FilterCombo(QtWidgets.QComboBox):
         self.lineEdit().returnPressed.connect(self._on_return)
         completer.activated[str].connect(self._on_activated)
         # Qt moves focus on Tab inside QWidget.event, before keyPressEvent, so the key is only seen by a filter on the line edit
-        # (the completer forwards the popup's keys there too).
+        # While the popup is open it holds the keyboard and the completer handles its Tab itself (no focus change, nothing taken), so
+        # the popup is watched too. The completer's widget is the combo, so the combo is watched as well.
         self.lineEdit().installEventFilter(self)
+        self.installEventFilter(self)
+        completer.popup().installEventFilter(self)
 
     def items(self) -> list[str]:
         return [self.itemText(index) for index in range(self.count())]
@@ -108,12 +111,12 @@ class FilterCombo(QtWidgets.QComboBox):
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         """Tab with a filter typed takes the first match and is used up, so focus stays; with nothing to take, and for Shift+Tab, it
         moves focus as usual. Enter with the popup closed emits returnPressed and is used up, so a dialog's default button is not pressed."""
-        if watched is self.lineEdit() and event.type() == QtCore.QEvent.Type.KeyPress:
+        if watched in (self, self.lineEdit(), self.completer().popup()) and event.type() == QtCore.QEvent.Type.KeyPress:
             key = event.key()
             if key == QtCore.Qt.Key.Key_Tab and not event.modifiers() & ~QtCore.Qt.KeyboardModifier.KeypadModifier:
                 if self._take_first_match():
                     return True
-            elif key in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter) and not self.completer().popup().isVisible():
+            elif watched is self.lineEdit() and key in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter) and not self.completer().popup().isVisible():
                 self.lineEdit().returnPressed.emit()
                 return True
         return super().eventFilter(watched, event)

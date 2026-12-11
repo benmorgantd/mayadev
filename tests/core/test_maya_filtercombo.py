@@ -106,6 +106,17 @@ class Combo(unittest.TestCase):
         QtTest.QTest.keyClick(combo.lineEdit(), QtCore.Qt.Key.Key_Return)
         self.assertEqual(added, [ITEMS[1]])
 
+    def test_tab_in_the_open_popup_takes_the_first_match_and_keeps_focus(self):
+        # While the popup is open it holds the keyboard: the key goes to the popup, not the line edit.
+        combo, button, QtTest, QtCore = self.tab_setup()
+        QtTest.QTest.keyClicks(combo.lineEdit(), "_R_ start")
+        popup = combo.completer().popup()
+        self.assertTrue(popup.isVisible())
+        QtTest.QTest.keyClick(popup, QtCore.Qt.Key.Key_Tab)
+        self.assertEqual((combo.currentText(), combo.currentIndex()), (ITEMS[1], 1))
+        self.assertFalse(popup.isVisible())
+        self.assertTrue(combo.lineEdit().hasFocus())
+
     def test_tab_takes_the_best_of_several_matches(self):
         combo, button, QtTest, QtCore = self.tab_setup()
         QtTest.QTest.keyClicks(combo.lineEdit(), "armfk")
