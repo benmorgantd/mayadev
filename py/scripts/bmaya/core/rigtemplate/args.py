@@ -78,8 +78,12 @@ MODULE_ARGS: dict[str, tuple[ArgSpec, ...]] = {
     ),
 }
 
-# Fields of the module entry itself, beside moduleArgs.
+# Fields of the module entry itself, beside moduleArgs. The control shapes are RigModules docs/controls.md (Shapes); the schema command
+# will list them too. `Axis` is the marker locators' shape and is not offered for a module's controls.
 SHAPE_DEFAULT = "Box"
+SHAPES = ("Box", "Sphere", "Cylinder", "Capsule", "Dome", "Diamond", "Pivot",
+          "Circle", "Square", "Triangle", "PointedCircle", "HalfCircleArrow", "CircleArrow",
+          "SingleArrow", "FourArrow", "CircleStick", "ArchedDoubleArrow")
 
 
 def spec_for(module_type: str) -> tuple[ArgSpec, ...]:

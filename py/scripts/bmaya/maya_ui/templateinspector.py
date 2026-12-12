@@ -21,6 +21,25 @@ PARENT_TIPS = {"parentStructure": "A child plug's control is parented under the 
                "matrixParentStructure": "A child plug takes its matrix from the socket without being parented under it."}
 
 
+class _Page(QtWidgets.QWidget):
+    """The scrolled page. It never shrinks below what its layout needs, so a window shorter than the page scrolls it and never squeezes
+    (and clips) the fields."""
+
+    def event(self, event: QtCore.QEvent) -> bool:
+        result = super().event(event)
+        if event.type() in (QtCore.QEvent.Type.LayoutRequest, QtCore.QEvent.Type.Show):
+            self.settle()
+        return result
+
+    def settle(self) -> None:
+        """Makes the page at least as tall as its layout needs, now: the scroll area gives a new page the height of its window first."""
+        if self.layout() is not None:
+            needed = self.layout().totalMinimumSize().height()
+            self.setMinimumHeight(needed)
+            if self.height() < needed:
+                self.resize(self.width(), needed)
+
+
 class Inspector(QtWidgets.QScrollArea):
     edited = QtCore.Signal(str, object)   # text for the undo stack, apply(template)
 
@@ -78,11 +97,13 @@ class Inspector(QtWidgets.QScrollArea):
         mirror.toggled.connect(lambda checked, old=node.id: self._emit(f"Set mirror of {old}", functools.partial(
             edit.set_field, module=old, key="mirror", value=True if checked else None)))
         form.addRow("", mirror)
-        shape = templatefields.NameEdit(module_args.SHAPE_DEFAULT)
-        shape.set_value(entry.get("shapeType", ""))
-        shape.setToolTip("The control shape of the module's controls. Empty uses Box.")
-        shape.changed.connect(lambda value, old=node.id: self._emit(f"Set shape of {old}", functools.partial(
-            edit.set_field, module=old, key="shapeType", value=value or None)))
+        shape = QtWidgets.QComboBox()
+        current = str(entry.get("shapeType") or module_args.SHAPE_DEFAULT)
+        shape.addItems(module_args.SHAPES if current in module_args.SHAPES else (current,) + module_args.SHAPES)   # a shape the table lacks stays
+        shape.setCurrentText(current)
+        shape.setToolTip(f"The shape of the module's controls. {module_args.SHAPE_DEFAULT} is the default and is left out of the template.")
+        shape.activated.connect(lambda _index, old=node.id, combo=shape: self._emit(f"Set shape of {old}", functools.partial(
+            edit.set_field, module=old, key="shapeType", value=None if combo.currentText() == module_args.SHAPE_DEFAULT else combo.currentText())))
         form.addRow("Shape", shape)
 
         arguments = widgets.CollapsibleSection("Arguments")
@@ -104,6 +125,7 @@ class Inspector(QtWidgets.QScrollArea):
         self._problems_box = QtWidgets.QVBoxLayout()
         layout.insertLayout(1, self._problems_box)
         self.update_problems(node)
+        page.settle()
         self.shown_id = node.id
 
     def show_other(self, node: rig_graph.Node) -> None:
@@ -143,7 +165,7 @@ class Inspector(QtWidgets.QScrollArea):
     # ---- building the page -----------------------------------------------------------------
 
     def _new_page(self, title: str) -> tuple[QtWidgets.QWidget, QtWidgets.QFormLayout]:
-        page = QtWidgets.QWidget()
+        page = _Page()
         page.setObjectName("transparentScrollContents")
         outer = QtWidgets.QVBoxLayout(page)
         outer.setContentsMargins(8, 8, 8, 8)

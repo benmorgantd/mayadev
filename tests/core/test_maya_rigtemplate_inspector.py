@@ -112,6 +112,29 @@ class InspectorTest(unittest.TestCase):
         self.assertEqual(self.window.inspector.shown_id, "shoulderSpace_00_L_CON")
         self.assertEqual(fields(self.window.inspector, QtWidgets.QLineEdit), [])
 
+    def test_a_short_window_scrolls_the_page_and_never_squeezes_the_fields(self):
+        from bmaya.maya_ui import templatefields
+        self.window.resize(1100, 380)
+        self.select("arm_00_L_MOD")
+        _APP = QtWidgets.QApplication.instance()
+        for _pass in range(3):   # a page's layout settles over a few passes of the event loop
+            _APP.processEvents()
+        page =self.window.inspector.widget()
+        self.assertGreaterEqual(page.height(), page.layout().totalMinimumSize().height())
+        for joints in fields(self.window.inspector, templatefields.JointList):
+            self.assertGreaterEqual(joints.height(), joints.sizeHint().height())
+
+    def test_the_shape_is_a_combo_and_the_default_is_left_out_of_the_template(self):
+        self.select("arm_00_L_MOD")
+        combo = next(c for c in fields(self.window.inspector, QtWidgets.QComboBox) if c.findText("Sphere") >= 0)
+        self.assertEqual(combo.currentText(), "Box")
+        combo.setCurrentText("Sphere")
+        combo.activated.emit(combo.currentIndex())
+        self.assertEqual(self.module_template("arm_00_L_MOD")["shapeType"], "Sphere")
+        combo.setCurrentText("Box")
+        combo.activated.emit(combo.currentIndex())
+        self.assertNotIn("shapeType", self.module_template("arm_00_L_MOD"))
+
     def test_save_template_writes_the_edit_and_the_layout(self):
         self.window.apply_edit("Set author", lambda t: t.__setitem__("rigAuthor", "someone"))
         self.assertFalse(self.window.undo_stack.isClean())
