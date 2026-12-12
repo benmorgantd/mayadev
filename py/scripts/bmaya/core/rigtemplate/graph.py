@@ -22,6 +22,10 @@ DAG, MATRIX, DRIVER = "dag", "matrix", "driver"
 SIDE_LETTERS = {"Left": "L", "Right": "R", "Center": "M"}
 MODULE_TYPES = ("FkChain", "FkHierarchy", "SingleJoint", "Aim", "TwoBoneIk", "Ribbon", "ReverseFoot")
 CONSTRAINT_TYPES = ("Parent", "Orient", "Point", "Swing", "Twist")
+# Pose solver settings and their allowed values (RigModules docs/templates.md, Pose solvers); the first is the default.
+SOLVER_MODES = ("matrix", "float")
+SOLVER_KERNELS = ("gaussian", "inverseQuadratic", "linear")
+SOLVER_METRICS = ("rotation", "translation", "full")
 NAME_PATTERN = re.compile(r"^(?P<base>[a-z][A-Za-z0-9]*)_(?P<index>\d\d)_(?P<side>[LRM])_(?P<kind>[A-Z]+)$")
 _SIDE_TOKEN = re.compile(r"_([LR])_")
 MAX_SUMMARY_LINES = 12
@@ -46,6 +50,7 @@ class Driver:
     ref: str
     label: str = ""
     weight: float | None = None
+    space: str = ""                              # a pose solver driver's frame (`module.name`); a constraint driver has none
 
 
 @dataclasses.dataclass
@@ -265,7 +270,8 @@ def _drivers_of(entry: dict) -> list[Driver]:
         if isinstance(item, str):
             drivers.append(Driver(item))
         elif isinstance(item, dict):
-            drivers.append(Driver(str(item.get("driver", "")), str(item.get("label", "")), item.get("weight")))
+            drivers.append(Driver(str(item.get("driver") or item.get("source") or ""), str(item.get("label", "")), item.get("weight"),
+                                  str(item.get("space") or "")))   # a constraint's driver is `driver`, a pose solver's is `source`
     return drivers
 
 
@@ -293,6 +299,10 @@ def _add_pill(graph: Graph, mirrored: dict[str, str], entry: object, kind: str, 
             _problem(graph, name, f"Another constraint already targets {target}.")
     if kind == CONSTRAINT:
         _check_constraint(graph, node, entry)
+    if kind == SOLVER:
+        _check_solver(graph, node, entry)
+        if entry.get("mode") == "float":
+            return   # a float driver is `control.channel`, not a socket: no module to draw it from
     for driver in node.drivers:
         source, socket, via_mirror, external = _resolve(graph, mirrored, driver.ref)
         if external:
@@ -319,6 +329,36 @@ def _check_constraint(graph: Graph, node: Node, entry: dict) -> None:
         for driver in node.drivers:
             if split_ref(driver.ref)[0] == own:
                 _problem(graph, node.id, f"A module cannot drive its own child plug: {driver.ref} is on {own}.")
+
+
+def _check_solver(graph: Graph, node: Node, entry: dict) -> None:
+    """What RigModules' docs/templates.md says about a pose solver and the template alone can show."""
+    for key, allowed in (("mode", SOLVER_MODES), ("kernel", SOLVER_KERNELS), ("metric", SOLVER_METRICS)):
+        if key in entry and entry[key] not in allowed:
+            _problem(graph, node.id, f"{key} must be one of {', '.join(allowed)}, not {entry[key]!r}.")
+    if "radius" in entry and entry["radius"] != "auto" and not (isinstance(entry["radius"], (int, float)) and entry["radius"] > 0):
+        _problem(graph, node.id, "radius must be a number above 0, or auto.")
+    if "translationScale" in entry and not (isinstance(entry["translationScale"], (int, float)) and entry["translationScale"] > 0):
+        _problem(graph, node.id, "translationScale must be a number above 0.")
+    if not node.drivers:
+        _problem(graph, node.id, "It has no drivers.")
+    if any(driver.weight is not None and not driver.weight > 0 for driver in node.drivers):
+        _problem(graph, node.id, "A driver's weight must be above 0.")
+    float_mode = entry.get("mode") == "float"
+    for driver in node.drivers:
+        if float_mode and "." not in driver.ref:
+            _problem(graph, node.id, f"A float driver is control.channel, not {driver.ref!r}.")
+        if driver.space and float_mode:
+            _problem(graph, node.id, f"{driver.ref}: a float driver has no space.")
+    if not float_mode:
+        owners = {split_ref(target)[0] for target in node.targets}
+        for driver in node.drivers:
+            if split_ref(driver.ref)[0] in owners:
+                _problem(graph, node.id, f"A module cannot drive its own child plug: {driver.ref} is on {split_ref(driver.ref)[0]}.")
+    for target in node.targets:
+        for other in graph.of_kind(SOLVER):
+            if other.id != node.id and other.index < node.index and target in other.targets:
+                _problem(graph, node.id, f"{other.id} already targets {target}: a plug is the target of one solver at most.")
 
 
 def _add_standalone(graph: Graph, entry: object, kind: str, type_name: str, index: int) -> None:

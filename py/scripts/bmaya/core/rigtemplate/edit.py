@@ -170,6 +170,47 @@ def set_constraint_drivers(template: dict, name: str, drivers: list) -> None:
     entry["drivers"] = rows
 
 
+def add_solver(template: dict) -> str:
+    """Appends a pose solver with no targets and no drivers and returns its name. Its poses live in a pose file, not in the template."""
+    name = new_name(template, "pose", kind="CON")
+    template.setdefault("poseSolvers", []).append({"name": name, "targets": [], "drivers": []})
+    return name
+
+
+def set_solver_targets(template: dict, name: str, targets: list) -> None:
+    """The plugs that get one fixup each, as `module.childPlug`. A blank row is dropped and a plug listed twice is kept once."""
+    entry = find_entry(template, "poseSolvers", name)
+    kept: list[str] = []
+    for target in targets or []:
+        target = str(target or "").strip()
+        if not target:
+            continue
+        if "." not in target or target.endswith("."):
+            raise EditError(f"Write the target as module.childPlug, not {target!r}.")
+        if target not in kept:
+            kept.append(target)
+    entry["targets"] = kept
+
+
+def set_solver_drivers(template: dict, name: str, drivers: list) -> None:
+    """The solver's drivers, from rows of `{"source", "weight", "space"}` (a string is a source alone). A row with no source is dropped,
+    and an unset weight or empty space is left out."""
+    entry = find_entry(template, "poseSolvers", name)
+    rows: list[dict | str] = []
+    for item in drivers or []:
+        row = {"source": item} if isinstance(item, str) else dict(item or {})
+        source = str(row.get("source") or "").strip()
+        if not source:
+            continue
+        cleaned: dict = {"source": source}
+        if row.get("weight") is not None:
+            cleaned["weight"] = float(row["weight"])
+        if str(row.get("space") or "").strip():
+            cleaned["space"] = str(row["space"]).strip()
+        rows.append(cleaned)
+    entry["drivers"] = rows
+
+
 def add_collision(template: dict) -> str:
     """Appends a push out with no target, a sphere of radius 1 that follows no joint yet, and returns its name. The graph reports what it
     lacks until the sidebar fills it in."""
@@ -293,7 +334,11 @@ def remove_module(template: dict, name: str) -> list[str]:
                 template["poseSolvers"].remove(solver)
                 lines.append(f"The pose solver {solver.get('name')} is removed: all its targets were on this module.")
                 continue
-        lines += _drop_drivers(solver, names_it)
+        dropped = _drop_drivers(solver, names_it)
+        lines += dropped
+        if dropped and not solver.get("drivers"):   # a solver reads its drivers to find its poses: with none it cannot build
+            template["poseSolvers"].remove(solver)
+            lines.append(f"The pose solver {solver.get('name')} is removed: it has no drivers left.")
     for key, label in (("collisions", "collision"), ("remaps", "remap")):
         for other in list(template.get(key) or []):
             if _mentions(other, names_it):
@@ -304,7 +349,10 @@ def remove_module(template: dict, name: str) -> list[str]:
 
 def _drop_drivers(entry: dict, names_it) -> list[str]:
     drivers = entry.get("drivers") or []
-    kept = [driver for driver in drivers if not names_it(driver.get("driver") if isinstance(driver, dict) else driver)]
+    # A constraint's driver is `driver`, a pose solver's `source`; its `space` is a module too, so a driver measured in a removed frame goes.
+    kept = [driver for driver in drivers
+            if not names_it(driver.get("driver") or driver.get("source") if isinstance(driver, dict) else driver)
+            and not (isinstance(driver, dict) and names_it(driver.get("space")))]
     if len(kept) == len(drivers):
         return []
     entry["drivers"] = kept

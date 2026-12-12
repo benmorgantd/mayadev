@@ -206,6 +206,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                 elif title == "Constraints":
                     helpmenu.add_action(sub, name, lambda constraint_type=name: self.add_constraint(constraint_type),
                                         f"Add a {name} constraint with no target. Pick its target and drivers in the sidebar; until then it sits on the layout.")
+                elif title == "Solvers":
+                    helpmenu.add_action(sub, name, lambda: self.add_solver(),
+                                        "Add a pose solver with no targets and no drivers. Pick them in the sidebar; until a target is set it sits on the layout.")
                 elif title == "Collisions":
                     helpmenu.add_action(sub, name, lambda: self.add_collision(),
                                         "Add a push out at the centre of the view: a sphere of radius 1 with no target and no joint to follow. Fill them in the sidebar.")
@@ -405,6 +408,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
     def add_constraint(self, constraint_type: str) -> None:
         self.apply_edit(f"Add {constraint_type} constraint", functools.partial(edit.add_constraint, constraint_type=constraint_type), selection=RESULT)
         self._say(f"Added a {constraint_type} constraint. It sits on the layout until you pick its target in the sidebar.")
+
+    def add_solver(self) -> None:
+        self.apply_edit("Add pose solver", edit.add_solver, selection=RESULT)
+        self._say("Added a pose solver. It sits on the layout until you pick its targets in the sidebar.")
 
     def add_collision(self) -> None:
         self.apply_edit("Add push out", edit.add_collision, selection=RESULT, place=True)

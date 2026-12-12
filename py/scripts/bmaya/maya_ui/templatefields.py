@@ -7,6 +7,8 @@ JointSelector   one joint selector, `[side, usage]` (`["Left", "upperArm"]`).
 JointList       a vertical list of joint selectors, each with an X, and an Add button. NameList is the same for plain names.
 VectorField     [x, y, z], optional.
 DriverRow       one constraint driver: a chooser, a label and a weight. DriverList is a list of them.
+RefField        one searchable chooser of a `module.childPlug`. RefList is a list of them.
+SolverDriverRow one pose solver driver: a source, a space and a weight. SolverDriverList is a list of them.
 NumberField     a number with a range. An optional one has a reset button: unset, it shows its default and is left out of the template.
 """
 
@@ -272,6 +274,89 @@ class DriverRow(QtWidgets.QWidget):
 class DriverList(ListField):
     def __init__(self, choices: Iterable[str] = (), parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(lambda: DriverRow(choices), "Add Driver", "Add a driver to the end of the list.", "Remove this driver.", parent)
+
+
+class RefField(QtWidgets.QWidget):
+    """One searchable chooser of a reference (`module.childPlug`), which also takes typed text, with the field widgets' value interface."""
+
+    changed = QtCore.Signal(str)
+
+    def __init__(self, choices: Iterable[str] = (), placeholder: str = "", parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.combo = filtercombo.FilterCombo(choices)
+        self.combo.lineEdit().setPlaceholderText(placeholder)
+        fixed_height(self.combo)
+        row.addWidget(self.combo)
+        self.combo.committed.connect(lambda _text: self.changed.emit(self.value()))
+        self.combo.lineEdit().editingFinished.connect(lambda: self.changed.emit(self.value()))
+
+    def value(self) -> str:
+        return self.combo.value()
+
+    def set_value(self, text: str) -> None:
+        self.combo.set_value(str(text or ""))
+
+
+class RefList(ListField):
+    def __init__(self, choices: Iterable[str], placeholder: str, add_text: str, add_tip: str, remove_tip: str,
+                 parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(lambda: RefField(choices, placeholder), add_text, add_tip, remove_tip, parent)
+
+
+class SolverDriverRow(QtWidgets.QWidget):
+    """One driver of a pose solver: a source, an optional space and an optional weight. In `float` mode the source is `control.channel` and
+    there is no space. `value` is the `{"source", "weight", "space"}` row."""
+
+    changed = QtCore.Signal(object)
+
+    def __init__(self, source_choices: Iterable[str] = (), mode: str = "matrix", parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        column = QtWidgets.QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(2)
+        self.source = filtercombo.FilterCombo(source_choices)
+        self.space = filtercombo.FilterCombo(source_choices)
+        self.space.lineEdit().setPlaceholderText("space (optional): the frame the motion is measured in")
+        self.space.setToolTip("A socket or control whose frame the driver's motion is measured in. Left empty, it is measured in the world.")
+        self.weight = NumberField(0.0, 1e6, default=1.0, unset_tip="Not in the template: the weight is 1.")
+        fixed_height(self.source)
+        fixed_height(self.space)
+        column.addWidget(self.source)
+        column.addWidget(self.space)
+        column.addWidget(self.weight)
+        for combo in (self.source, self.space):
+            combo.committed.connect(lambda _text: self.changed.emit(self.value()))
+            combo.lineEdit().editingFinished.connect(lambda: self.changed.emit(self.value()))
+        self.weight.changed.connect(lambda _number: self.changed.emit(self.value()))
+        self.set_mode(mode)
+
+    def set_mode(self, mode: str) -> None:
+        float_mode = mode == "float"
+        self.space.setVisible(not float_mode)
+        self.source.lineEdit().setPlaceholderText("control.channel" if float_mode else "module.socket or module.control")
+        self.source.setToolTip("A control's channel (`arm_00_L_CTRL.rotateX`)." if float_mode else "A socket or control whose motion since rest drives the poses.")
+
+    def value(self) -> dict:
+        return {"source": self.source.value(), "weight": self.weight.value(), "space": "" if self.space.isHidden() else self.space.value()}
+
+    def set_value(self, row: object) -> None:
+        data = {"source": row} if isinstance(row, str) else (row if isinstance(row, dict) else {})
+        self.source.set_value(str(data.get("source", "")))
+        self.space.set_value(str(data.get("space", "")))
+        self.weight.set_value(data.get("weight"))
+
+
+class SolverDriverList(ListField):
+    def __init__(self, choices: Iterable[str] = (), mode: str = "matrix", parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(lambda: SolverDriverRow(choices, self.mode), "Add Driver", "Add a driver to the end of the list.", "Remove this driver.", parent)
+        self.mode = mode
+
+    def set_mode(self, mode: str) -> None:
+        self.mode = mode
+        for _row, chooser in self._rows:
+            chooser.set_mode(mode)
 
 
 class VectorField(QtWidgets.QWidget):

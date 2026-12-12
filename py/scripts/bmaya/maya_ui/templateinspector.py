@@ -134,6 +134,8 @@ class Inspector(QtWidgets.QScrollArea):
             self.show_constraint(template, node)
         elif node.kind == rig_graph.COLLISION:
             self.show_collision(template, node)
+        elif node.kind == rig_graph.SOLVER:
+            self.show_solver(template, node)
         else:
             self.show_other(node)
 
@@ -198,6 +200,92 @@ class Inspector(QtWidgets.QScrollArea):
         self.update_problems(node)
         page.settle()
         self.shown_id = node.id
+
+    def show_solver(self, template: dict, node: rig_graph.Node) -> None:
+        """A pose solver: the plugs it corrects, what drives it and how its poses are blended. The poses themselves are in the pose file."""
+        try:
+            entry = edit.find_entry(template, "poseSolvers", node.id)
+        except edit.EditError:
+            self.show_other(node)
+            return
+        name_of = node.id
+        page, form = self._new_page("PoseSolver")
+        layout = page.layout()
+        plug_refs, socket_refs = rig_graph.ref_choices(template)
+        mode = str(entry.get("mode") or rig_graph.SOLVER_MODES[0])
+        name = templatefields.NameEdit()
+        name.set_value(node.id)
+        name.setToolTip("The solver's name: <camelCaseName>_##_<L|R|M>_CON. Unique among constraints, solvers, collisions and remaps.")
+        name.changed.connect(lambda value: self._rename_entry("poseSolvers", name_of, value))
+        form.addRow("Name", name)
+
+        targets = templatefields.RefList(plug_refs, "module.childPlug", "Add Target", "Add a plug to correct. It gets one fixup.", "Remove this target.")
+        targets.set_value(entry.get("targets") or [])
+        targets.setToolTip("The child plugs that get a fixup. A plug is the target of one solver at most, and needs a control.")
+        targets.changed.connect(lambda rows: self._emit(f"Set targets of {name_of}", functools.partial(edit.set_solver_targets, name=name_of, targets=rows)))
+        form.addRow("Targets *", targets)
+
+        drivers = templatefields.SolverDriverList(socket_refs, mode)
+        drivers.set_value(entry.get("drivers") or [])
+        drivers.changed.connect(lambda rows: self._emit(f"Set drivers of {name_of}", functools.partial(edit.set_solver_drivers, name=name_of, drivers=rows)))
+        mode_box = self._choice("poseSolvers", name_of, "mode", rig_graph.SOLVER_MODES, mode,
+                                "matrix: the drivers are socket or control matrices. float: the drivers are control channels.")
+        mode_box.currentTextChanged.connect(drivers.set_mode)
+        form.addRow("mode", mode_box)
+        form.addRow("kernel", self._choice("poseSolvers", name_of, "kernel", rig_graph.SOLVER_KERNELS, str(entry.get("kernel") or rig_graph.SOLVER_KERNELS[0]),
+                                           "How a pose's weight falls off with distance."))
+        form.addRow("metric", self._choice("poseSolvers", name_of, "metric", rig_graph.SOLVER_METRICS, str(entry.get("metric") or rig_graph.SOLVER_METRICS[0]),
+                                           "How a matrix distance is measured: rotation, translation, or both (full)."))
+        radius = templatefields.NumberField(0.0, 1e6, default=0.0, unset_tip="auto: the mean nearest-pose distance times 1.5.")
+        radius.spin.setSpecialValueText("auto")   # the unset value shows as auto; a 0 typed in reads as a number and is reported
+        radius.set_value(entry["radius"] if isinstance(entry.get("radius"), (int, float)) else None)
+        radius.setToolTip("How far a pose reaches, above 0. Auto is the mean nearest-pose distance times 1.5.")
+        radius.changed.connect(lambda value: self._emit(f"Set radius of {name_of}", functools.partial(
+            edit.set_entry_field, key="poseSolvers", name=name_of, field="radius", value=value)))
+        form.addRow("radius", radius)
+        scale = templatefields.NumberField(0.001, 1e6, default=1.0)
+        scale.set_value(entry.get("translationScale"))
+        scale.setToolTip("Weighs translation against rotation in the full metric. Above 0.")
+        scale.changed.connect(lambda value: self._emit(f"Set translationScale of {name_of}", functools.partial(
+            edit.set_entry_field, key="poseSolvers", name=name_of, field="translationScale", value=value)))
+        form.addRow("translationScale", scale)
+        pose_file = templatefields.NameEdit("none: the rig builds with no poses")
+        pose_file.set_value(str(entry.get("poseFile") or ""))
+        pose_file.setToolTip("A *.rigposes.json file. A relative path resolves from the asset folder, beside rigs/. A named file that is missing is a build error.")
+        pose_file.changed.connect(lambda value: self._emit(f"Set poseFile of {name_of}", functools.partial(
+            edit.set_entry_field, key="poseSolvers", name=name_of, field="poseFile", value=value or None)))
+        form.addRow("poseFile", pose_file)
+        mirror = QtWidgets.QCheckBox("Mirror to the other side")
+        mirror.setChecked(bool(entry.get("mirror", False)))
+        mirror.setToolTip("Copies the solver to the other side, with its drivers and targets swapped. One pose file serves both sides.")
+        mirror.toggled.connect(lambda checked: self._emit(f"Set mirror of {name_of}", functools.partial(
+            edit.set_entry_field, key="poseSolvers", name=name_of, field="mirror", value=True if checked else None)))
+        form.addRow("", mirror)
+
+        section = widgets.CollapsibleSection("Drivers")
+        section.content_layout.addWidget(drivers)
+        section.setToolTip("What the poses are measured from. A pose is a place in the drivers' space; the weights come from the pose file.")
+        layout.addWidget(section)
+        note = QtWidgets.QLabel("The poses and their fixups are in the pose file, not the template.")
+        note.setWordWrap(True)
+        note.setProperty("muted", True)
+        layout.addWidget(note)
+        layout.addStretch(1)
+        self._problems_box = QtWidgets.QVBoxLayout()
+        layout.insertLayout(1, self._problems_box)
+        self.update_problems(node)
+        page.settle()
+        self.shown_id = node.id
+
+    def _choice(self, key: str, name_of: str, field: str, items: tuple[str, ...], current: str, tip: str) -> QtWidgets.QComboBox:
+        """A combo of the allowed values of an entry's field. The first item is the default, and choosing it leaves the field out."""
+        combo = QtWidgets.QComboBox()
+        combo.addItems(items if current in items else (current,) + items)
+        combo.setCurrentText(current)
+        combo.setToolTip(f"{tip} {items[0]} is the default and is left out of the template.")
+        combo.activated.connect(lambda _index: self._emit(f"Set {field} of {name_of}", functools.partial(
+            edit.set_entry_field, key=key, name=name_of, field=field, value=None if combo.currentText() == items[0] else combo.currentText())))
+        return combo
 
     def show_collision(self, template: dict, node: rig_graph.Node) -> None:
         """A push out: its target plug, the capsule that pushes it and the three numbers that limit the push."""

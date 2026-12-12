@@ -480,7 +480,9 @@ class EditorTest(unittest.TestCase):
         self.assertTrue(all(a.isEnabled() for a in constraints.actions()))
         collisions = next(a for a in add.actions() if a.text() == "Collisions").menu()
         self.assertTrue(all(a.isEnabled() for a in collisions.actions()))
-        for title in ("Solvers", "Remaps"):   # these wait for their forms
+        solvers = next(a for a in add.actions() if a.text() == "Solvers").menu()
+        self.assertTrue(all(a.isEnabled() for a in solvers.actions()))
+        for title in ("Remaps",):   # this waits for its form
             self.assertFalse(any(a.isEnabled() for a in next(a for a in add.actions() if a.text() == title).menu().actions()))
 
 
