@@ -215,6 +215,35 @@ class InspectorTest(unittest.TestCase):
         self.window.undo_stack.undo()
         self.assertEqual(self.module_template("neck_00_M_MOD")["parentStructure"]["start"], "spine_00_M_MOD.end")
 
+    def test_a_drop_on_a_node_s_body_offers_every_port_including_the_ones_not_drawn(self):
+        asked = []
+        self.scene.port_chooser = lambda names, title: (asked.append((names, title)), "bind_1")[1]
+        body = self.scene.nodes["spine_00_M_MOD"].mapToScene(__import__("PySide6.QtCore", fromlist=["x"]).QPointF(30, 10))   # the title bar, not a port
+        self.scene.begin_connect(self.scene.nodes["neck_00_M_MOD"], False, "start")   # from a plug, so the menu lists sockets
+        self.scene.finish_connect(body, True)
+        names, title = asked[0]
+        self.assertIn("bind_1", names)
+        self.assertIn("index_1", names)
+        self.assertEqual(title, "Socket of spine_00_M_MOD")
+        self.assertEqual(self.module_template("neck_00_M_MOD")["matrixParentStructure"], {"start": "spine_00_M_MOD.bind_1"})
+
+    def test_cancelling_the_port_menu_connects_nothing(self):
+        self.scene.port_chooser = lambda names, title: None
+        body = self.scene.nodes["spine_00_M_MOD"].mapToScene(__import__("PySide6.QtCore", fromlist=["x"]).QPointF(30, 10))
+        self.scene.begin_connect(self.scene.nodes["neck_00_M_MOD"], False, "start")
+        self.scene.finish_connect(body, False)
+        self.assertEqual(self.window.undo_stack.count(), 0)
+
+    def test_enter_in_the_add_parent_row_adds_the_parent(self):
+        self.select("neck_00_M_MOD")
+        edits = fields(self.window.inspector, QtWidgets.QLineEdit)
+        plug = next(e for e in edits if e.placeholderText() == "plug")   # the add row of the DAG parents
+        ref = edits[edits.index(plug) + 1]
+        plug.setText("end")
+        ref.setText("spine_00_M_MOD.bind_0")
+        ref.returnPressed.emit()
+        self.assertEqual(self.module_template("neck_00_M_MOD")["parentStructure"]["end"], "spine_00_M_MOD.bind_0")
+
     def test_a_real_mouse_drag_from_a_socket_to_a_plug_connects(self):
         from PySide6 import QtCore, QtTest
         self.view.frame(False)

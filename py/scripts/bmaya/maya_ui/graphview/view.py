@@ -17,7 +17,10 @@ FRAME_MARGIN_SELECTED = 24.0   # around the selection, which is framed closer
 MAX_FRAME_ZOOM = 2.5
 NAVIGATION_HELP = ("Pan: right-drag, middle-drag, or Alt + left-drag.\nZoom: mouse wheel, or Alt + right-drag.\n"
                    "F: frame the selection, or everything when nothing is selected.\nDrag on the background: select several nodes.\n"
-                   "Drag the grip in a node's bottom right corner to make it larger.")
+                   "Drag the grip in a node's bottom right corner to make it larger.\n"
+                   "Connect: drag from a socket (right) to a child plug (left), or the reverse. Drop on the other module itself, not on a port, to pick "
+                   "the port from a list: it holds the ones that are not drawn, such as a ribbon's bind_3. Hold Shift for a matrix parent.\n"
+                   "Click a connection, then Delete, to remove it.")
 WHEEL_STEP = 1.15
 GRID_MINOR, GRID_MAJOR = 20, 100
 

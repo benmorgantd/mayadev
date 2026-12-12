@@ -113,6 +113,27 @@ def ports_of(module_type: str, module_args: dict | None = None) -> tuple[list[st
     return plugs, sockets
 
 
+def all_ports(module_type: str, module_args: dict | None = None) -> tuple[list[str], list[str]]:
+    """Every child plug and socket a module of this type can be connected through, for the menu a drop on the node's body offers. Unlike
+    `ports_of` it lists the sockets that depend on the arguments: `index_<n>` and `bind_<n>` counted from the joints and control count."""
+    args = module_args or {}
+    plugs, sockets = ports_of(module_type, args)
+    joints = len(args["joints"]) if isinstance(args.get("joints"), list) else 0
+    if module_type == "FkChain":
+        sockets += [f"index_{n}" for n in range(joints)]
+    elif module_type == "SingleJoint":
+        sockets += [f"index_{n}" for n in range(1 + len(args.get("leadControls") or []))]
+    elif module_type == "TwoBoneIk":
+        plugs += ["settings", "ikStart"]
+        sockets += ["ikStart", "index_0", "index_1", "index_2"]
+    elif module_type == "Ribbon":
+        count = args["controlCount"] if isinstance(args.get("controlCount"), int) else 3   # the interior ik controls when anchored
+        if args.get("fkStyle"):
+            plugs += ["endFollow", "ikStart"]
+        sockets += [f"index_{n}" for n in range(count)] + [f"bind_{n}" for n in range(joints)]
+    return list(dict.fromkeys(plugs)), list(dict.fromkeys(sockets))
+
+
 def spec_for(module_type: str) -> tuple[ArgSpec, ...]:
     """The known moduleArgs of a module type; an unknown type has none, so every key shows as JSON."""
     return MODULE_ARGS.get(module_type, ())

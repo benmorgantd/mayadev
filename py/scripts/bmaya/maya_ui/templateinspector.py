@@ -283,6 +283,8 @@ class Inspector(QtWidgets.QScrollArea):
                 self._emit(f"Add parent of {module}.{plug_edit.value()}", functools.partial(
                     edit.set_parent, module=module, structure=structure, plug=plug_edit.value(), ref=ref_edit.value()))
         add.clicked.connect(add_clicked)
+        plug_edit.returnPressed.connect(add_clicked)   # Enter in either field adds, as the plus does
+        ref_edit.returnPressed.connect(add_clicked)
         add_row.addWidget(plug_edit, 1)
         add_row.addWidget(ref_edit, 2)
         add_row.addWidget(add)

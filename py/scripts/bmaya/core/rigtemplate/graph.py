@@ -58,6 +58,8 @@ class Node:
     mirror: bool = False
     plugs: list[str] = dataclasses.field(default_factory=list)      # child plugs the template connects
     sockets: list[str] = dataclasses.field(default_factory=list)    # sockets other nodes read
+    plug_choices: list[str] = dataclasses.field(default_factory=list)     # every plug and socket the module can be connected through,
+    socket_choices: list[str] = dataclasses.field(default_factory=list)   # for the menu a drop on its body offers (bind_3 of a ribbon)
     summary: list[str] = dataclasses.field(default_factory=list)    # moduleArgs as short lines, for the full collapse mode
     targets: list[str] = dataclasses.field(default_factory=list)    # constraint and solver: module.plug ids
     drivers: list[Driver] = dataclasses.field(default_factory=list)
@@ -145,7 +147,7 @@ def build_graph(template: dict) -> Graph:
     """The graph of a parsed template. Never raises for a malformed template: what is wrong becomes a Problem."""
     graph = Graph(rig_name=str(template.get("rigName", "")), template_name=str(template.get("rigTemplateName", "")),
                   author=str(template.get("rigAuthor", "")))
-    graph.nodes[LAYOUT_ID] = Node(LAYOUT_ID, LAYOUT, "Layout", index=-1, sockets=["end"])
+    graph.nodes[LAYOUT_ID] = Node(LAYOUT_ID, LAYOUT, "Layout", index=-1, sockets=["end"], socket_choices=["end"])
     modules = [entry for entry in template.get("rigModules", []) if isinstance(entry, dict)]
     mirrored: dict[str, str] = {}
     for index, entry in enumerate(modules):
@@ -156,6 +158,7 @@ def build_graph(template: dict) -> Graph:
         node = Node(name, MODULE, str(entry.get("moduleType", "")), index=index, side=str(entry.get("side", "Center")),
                     mirror=bool(entry.get("mirror", False)), summary=summarize_args(entry.get("moduleArgs", {}) or {}))
         node.plugs, node.sockets = module_args.ports_of(node.type, entry.get("moduleArgs") or {})
+        node.plug_choices, node.socket_choices = module_args.all_ports(node.type, entry.get("moduleArgs") or {})
         graph.nodes[name] = node
         if node.mirror:
             if node.side not in ("Left", "Right"):

@@ -200,15 +200,38 @@ class GraphScene(QtWidgets.QGraphicsScene):
             self.removeItem(self._rubber)
             self._rubber = None
         target = next((item for item in self.items(drop) if isinstance(item, items.NodeItem)), None)
-        hit = target.port_at(target.mapFromScene(drop)) if target is not None else None
-        if hit is None or hit[0] == outgoing:
-            self.connectRefused.emit("Drop on a child plug of another module (from a socket), or on a socket (from a child plug).")
-        elif target.node.id == node_id:
+        if target is None:
+            self.connectRefused.emit("Drop on a module: on one of its ports, or on the node itself to pick the port from a list.")
+            return
+        if target.node.id == node_id:
             self.connectRefused.emit("A module cannot be its own parent.")
-        elif outgoing:
-            self.connectRequested.emit(node_id, port, target.node.id, hit[1], matrix)
+            return
+        hit = target.port_at(target.mapFromScene(drop))
+        if hit is not None and hit[0] != outgoing:
+            name = hit[1]
         else:
-            self.connectRequested.emit(target.node.id, hit[1], node_id, port, matrix)
+            # Not on a port of the right kind: offer every port of the module that fits, the ones that are not drawn too (bind_3).
+            choices = target.node.plug_choices if outgoing else target.node.socket_choices
+            if not choices:
+                self.connectRefused.emit(f"{target.node.id} has no {'child plugs' if outgoing else 'sockets'} to connect.")
+                return
+            name = self.port_chooser(choices, f"{'Child plug' if outgoing else 'Socket'} of {target.node.id}")
+            if name is None:
+                return
+        if outgoing:
+            self.connectRequested.emit(node_id, port, target.node.id, name, matrix)
+        else:
+            self.connectRequested.emit(target.node.id, name, node_id, port, matrix)
+
+    @staticmethod
+    def port_chooser(names: list[str], title: str) -> str | None:
+        """Asks which port, from a menu at the cursor. A test replaces this."""
+        menu = QtWidgets.QMenu()
+        menu.addSection(title)
+        for name in names:
+            menu.addAction(name)
+        chosen = menu.exec(QtGui.QCursor.pos())
+        return chosen.text() if chosen is not None else None
 
     def describe_port(self, node_id: str, outgoing: bool, name: str) -> str:
         """The tooltip of a port: what it is, and what the template connects to it."""
