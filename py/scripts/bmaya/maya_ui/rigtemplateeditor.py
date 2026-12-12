@@ -38,6 +38,9 @@ ADD_MENU = {
     "Collisions": ("Push Out",),
     "Remaps": ("Remap",),
 }
+ORGANIZATION = "bmaya"
+APPLICATION = "RigTemplateEditor"
+RECENT_MAX = 10
 RESULT = object()   # apply_edit's `selection`: select the name the edit returned
 
 
@@ -70,8 +73,11 @@ class TemplateCommand(QtGui.QUndoCommand):
 
 
 class RigTemplateEditorWindow(QtWidgets.QWidget):
-    def __init__(self, source, parent: QtWidgets.QWidget | None = None, prompter: bmaya.core.prompts.Prompter | None = None) -> None:
+    def __init__(self, source, parent: QtWidgets.QWidget | None = None, prompter: bmaya.core.prompts.Prompter | None = None,
+                 settings: QtCore.QSettings | None = None) -> None:
+        """`settings` keeps the recent files; a test passes its own QSettings to keep it off the registry."""
         super().__init__(parent)
+        self.settings = settings if settings is not None else QtCore.QSettings(ORGANIZATION, APPLICATION)
         self.setWindowTitle("Rig Template Editor")
         self.setWindowFlag(QtCore.Qt.WindowType.Window, True)   # a floating window that stays over Maya's, never docked: the graph is too wide for a dock
         self.resize(*DEFAULT_SIZE)
@@ -168,6 +174,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         bar = self.menu_bar
         file_menu = helpmenu.add_menu(bar, "File")
         helpmenu.add_action(file_menu, "Load Template...", self.load_dialog, "Open a template file.").setShortcut(QtGui.QKeySequence("Ctrl+O"))
+        self.recent_menu = QtWidgets.QMenu("Open Recent", file_menu)
+        file_menu.addMenu(self.recent_menu)
+        self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
         self.reload_action = helpmenu.add_action(file_menu, "Reload", self.reload, "Read the template file again. The layout stays as it is.")
         file_menu.addSeparator()
         self.save_layout_action = helpmenu.add_action(file_menu, "Save Layout", self.save_layout,
@@ -302,6 +311,34 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         if path:
             self.load_path(path)
 
+    def recent_paths(self) -> list[str]:
+        """The files opened or saved lately, newest first. A single path comes back from QSettings as a string."""
+        value = self.settings.value("recent", [])
+        paths = [value] if isinstance(value, str) else list(value or [])
+        return [path for path in paths if path]
+
+    def _remember(self, path: str) -> None:
+        path = os.path.normpath(path)
+        paths = [path] + [other for other in self.recent_paths() if os.path.normcase(other) != os.path.normcase(path)]
+        self.settings.setValue("recent", paths[:RECENT_MAX])
+
+    def _fill_recent_menu(self) -> None:
+        """Lists the recent files that still exist, newest first, with the folder as the tip. Called as the menu opens."""
+        menu = self.recent_menu
+        menu.clear()
+        paths = [path for path in self.recent_paths() if os.path.isfile(path)]
+        for path in paths:
+            name = os.path.basename(os.path.dirname(path)) + "/" + os.path.basename(path)
+            helpmenu.add_action(menu, name, functools.partial(self.load_path, path), path)
+        if not paths:
+            helpmenu.add_action(menu, "(none)", lambda: None, "No template has been opened yet.").setEnabled(False)
+            return
+        menu.addSeparator()
+        helpmenu.add_action(menu, "Clear Recent", self.clear_recent, "Forget the list of recent files.")
+
+    def clear_recent(self) -> None:
+        self.settings.setValue("recent", [])
+
     def reload(self) -> None:
         if self.path:
             self.load_path(self.path, keep_layout=True)
@@ -322,6 +359,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._newline = "\r\n" if "\r\n" in raw else "\n"
         state = self.scene.current_state() if keep_layout and self.path == path else layout.load_state(path)
         self.path, self.template = path, template
+        self._remember(path)
         self._showing = True
         try:
             self.scene.load(rig_graph.build_graph(template), state)
@@ -352,6 +390,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             return False
         layout.save_state(path, self.scene.current_state())
         self.path = path
+        self._remember(path)
         self.undo_stack.setClean()
         self._update_title()
         self._say(f"Saved {os.path.basename(path)}")

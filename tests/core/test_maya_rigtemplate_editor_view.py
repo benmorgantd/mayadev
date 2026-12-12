@@ -80,7 +80,9 @@ class EditorTest(unittest.TestCase):
         self.path = os.path.join(self.folder.name, "template.json")
         self.write(TEMPLATE)
         self.prompter = prompts.ScriptedPrompter()
-        self.window = editor.RigTemplateEditorWindow(FakeSource(self.path), prompter=self.prompter)
+        from PySide6 import QtCore
+        self.settings = QtCore.QSettings(os.path.join(self.folder.name, "settings.ini"), QtCore.QSettings.Format.IniFormat)
+        self.window = editor.RigTemplateEditorWindow(FakeSource(self.path), prompter=self.prompter, settings=self.settings)
         self.window.resize(1100, 700)
         self.window.show()
         self.addCleanup(self.discard, self.window)
@@ -97,6 +99,28 @@ class EditorTest(unittest.TestCase):
 
     def shown_edges(self, kind):
         return {(e.edge.source, e.edge.target) for e in self.scene.edges if e.edge.kind == kind and e.isVisible()}
+
+    def test_open_recent_lists_files_newest_first_and_opens_one(self):
+        other = os.path.join(self.folder.name, "other.json")
+        with open(other, "w", encoding="utf-8") as stream:
+            json.dump(TEMPLATE, stream)
+        self.assertTrue(self.window.load_path(other))
+        self.window.load_path(self.path)
+        self.window.load_path(other)
+        paths = self.window.recent_paths()
+        self.assertEqual([os.path.normcase(p) for p in paths], [os.path.normcase(os.path.normpath(p)) for p in (other, self.path)])
+        self.window._fill_recent_menu()
+        actions = [a for a in self.window.recent_menu.actions() if not a.isSeparator()]
+        self.assertEqual([a.text() for a in actions[:2]], [f"{os.path.basename(self.folder.name)}/other.json",
+                                                           f"{os.path.basename(self.folder.name)}/template.json"])
+        actions[1].trigger()
+        self.assertEqual(os.path.normcase(self.window.path), os.path.normcase(self.path))
+        os.remove(other)
+        self.window._fill_recent_menu()
+        self.assertEqual(len([a for a in self.window.recent_menu.actions() if a.text().endswith("other.json")]), 0)
+        self.window.clear_recent()
+        self.window._fill_recent_menu()
+        self.assertEqual(self.window.recent_menu.actions()[0].text(), "(none)")
 
     # ---- the graph -------------------------------------------------------------------------
 
