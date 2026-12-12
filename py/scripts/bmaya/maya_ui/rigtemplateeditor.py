@@ -15,9 +15,11 @@ The Add menu and Delete stay disabled until adding and removing arrive (phase 3)
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import os
 
+import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.prompts
@@ -36,7 +38,8 @@ ADD_MENU = {
     "Collisions": ("Push Out",),
     "Remaps": ("Remap",),
 }
-EDITING_LATER = "Adding to the template arrives with the editing phase. This editor only reads the template for now."
+EDITING_LATER = "Adding this arrives with its form (the constraint, solver, collision and remap phase)."
+RESULT = object()   # apply_edit's `selection`: select the name the edit returned
 
 
 class StateCommand(QtGui.QUndoCommand):
@@ -86,6 +89,8 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.view = graph_view.GraphView(self.scene)
         self.navigator = minimap.MiniMap(self.view)
         self.scene.userChanged.connect(self._on_user_changed)
+        self.scene.connectRequested.connect(self._on_connect)
+        self.scene.connectRefused.connect(lambda reason: self._say(reason))
         self.scene.selectionChanged.connect(self._update_selection_label)
         self.scene.selectionChanged.connect(self._on_selection)
         self.view.viewChanged.connect(self._update_zoom_label)
@@ -185,17 +190,21 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         helpmenu.add_action(edit_menu, "Ungroup", self.ungroup, "Dissolve the selected group, or the group of the selected nodes.").setShortcut(QtGui.QKeySequence("Ctrl+Shift+G"))
         helpmenu.add_action(edit_menu, "Rename Group...", self.rename_group, "Give the selected group another name.")
         edit_menu.addSeparator()
-        delete_action = helpmenu.add_action(edit_menu, "Delete", None, "Deleting a module or constraint arrives with the editing phase: it has to fix every "
-                                            "parent, constraint and mirror that names it.")
+        delete_action = helpmenu.add_action(edit_menu, "Delete", self.delete_selected, "Remove the selected modules, constraints or connections. A module "
+                                            "also takes what names it: its constraints, its drivers and the parents that point at it.")
         delete_action.setShortcut(QtGui.QKeySequence("Delete"))
-        delete_action.setEnabled(False)
+        self.delete_action = delete_action
 
         add_menu = helpmenu.add_menu(bar, "Add")
         for title, names in ADD_MENU.items():
             sub = QtWidgets.QMenu(title, add_menu)
             add_menu.addMenu(sub)
             for name in names:
-                helpmenu.add_action(sub, name, None, EDITING_LATER).setEnabled(False)
+                if title == "Modules":
+                    helpmenu.add_action(sub, name, lambda module_type=name: self.add_module(module_type),
+                                        f"Add an empty {name} module at the centre of the view. Its type cannot change afterwards.")
+                else:
+                    helpmenu.add_action(sub, name, None, EDITING_LATER).setEnabled(False)
 
         view_menu = helpmenu.add_menu(bar, "View")
         helpmenu.add_action(view_menu, "Frame Selected or All (F)", lambda: self.view.frame(True), "Frame the selection, or everything when nothing is selected.")
@@ -352,14 +361,16 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
 
     # ---- editing the template --------------------------------------------------------------
 
-    def apply_edit(self, text: str, apply) -> None:
+    def apply_edit(self, text: str, apply, selection: object = None, place: bool = False) -> None:
         """Makes an edit of the template with `apply(template)` on a copy, as one undo step. An edit that cannot be made says why on the
-        status line and leaves the template as it is."""
+        status line and leaves the template as it is. `selection` is what is selected after it: None keeps the sidebar's page and follows
+        a rename, a node id or "" (the rig) selects that, and RESULT selects the name `apply` returns. `place` puts that new node at the
+        centre of the view."""
         if not self.template:
             return
         new = copy.deepcopy(self.template)
         try:
-            apply(new)
+            result = apply(new)
         except edit.EditError as error:
             self._say(str(error))
             self._show_selection()   # puts the fields back to what the template says
@@ -371,11 +382,71 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         new_state = state.copy()
         new_state.rename(renames)
         shown = self.inspector.shown_id
-        self._keep_fields = True   # the user typed this: the fields already say it
+        chosen = result if selection is RESULT else (renames.get(shown, shown) if selection is None else selection)
+        if place and isinstance(chosen, str):
+            centre = self.view.mapToScene(self.view.viewport().rect().center())
+            new_state.positions[chosen] = (centre.x(), centre.y())
+        self._keep_fields = selection is None   # an edit typed in a field: the fields already say it
         try:
-            self.undo_stack.push(TemplateCommand(self, text, (self.template, state, shown), (new, new_state, renames.get(shown, shown))))
+            self.undo_stack.push(TemplateCommand(self, text, (self.template, state, shown), (new, new_state, chosen)))
         finally:
             self._keep_fields = False
+
+    def add_module(self, module_type: str) -> None:
+        self.apply_edit(f"Add {module_type}", functools.partial(edit.add_module, module_type=module_type), selection=RESULT, place=True)
+        self._say(f"Added a {module_type} module. Set its side and arguments in the sidebar, then connect its plugs.")
+
+    def delete_selected(self) -> None:
+        """Removes the selected modules (with every constraint, driver and parent that names them), constraints, solvers, collisions and
+        remaps, and disconnects the selected edges. What a module takes with it is listed for the user to confirm."""
+        edges = self.scene.selected_edges()
+        ids = [node_id for node_id in self.scene.selected_node_ids() + self.scene.selected_pill_ids()
+               if node_id in self.scene.graph.nodes and node_id != rig_graph.LAYOUT_ID]
+        if not ids and not edges:
+            self._say("Select a module, constraint or connection to delete.")
+            return
+        scratch = copy.deepcopy(self.template)
+        lines: list[str] = []
+        for node_id in ids:
+            if self.scene.graph.nodes[node_id].kind == rig_graph.MODULE:
+                if any(entry.get("name") == node_id for entry in scratch.get("rigModules", [])):
+                    lines += edit.remove_module(scratch, node_id)
+        if lines:
+            names = ", ".join(ids)
+            if not self.prompter().confirm("Delete", f"Delete {names}?\n\nThis also changes:\n- " + "\n- ".join(lines), "Delete"):
+                return
+
+        def apply(template: dict) -> None:
+            for edge in edges:
+                edit.disconnect(template, edge.target, edge.target_port)
+            for node_id in ids:
+                kind = self.scene.graph.nodes[node_id].kind
+                if kind == rig_graph.MODULE:
+                    if any(entry.get("name") == node_id for entry in template.get("rigModules", [])):
+                        edit.remove_module(template, node_id)
+                else:
+                    try:
+                        edit.remove_entry(template, node_id)
+                    except edit.EditError:
+                        pass   # already gone with a module removed above
+
+        self.apply_edit("Delete " + (", ".join(ids) if ids else "connection"), apply, selection="")
+        self._say(f"Deleted {', '.join(ids) if ids else 'the connection'}." + (f" {len(lines)} other changes." if lines else ""))
+
+    def _on_connect(self, source: str, socket: str, target: str, plug: str, matrix: bool) -> None:
+        """A drag from a socket to a child plug: parents the plug under the socket, unless that would make a module its own ancestor."""
+        trial = copy.deepcopy(self.template)
+        try:
+            edit.connect(trial, target, plug, source, socket, matrix)
+        except edit.EditError as error:
+            self._say(str(error))
+            return
+        loops = lambda template: sum("own DAG parent" in problem.message for problem in rig_graph.build_graph(template).problems)   # noqa: E731
+        if loops(trial) > loops(self.template):
+            self._say(f"Not connected: {source} is below {target}, so {target} would become its own parent.")
+            return
+        self.apply_edit(f"Connect {source}.{socket} to {target}.{plug}",
+                        functools.partial(edit.connect, target=target, plug=plug, source=source, socket=socket, matrix=matrix), selection=target)
 
     def show_template(self, template: dict, state: layout.LayoutState, select: str) -> None:
         """Shows `template` with `state`, selecting `select` (a node id, or "" for the rig). The fields of the page already shown are
@@ -487,6 +558,8 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._update_title()
 
     def _update_title(self) -> None:
+        if not (shiboken6.isValid(self) and shiboken6.isValid(self.undo_stack)):   # a closing window reports its last change after it is gone
+            return
         name = self.scene.graph.rig_name or os.path.basename(os.path.dirname(self.path)) or "no template"
         dirty = "" if self.undo_stack.isClean() else " *"
         self.setWindowTitle(f"Rig Template Editor: {name}{dirty}")

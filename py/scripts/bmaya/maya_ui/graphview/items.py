@@ -145,6 +145,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
         self.pill_items: list[PillItem] = []
         self._hover_port: tuple[bool, str] | None = None
         self._resize: tuple[QtCore.QPointF, QtCore.QSizeF] | None = None
+        self._connecting = False
         self.setFlags(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
                       | QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
@@ -319,6 +320,13 @@ class NodeItem(QtWidgets.QGraphicsObject):
             self._resize = (event.pos(), QtCore.QSizeF(self._w, self._body))
             event.accept()
             return
+        left = event.button() == QtCore.Qt.MouseButton.LeftButton and not event.modifiers() & QtCore.Qt.KeyboardModifier.AltModifier
+        port = self.port_at(event.pos()) if left and self.node.kind in (rig_graph.MODULE, rig_graph.LAYOUT) else None
+        if port is not None:
+            self._connecting = True   # a drag from a port connects; a drag from anywhere else moves the node
+            self.scene().begin_connect(self, *port)
+            event.accept()
+            return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QtWidgets.QGraphicsSceneMouseEvent) -> None:
@@ -329,9 +337,18 @@ class NodeItem(QtWidgets.QGraphicsObject):
             self.scene().node_resized(self)
             event.accept()
             return
+        if self._connecting:
+            self.scene().update_connect(event.scenePos())
+            event.accept()
+            return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QtWidgets.QGraphicsSceneMouseEvent) -> None:
+        if self._connecting:
+            self._connecting = False
+            self.scene().finish_connect(event.scenePos(), bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier))
+            event.accept()
+            return
         resized = self._resize is not None
         self._resize = None
         if not resized:
@@ -354,7 +371,10 @@ class EdgeItem(QtWidgets.QGraphicsPathItem):
         super().__init__()
         self.edge = edge
         self.setZValue(Z_EDGE)
-        self.setAcceptedMouseButtons(QtCore.Qt.MouseButton.NoButton)
+        if edge.kind in (rig_graph.DAG, rig_graph.MATRIX) and not edge.implicit:
+            self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)   # click an edge, then Delete, to disconnect it
+        else:
+            self.setAcceptedMouseButtons(QtCore.Qt.MouseButton.NoButton)
         self.color = QtGui.QColor({rig_graph.DRIVER: theme.EDGE_DRIVER, rig_graph.MATRIX: theme.GRAPH_EDGE_MATRIX}.get(edge.kind, theme.GRAPH_EDGE))
         self.set_highlight(False)
         if edge.via_mirror:
@@ -369,6 +389,11 @@ class EdgeItem(QtWidgets.QGraphicsPathItem):
             pen.setStyle(QtCore.Qt.PenStyle.DashLine)
         self.setPen(pen)
         self.setZValue(Z_EDGE + (0.5 if hot else 0))
+
+    def shape(self) -> QtGui.QPainterPath:
+        stroker = QtGui.QPainterPathStroker()
+        stroker.setWidth(12)   # a wider target than the line, so it can be clicked
+        return stroker.createStroke(self.path())
 
     def set_ends(self, start: QtCore.QPointF, end: QtCore.QPointF) -> None:
         path = QtGui.QPainterPath(start)

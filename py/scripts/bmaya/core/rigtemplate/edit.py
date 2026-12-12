@@ -7,11 +7,13 @@ rewrites every reference with the module, and a rename can never leave one dangl
 
 from __future__ import annotations
 
+import copy
 import re
 
 from bmaya.core.rigtemplate import graph as rig_graph
 
 PARENT_KEYS = ("parentStructure", "matrixParentStructure")
+ENTRY_LISTS = ("rigModules", "constraints", "poseSolvers", "collisions", "remaps")   # every list whose entries have a name
 SIDE_NAME_LETTER = re.compile(r"_[LRM]_")
 
 
@@ -65,6 +67,134 @@ def set_parent(template: dict, module: str, structure: str, plug: str, ref: str 
         parents.pop(plug, None)
     if not parents:
         entry.pop(structure)
+
+
+def new_name(template: dict, base: str, side_letter: str = "M", kind: str = "MOD") -> str:
+    """`<base>_00_<side>_<kind>` with the first index no entry of the template uses."""
+    used = {entry.get("name") for key in ENTRY_LISTS for entry in template.get(key, []) or [] if isinstance(entry, dict)}
+    index = 0
+    while f"{base}_{index:02d}_{side_letter}_{kind}" in used:
+        index += 1
+    return f"{base}_{index:02d}_{side_letter}_{kind}"
+
+
+def add_module(template: dict, module_type: str) -> str:
+    """Appends an empty module of `module_type` (a Center one; the sidebar sets side and arguments) and returns its name. A module type
+    the editor does not know is an error: moduleType is fixed after adding, so it has to be right."""
+    if module_type not in rig_graph.MODULE_TYPES:
+        raise EditError(f"{module_type!r} is not a module type the editor can add.")
+    base = module_type[0].lower() + module_type[1:]
+    name = new_name(template, base)
+    entry: dict = {"moduleType": module_type}
+    if module_type in ("TwoBoneIk", "Ribbon"):
+        entry["moduleVersion"] = 2
+    entry.update({"name": name, "side": "Center", "moduleArgs": {}})
+    template.setdefault("rigModules", []).append(entry)
+    return name
+
+
+def connect(template: dict, target: str, plug: str, source: str, socket: str, matrix: bool = False) -> str:
+    """Parents `target`'s child plug under `source`'s socket. A plug has one parent, so this replaces its entry. A plug with no control, or
+    `matrix`, uses matrixParentStructure; the others parentStructure. Returns the structure written."""
+    if target == source:
+        raise EditError("A module cannot be its own parent.")
+    entry = find_module(template, target)
+    structure = "matrixParentStructure" if matrix or rig_graph.is_controlless(entry, plug) else "parentStructure"
+    for other in PARENT_KEYS:
+        if other != structure:
+            set_parent(template, target, other, plug, None)
+    set_parent(template, target, structure, plug, f"{source}.{socket}")
+    return structure
+
+
+def disconnect(template: dict, target: str, plug: str) -> None:
+    """Removes the plug's parent from both structures; the plug then attaches to layout_00_M_MOD.end."""
+    for structure in PARENT_KEYS:
+        set_parent(template, target, structure, plug, None)
+
+
+def remove_entry(template: dict, name: str) -> list[str]:
+    """Removes a constraint, pose solver, collision or remap. Nothing depends on one, so nothing else changes."""
+    for key in ENTRY_LISTS[1:]:
+        entries = template.get(key) or []
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("name") == name:
+                entries.remove(entry)
+                return []
+    raise EditError(f"There is nothing named {name!r} to remove.")
+
+
+def removal_plan(template: dict, name: str) -> list[str]:
+    """What removing the module would take with it, as lines for the user to confirm. The template is not changed."""
+    return remove_module(copy.deepcopy(template), name)
+
+
+def remove_module(template: dict, name: str) -> list[str]:
+    """Removes a module and everything that names it, so no reference is left: its constraints and solver targets, the parent entries and
+    drivers of other nodes that point at it (the plug then attaches to the layout), a foot's `ikFkDriver`, and a collision or remap that
+    mentions it. A mirrored module's other side goes with it. Returns a line for each thing removed besides the module."""
+    entry = find_module(template, name)
+    names = {name}
+    if entry.get("mirror") and rig_graph.swap_side(name) != name:
+        names.add(rig_graph.swap_side(name))
+    template["rigModules"].remove(entry)
+    lines: list[str] = []
+
+    def names_it(ref: object) -> bool:
+        return isinstance(ref, str) and ref.partition(".")[0] in names
+
+    for other in template.get("rigModules", []):
+        for structure in PARENT_KEYS:
+            for plug, ref in list((other.get(structure) or {}).items()):
+                if names_it(ref):
+                    set_parent(template, other["name"], structure, plug, None)
+                    lines.append(f"{other['name']}.{plug} loses its parent {ref} and attaches to the layout.")
+        args = other.get("moduleArgs") or {}
+        for key, value in list(args.items()):
+            if names_it(value):
+                del args[key]
+                lines.append(f"{other['name']} loses its {key}.")
+    for constraint in list(template.get("constraints") or []):
+        target = constraint.get("target") or constraint.get("targetControl")
+        if names_it(target):
+            template["constraints"].remove(constraint)
+            lines.append(f"The constraint {constraint.get('name')} is removed: its target was on this module.")
+            continue
+        lines += _drop_drivers(constraint, names_it)
+    for solver in list(template.get("poseSolvers") or []):
+        targets = [target for target in solver.get("targets") or [] if not names_it(target)]
+        if len(targets) != len(solver.get("targets") or []):
+            if targets:
+                solver["targets"] = targets
+                lines.append(f"The pose solver {solver.get('name')} loses a target.")
+            else:
+                template["poseSolvers"].remove(solver)
+                lines.append(f"The pose solver {solver.get('name')} is removed: all its targets were on this module.")
+                continue
+        lines += _drop_drivers(solver, names_it)
+    for key, label in (("collisions", "collision"), ("remaps", "remap")):
+        for other in list(template.get(key) or []):
+            if _mentions(other, names_it):
+                template[key].remove(other)
+                lines.append(f"The {label} {other.get('name')} is removed: it names this module.")
+    return lines
+
+
+def _drop_drivers(entry: dict, names_it) -> list[str]:
+    drivers = entry.get("drivers") or []
+    kept = [driver for driver in drivers if not names_it(driver.get("driver") if isinstance(driver, dict) else driver)]
+    if len(kept) == len(drivers):
+        return []
+    entry["drivers"] = kept
+    return [f"{entry.get('name')} loses {len(drivers) - len(kept)} driver(s)."]
+
+
+def _mentions(node: object, names_it) -> bool:
+    if isinstance(node, dict):
+        return any(_mentions(value, names_it) for value in node.values())
+    if isinstance(node, list):
+        return any(_mentions(value, names_it) for value in node)
+    return names_it(node)
 
 
 def rename_module(template: dict, old: str, new: str) -> int:

@@ -60,7 +60,7 @@ class GraphTest(unittest.TestCase):
     def test_parent_structure_makes_dag_edges(self):
         graph = rig_graph.build_graph(small())
         self.assertIn(("root_00_M_MOD", "end", "spine_00_M_MOD", "start"), self.edges(graph, rig_graph.DAG))
-        self.assertEqual(graph.nodes["spine_00_M_MOD"].plugs, ["start"])
+        self.assertEqual(graph.nodes["spine_00_M_MOD"].plugs[0], "start")   # a Ribbon also offers its end plug
         self.assertIn("end", graph.nodes["root_00_M_MOD"].sockets)
 
     def test_matrix_parent_is_its_own_edge(self):

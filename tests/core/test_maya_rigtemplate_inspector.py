@@ -30,6 +30,7 @@ class InspectorTest(unittest.TestCase):
     setUp = base.EditorTest.setUp
     discard = base.EditorTest.discard
     write = base.EditorTest.write
+    shown_edges = base.EditorTest.shown_edges
 
     def select(self, node_id):
         self.scene.clearSelection()
@@ -146,6 +147,118 @@ class InspectorTest(unittest.TestCase):
         page = self.window.inspector.widget()
         rights = {b.mapTo(page, b.rect().topRight()).x() for b in buttons}
         self.assertEqual(len(rights), 1, rights)
+
+    # ---- phase 3: add, delete, connect -----------------------------------------------------
+
+    def add_action(self, module_type):
+        add = next(a for a in self.window.menu_bar.actions() if a.text() == "Add").menu()
+        modules = add.actions()[0].menu()
+        return next(a for a in modules.actions() if a.text() == module_type)
+
+    def drag(self, source, socket, target, plug, modifiers=None):
+        """A drag from a socket to a plug, through the scene's own connect calls (the items call these from the mouse)."""
+        out = self.scene.nodes[source].port_pos(True, socket)
+        into = self.scene.nodes[target].port_pos(False, plug)
+        self.scene.begin_connect(self.scene.nodes[source], True, socket)
+        self.scene.update_connect(into)
+        self.scene.finish_connect(into, bool(modifiers))
+        return out
+
+    def test_adding_a_module_selects_it_in_the_view_and_undo_removes_it(self):
+        self.add_action("Aim").trigger()
+        self.assertIn("aim_00_M_MOD", self.scene.nodes)
+        self.assertEqual(self.module_template("aim_00_M_MOD")["moduleType"], "Aim")
+        self.assertEqual(self.window.inspector.shown_id, "aim_00_M_MOD")
+        self.assertTrue(self.scene.nodes["aim_00_M_MOD"].isSelected())
+        centre = self.view.mapToScene(self.view.viewport().rect().center())
+        self.assertLess((self.scene.nodes["aim_00_M_MOD"].pos() - centre).manhattanLength(), 1.0)
+        self.window.undo_stack.undo()
+        self.assertNotIn("aim_00_M_MOD", self.scene.nodes)
+
+    def test_deleting_a_module_lists_what_goes_with_it_and_undo_brings_it_back(self):
+        self.prompter._answers.append(True)
+        self.select("arm_00_L_MOD")
+        self.window.delete_selected()
+        question = self.prompter.asked[-1]
+        self.assertEqual(question.kind, "confirm")
+        self.assertIn("shoulderSpace_00_L_CON", question.message)
+        self.assertNotIn("arm_00_L_MOD", self.scene.nodes)
+        self.assertEqual(self.window.template["constraints"], [])
+        self.assertEqual(self.window.inspector.shown_id, "")
+        self.window.undo_stack.undo()
+        self.assertIn("arm_00_L_MOD", self.scene.nodes)
+        self.assertEqual(len(self.window.template["constraints"]), 1)
+
+    def test_declining_the_confirmation_deletes_nothing(self):
+        self.prompter._answers.append(False)
+        self.select("arm_00_L_MOD")
+        self.window.delete_selected()
+        self.assertIn("arm_00_L_MOD", self.scene.nodes)
+        self.assertEqual(self.window.undo_stack.count(), 0)
+
+    def test_a_module_nothing_names_is_deleted_without_asking(self):
+        self.select("neck_00_M_MOD")
+        self.window.delete_selected()   # no scripted answer: asking would raise
+        self.assertNotIn("neck_00_M_MOD", self.scene.nodes)
+
+    def test_a_constraint_pill_is_deleted_alone(self):
+        self.scene.clearSelection()
+        self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
+        self.window.delete_selected()
+        self.assertEqual(self.window.template["constraints"], [])
+        self.assertEqual(len(self.window.template["rigModules"]), 5)
+
+    def test_dragging_from_a_socket_to_a_plug_parents_it(self):
+        self.drag("root_00_M_MOD", "end", "neck_00_M_MOD", "start")
+        self.assertEqual(self.module_template("neck_00_M_MOD")["parentStructure"]["start"], "root_00_M_MOD.end")
+        self.assertIn(("root_00_M_MOD", "neck_00_M_MOD"), self.shown_edges("dag"))
+        self.window.undo_stack.undo()
+        self.assertEqual(self.module_template("neck_00_M_MOD")["parentStructure"]["start"], "spine_00_M_MOD.end")
+
+    def test_a_real_mouse_drag_from_a_socket_to_a_plug_connects(self):
+        from PySide6 import QtCore, QtTest
+        self.view.frame(False)
+        QtWidgets.QApplication.instance().processEvents()
+        source = self.scene.nodes["root_00_M_MOD"].port_pos(True, "end") - QtCore.QPointF(6, 0)   # just inside the node's edge
+        target = self.scene.nodes["neck_00_M_MOD"].port_pos(False, "start") + QtCore.QPointF(6, 0)
+        before = self.scene.nodes["root_00_M_MOD"].pos()
+        viewport = self.view.viewport()
+        start, end = self.view.mapFromScene(source), self.view.mapFromScene(target)
+        QtTest.QTest.mousePress(viewport, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, start)
+        QtTest.QTest.mouseMove(viewport, end)
+        QtTest.QTest.mouseRelease(viewport, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, end)
+        self.assertEqual(self.module_template("neck_00_M_MOD")["parentStructure"]["start"], "root_00_M_MOD.end")
+        self.assertEqual(self.scene.nodes["root_00_M_MOD"].pos(), before)   # the drag connected and did not move the node
+
+    def test_shift_makes_the_connection_a_matrix_parent(self):
+        self.drag("root_00_M_MOD", "end", "neck_00_M_MOD", "start", modifiers=True)
+        self.assertEqual(self.module_template("neck_00_M_MOD")["matrixParentStructure"], {"start": "root_00_M_MOD.end"})
+        self.assertNotIn("start", self.module_template("neck_00_M_MOD").get("parentStructure", {}))
+
+    def test_a_connection_that_would_make_a_loop_is_refused(self):
+        self.drag("arm_00_L_MOD", "end", "spine_00_M_MOD", "start")
+        self.assertIn("its own parent", self.window.message_label.text())
+        self.assertEqual(self.window.undo_stack.count(), 0)
+
+    def test_a_drop_that_is_not_on_a_port_says_what_to_do(self):
+        self.scene.begin_connect(self.scene.nodes["root_00_M_MOD"], True, "end")
+        self.scene.finish_connect(self.scene.nodes["root_00_M_MOD"].scenePos() + __import__("PySide6.QtCore", fromlist=["x"]).QPointF(5000, 5000), False)
+        self.assertIn("Drop on", self.window.message_label.text())
+
+    def test_a_selected_connection_is_disconnected_with_delete(self):
+        edge = next(e for e in self.scene.edges if e.edge.target == "neck_00_M_MOD" and e.edge.kind == "dag")
+        self.scene.clearSelection()
+        edge.setSelected(True)
+        self.window.delete_selected()
+        self.assertNotIn("parentStructure", self.module_template("neck_00_M_MOD"))
+        self.assertEqual(len(self.scene.nodes), 6)
+
+    def test_a_new_module_offers_its_ports_to_connect(self):
+        self.add_action("TwoBoneIk").trigger()
+        node = self.scene.graph.nodes["twoBoneIk_00_M_MOD"]
+        self.assertEqual(node.plugs[:3], ["start", "ik", "pole"])
+        self.drag("spine_00_M_MOD", "end", "twoBoneIk_00_M_MOD", "start")
+        self.assertEqual(self.module_template("twoBoneIk_00_M_MOD")["parentStructure"], {"start": "spine_00_M_MOD.end"})
 
     def test_the_shape_is_a_combo_and_the_default_is_left_out_of_the_template(self):
         self.select("arm_00_L_MOD")

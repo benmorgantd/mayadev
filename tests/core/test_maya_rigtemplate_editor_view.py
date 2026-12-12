@@ -408,10 +408,10 @@ class EditorTest(unittest.TestCase):
         self.scene.set_hover_port("spine_00_M_MOD", None)
         self.assertFalse([e for e in self.scene.edges if e.pen().width() > 2 and e.edge.kind != "driver"])
 
-    def test_delete_is_in_the_menu_but_waits_for_the_editing_phase(self):
+    def test_delete_is_in_the_edit_menu_on_the_delete_key(self):
         edit = next(a for a in self.window.menu_bar.actions() if a.text() == "Edit").menu()
         delete = next(a for a in edit.actions() if a.text() == "Delete")
-        self.assertFalse(delete.isEnabled())
+        self.assertTrue(delete.isEnabled())
         self.assertEqual(delete.shortcut().toString(), "Del")
 
     def test_auto_layout_is_undoable(self):
@@ -466,7 +466,7 @@ class EditorTest(unittest.TestCase):
         self.assertIn("Could not read", self.window.message_label.text())
         self.assertEqual(len(self.scene.nodes), 6)
 
-    def test_the_menus_and_the_disabled_add_entries(self):
+    def test_the_menus_and_the_add_entries(self):
         titles = [action.text() for action in self.window.menu_bar.actions()]
         self.assertEqual(titles, ["File", "Edit", "Add", "View", "Validate", "Help"])
         add = next(a for a in self.window.menu_bar.actions() if a.text() == "Add").menu()
@@ -474,7 +474,9 @@ class EditorTest(unittest.TestCase):
         modules = add.actions()[0].menu()
         self.assertEqual([a.text() for a in modules.actions()],
                          ["FkChain", "FkHierarchy", "SingleJoint", "Aim", "TwoBoneIk", "Ribbon", "ReverseFoot"])
-        self.assertFalse(any(a.isEnabled() for a in modules.actions()))
+        self.assertTrue(all(a.isEnabled() for a in modules.actions()))
+        for title in ("Constraints", "Solvers", "Collisions", "Remaps"):   # these wait for their forms
+            self.assertFalse(any(a.isEnabled() for a in next(a for a in add.actions() if a.text() == title).menu().actions()))
 
 
 if __name__ == "__main__":

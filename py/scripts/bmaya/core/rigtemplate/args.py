@@ -86,6 +86,33 @@ SHAPES = ("Box", "Sphere", "Cylinder", "Capsule", "Dome", "Diamond", "Pivot",
           "SingleArrow", "FourArrow", "CircleStick", "ArchedDoubleArrow")
 
 
+# Child plugs and sockets a module type always has (RigModules docs/modules.md, "Child plugs" and "Sockets"), so the editor can offer them
+# to connect before the template names them. Sockets that depend on the arguments (`index_<n>`, `bind_<n>`, a hierarchy's joints) show
+# only when the template uses them. The schema command will give the full lists.
+PORTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "FkChain": (("start",), ("start", "end")),
+    "FkHierarchy": (("start",), ("start",)),
+    "SingleJoint": (("start",), ("start", "end")),
+    "Aim": (("aim", "target", "up"), ("aim", "target", "up")),
+    "TwoBoneIk": (("start", "ik", "pole", "ikTarget"), ("start", "end", "ik", "pole", "settings")),
+    "Ribbon": (("start", "end"), ("start", "end")),
+    "ReverseFoot": (("ik", "ankle"), ("ankle",)),
+}
+
+
+def ports_of(module_type: str, module_args: dict | None = None) -> tuple[list[str], list[str]]:
+    """(plugs, sockets) a module of this type offers. A Ribbon's plugs follow its form: the anchored one has start, mid, end and settings,
+    one with fkStyle only start."""
+    plugs, sockets = PORTS.get(module_type, ((), ()))
+    plugs, sockets = list(plugs), list(sockets)
+    if module_type == "Ribbon" and module_args:
+        if "anchorJoints" in module_args:
+            plugs, sockets = ["start", "mid", "end", "settings"], []
+        elif module_args.get("fkStyle"):
+            plugs = ["start"]
+    return plugs, sockets
+
+
 def spec_for(module_type: str) -> tuple[ArgSpec, ...]:
     """The known moduleArgs of a module type; an unknown type has none, so every key shows as JSON."""
     return MODULE_ARGS.get(module_type, ())

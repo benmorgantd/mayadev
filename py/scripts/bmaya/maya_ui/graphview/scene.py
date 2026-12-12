@@ -17,6 +17,8 @@ DIMMED = 0.18
 
 class GraphScene(QtWidgets.QGraphicsScene):
     userChanged = QtCore.Signal(str, object, object)   # text, old LayoutState, new LayoutState
+    connectRequested = QtCore.Signal(str, str, str, str, bool)   # source module, its socket, target module, its plug, matrix (Shift held)
+    connectRefused = QtCore.Signal(str)                          # why a drop made no connection
 
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
         super().__init__(parent)
@@ -29,6 +31,8 @@ class GraphScene(QtWidgets.QGraphicsScene):
         self.show_implicit = False
         self.show_constraint_edges = False
         self._applying = False
+        self._connect: tuple[str, bool, str] | None = None   # (node id, outgoing, port) a connection is being dragged from
+        self._rubber: QtWidgets.QGraphicsPathItem | None = None
         self.selectionChanged.connect(self.update_edges)
 
     # ---- building --------------------------------------------------------------------------
@@ -160,6 +164,51 @@ class GraphScene(QtWidgets.QGraphicsScene):
                                         or (not port[0] and edge.target == node_id and edge.target_port == port[1]))
             edge_item.set_highlight(hit)
 
+    # ---- connecting ------------------------------------------------------------------------
+
+    def begin_connect(self, item: items.NodeItem, outgoing: bool, port: str) -> None:
+        """A drag from a socket (outgoing) or a child plug starts a rubber band that follows the cursor."""
+        self._connect = (item.node.id, outgoing, port)
+        pen = QtGui.QPen(QtGui.QColor(theme.GRAPH_SELECT), 1.6, QtCore.Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        self._rubber = QtWidgets.QGraphicsPathItem()
+        self._rubber.setPen(pen)
+        self._rubber.setZValue(items.Z_EDGE + 1)
+        self.addItem(self._rubber)
+        self.update_connect(item.port_pos(outgoing, port))
+
+    def update_connect(self, cursor: QtCore.QPointF) -> None:
+        if self._connect is None or self._rubber is None:
+            return
+        node_id, outgoing, port = self._connect
+        anchor = self.nodes[node_id].port_pos(outgoing, port)
+        start, end = (anchor, cursor) if outgoing else (cursor, anchor)
+        path = QtGui.QPainterPath(start)
+        reach = max(40.0, abs(end.x() - start.x()) * 0.5)
+        path.cubicTo(start.x() + reach, start.y(), end.x() - reach, end.y(), end.x(), end.y())
+        self._rubber.setPath(path)
+
+    def finish_connect(self, drop: QtCore.QPointF, matrix: bool) -> None:
+        """Ends the drag. Dropped on a child plug (from a socket) or a socket (from a child plug) of another module, it asks for the
+        connection; anywhere else it says why nothing happened."""
+        if self._connect is None:
+            return
+        node_id, outgoing, port = self._connect
+        self._connect = None
+        if self._rubber is not None:
+            self.removeItem(self._rubber)
+            self._rubber = None
+        target = next((item for item in self.items(drop) if isinstance(item, items.NodeItem)), None)
+        hit = target.port_at(target.mapFromScene(drop)) if target is not None else None
+        if hit is None or hit[0] == outgoing:
+            self.connectRefused.emit("Drop on a child plug of another module (from a socket), or on a socket (from a child plug).")
+        elif target.node.id == node_id:
+            self.connectRefused.emit("A module cannot be its own parent.")
+        elif outgoing:
+            self.connectRequested.emit(node_id, port, target.node.id, hit[1], matrix)
+        else:
+            self.connectRequested.emit(target.node.id, hit[1], node_id, port, matrix)
+
     def describe_port(self, node_id: str, outgoing: bool, name: str) -> str:
         """The tooltip of a port: what it is, and what the template connects to it."""
         lines = [f"{'Socket' if outgoing else 'Child plug'} {name} of {node_id}",
@@ -247,6 +296,12 @@ class GraphScene(QtWidgets.QGraphicsScene):
 
     # ---- reading ---------------------------------------------------------------------------
 
+    def selected_edges(self) -> list[rig_graph.Edge]:
+        return [item.edge for item in self.selectedItems() if isinstance(item, items.EdgeItem)]
+
+    def selected_pill_ids(self) -> list[str]:
+        return [item.node.id for item in self.selectedItems() if isinstance(item, items.PillItem)]
+
     def selected_node_ids(self) -> list[str]:
         ids: list[str] = []
         for item in self.selectedItems():
@@ -267,6 +322,9 @@ class GraphScene(QtWidgets.QGraphicsScene):
         selected = self.selectedItems()
         if len(selected) == 1:
             item = selected[0]
+            if isinstance(item, items.EdgeItem):
+                edge = item.edge
+                return f"{edge.source}.{edge.source_port} > {edge.target}.{edge.target_port}"
             return item.node.id if isinstance(item, (items.NodeItem, items.PillItem)) else item.group.name
         return f"{len(selected)} selected" if selected else ""
 
@@ -347,3 +405,4 @@ class GraphScene(QtWidgets.QGraphicsScene):
             edge_item.setVisible(shown)
             if shown:
                 edge_item.set_ends(self._end(edge.source, True, edge.source_port), self._end(edge.target, False, edge.target_port))
+                edge_item.set_highlight(edge_item.isSelected())

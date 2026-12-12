@@ -116,6 +116,104 @@ class FieldTest(unittest.TestCase):
         self.assertNotIn("rigName", data)
 
 
+class AddRemoveTest(unittest.TestCase):
+
+    def test_a_new_module_gets_the_next_free_name(self):
+        data = template()
+        first = edit.add_module(data, "FkChain")
+        second = edit.add_module(data, "FkChain")
+        self.assertEqual((first, second), ("fkChain_00_M_MOD", "fkChain_01_M_MOD"))
+        entry = data["rigModules"][-1]
+        self.assertEqual((entry["moduleType"], entry["side"], entry["moduleArgs"]), ("FkChain", "Center", {}))
+        self.assertEqual(edit.add_module(data, "Ribbon"), "ribbon_00_M_MOD")
+        self.assertEqual(data["rigModules"][-1]["moduleVersion"], 2)
+        self.assertEqual(graph.build_graph(data).problems, [])
+
+    def test_an_unknown_module_type_is_refused(self):
+        with self.assertRaises(edit.EditError):
+            edit.add_module(template(), "Limb")
+
+    def test_removing_a_module_leaves_no_reference_to_it(self):
+        data = template()
+        plan = edit.removal_plan(data, "leg_00_L_MOD")
+        self.assertEqual(data, template())   # a plan changes nothing
+        lines = edit.remove_module(data, "leg_00_L_MOD")
+        self.assertEqual(lines, plan)
+        self.assertEqual([entry["name"] for entry in data["rigModules"]], ["pelvis_00_M_MOD", "foot_00_L_MOD"])
+        foot = data["rigModules"][1]
+        self.assertNotIn("parentStructure", foot)
+        self.assertNotIn("ikFkDriver", foot["moduleArgs"])
+        self.assertEqual(data["constraints"], [])           # its target was on the leg
+        self.assertEqual(data["poseSolvers"], [])           # all its targets were on the leg
+        self.assertNotIn("leg_00_L_MOD", json.dumps(data))
+        self.assertNotIn("leg_00_R_MOD", json.dumps(data))
+
+    def test_removing_a_driver_keeps_the_constraint(self):
+        data = template()
+        data["rigModules"].append({"moduleType": "SingleJoint", "name": "head_00_M_MOD", "side": "Center", "moduleArgs": {"joint": ["Center", "head"]}})
+        data["constraints"].append({"name": "headSpace_00_M_CON", "type": "Orient", "target": "head_00_M_MOD.start",
+                                    "drivers": [{"driver": "pelvis_00_M_MOD.end"}, "layout_00_M_MOD.end"]})
+        lines = edit.remove_module(data, "pelvis_00_M_MOD")
+        self.assertIn("headSpace_00_M_CON loses 1 driver(s).", lines)
+        self.assertEqual(data["constraints"][-1]["drivers"], ["layout_00_M_MOD.end"])
+        self.assertEqual(graph.build_graph(data).problems, [])
+
+    def test_a_collision_that_names_the_module_goes_with_it(self):
+        data = template()
+        data["collisions"] = [{"name": "kneePush_00_L_COL", "type": "PushOut", "module": "leg_00_L_MOD", "capsule": [0, 1]}]
+        self.assertTrue(any("kneePush_00_L_COL" in line for line in edit.remove_module(data, "leg_00_L_MOD")))
+        self.assertEqual(data["collisions"], [])
+
+    def test_removing_a_constraint_touches_nothing_else(self):
+        data = template()
+        edit.remove_entry(data, "kneeSpace_00_L_CON")
+        self.assertEqual(data["constraints"], [])
+        self.assertEqual(len(data["rigModules"]), 3)
+        with self.assertRaises(edit.EditError):
+            edit.remove_entry(data, "kneeSpace_00_L_CON")
+
+
+class ConnectTest(unittest.TestCase):
+
+    def test_connecting_replaces_the_plugs_parent(self):
+        data = template()
+        self.assertEqual(edit.connect(data, "leg_00_L_MOD", "start", "foot_00_L_MOD", "ankle"), "parentStructure")
+        self.assertEqual(data["rigModules"][1]["parentStructure"]["start"], "foot_00_L_MOD.ankle")
+
+    def test_a_plug_with_no_control_or_shift_uses_the_matrix_structure(self):
+        data = template()
+        self.assertEqual(edit.connect(data, "leg_00_L_MOD", "ikTarget", "foot_00_L_MOD", "ankle"), "matrixParentStructure")
+        self.assertEqual(edit.connect(data, "leg_00_L_MOD", "pole", "pelvis_00_M_MOD", "end", matrix=True), "matrixParentStructure")
+        self.assertNotIn("pole", data["rigModules"][1]["parentStructure"])
+        self.assertEqual(edit.connect(data, "leg_00_L_MOD", "pole", "pelvis_00_M_MOD", "end"), "parentStructure")
+        self.assertNotIn("pole", data["rigModules"][1]["matrixParentStructure"])
+
+    def test_a_module_cannot_be_its_own_parent(self):
+        with self.assertRaises(edit.EditError):
+            edit.connect(template(), "leg_00_L_MOD", "start", "leg_00_L_MOD", "end")
+
+    def test_disconnecting_clears_both_structures(self):
+        data = template()
+        edit.disconnect(data, "leg_00_L_MOD", "start")
+        self.assertNotIn("start", data["rigModules"][1]["parentStructure"])
+
+
+class PortsTest(unittest.TestCase):
+
+    def test_a_module_offers_its_ports_before_the_template_uses_them(self):
+        node = graph.build_graph({"rigModules": [{"moduleType": "TwoBoneIk", "name": "arm_00_L_MOD", "side": "Left"}]}).nodes["arm_00_L_MOD"]
+        self.assertEqual(node.plugs, ["start", "ik", "pole", "ikTarget"])
+        self.assertIn("settings", node.sockets)
+
+    def test_a_ribbon_s_plugs_follow_its_form(self):
+        self.assertEqual(args.ports_of("Ribbon", {"anchorJoints": []})[0], ["start", "mid", "end", "settings"])
+        self.assertEqual(args.ports_of("Ribbon", {"fkStyle": True})[0], ["start"])
+        self.assertEqual(args.ports_of("Ribbon", {})[0], ["start", "end"])
+
+    def test_the_layout_always_offers_its_end(self):
+        self.assertEqual(graph.build_graph({}).nodes[graph.LAYOUT_ID].sockets, ["end"])
+
+
 class ArgTableTest(unittest.TestCase):
 
     def test_every_module_type_the_editor_adds_has_a_table(self):

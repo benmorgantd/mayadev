@@ -14,6 +14,8 @@ from __future__ import annotations
 import dataclasses
 import re
 
+from bmaya.core.rigtemplate import args as module_args
+
 LAYOUT_ID = "layout_00_M_MOD"
 MODULE, CONSTRAINT, SOLVER, COLLISION, REMAP, LAYOUT = "module", "constraint", "solver", "collision", "remap", "layout"
 DAG, MATRIX, DRIVER = "dag", "matrix", "driver"
@@ -108,6 +110,13 @@ class Graph:
         return len(self.problems)
 
 
+def is_controlless(entry: dict, plug: str) -> bool:
+    """True for a child plug that has no control, so it can only name where its matrix comes from (matrixParentStructure)."""
+    if plug in CONTROLLESS_PLUGS:
+        return True
+    return plug in ("start", "mid", "end") and "anchorJoints" in (entry.get("moduleArgs") or {})
+
+
 def split_ref(ref: str) -> tuple[str, str]:
     """`module.socket` -> (module, socket). A ref with no dot gives (ref, "")."""
     module, _dot, socket = ref.partition(".")
@@ -136,7 +145,7 @@ def build_graph(template: dict) -> Graph:
     """The graph of a parsed template. Never raises for a malformed template: what is wrong becomes a Problem."""
     graph = Graph(rig_name=str(template.get("rigName", "")), template_name=str(template.get("rigTemplateName", "")),
                   author=str(template.get("rigAuthor", "")))
-    graph.nodes[LAYOUT_ID] = Node(LAYOUT_ID, LAYOUT, "Layout", index=-1)
+    graph.nodes[LAYOUT_ID] = Node(LAYOUT_ID, LAYOUT, "Layout", index=-1, sockets=["end"])
     modules = [entry for entry in template.get("rigModules", []) if isinstance(entry, dict)]
     mirrored: dict[str, str] = {}
     for index, entry in enumerate(modules):
@@ -146,6 +155,7 @@ def build_graph(template: dict) -> Graph:
             continue
         node = Node(name, MODULE, str(entry.get("moduleType", "")), index=index, side=str(entry.get("side", "Center")),
                     mirror=bool(entry.get("mirror", False)), summary=summarize_args(entry.get("moduleArgs", {}) or {}))
+        node.plugs, node.sockets = module_args.ports_of(node.type, entry.get("moduleArgs") or {})
         graph.nodes[name] = node
         if node.mirror:
             if node.side not in ("Left", "Right"):
@@ -159,13 +169,10 @@ def build_graph(template: dict) -> Graph:
         node = graph.nodes.get(str(entry.get("name", "")))
         if node is None or node.index != index:
             continue
-        controlless = set(CONTROLLESS_PLUGS)
-        if "anchorJoints" in (entry.get("moduleArgs") or {}):
-            controlless |= {"start", "mid", "end"}
         for key, kind in (("parentStructure", DAG), ("matrixParentStructure", MATRIX)):
             for plug, ref in (entry.get(key) or {}).items():
                 # A plug with no control has nothing to reparent: its parentStructure entry only says where its matrix comes from.
-                _add_parent_edge(graph, mirrored, node, str(plug), ref, MATRIX if plug in controlless else kind)
+                _add_parent_edge(graph, mirrored, node, str(plug), ref, MATRIX if is_controlless(entry, plug) else kind)
         if not any(edge.target == node.id and not edge.implicit for edge in graph.edges):
             graph.edges.append(Edge(DAG, LAYOUT_ID, "end", node.id, "start", implicit=True))
 
