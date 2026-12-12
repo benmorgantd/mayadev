@@ -122,7 +122,17 @@ class InspectorTest(unittest.TestCase):
         page =self.window.inspector.widget()
         self.assertGreaterEqual(page.height(), page.layout().totalMinimumSize().height())
         for joints in fields(self.window.inspector, templatefields.JointList):
-            self.assertGreaterEqual(joints.height(), joints.sizeHint().height())
+            self.assertGreaterEqual(joints.height(), joints.minimumSizeHint().height())
+
+    def test_an_icon_button_never_caps_the_height_of_its_row(self):
+        from bmaya.maya_ui import templatefields
+        button = templatefields.icon_button("close", "x")
+        self.assertEqual(button.maximumHeight(), 16777215)
+        self.select("arm_00_L_MOD")
+        for chooser in fields(self.window.inspector, templatefields.JointSelector):
+            self.assertEqual(chooser.maximumHeight(), 16777215)
+            row = chooser.parentWidget()
+            self.assertGreaterEqual(row.layout().totalMaximumSize().height(), chooser.usage.sizeHint().height())
 
     def test_the_shape_is_a_combo_and_the_default_is_left_out_of_the_template(self):
         self.select("arm_00_L_MOD")

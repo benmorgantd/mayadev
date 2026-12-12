@@ -40,7 +40,10 @@ def icon_button(icon_name: str, tooltip: str) -> QtWidgets.QToolButton:
     button.setIcon(theme.icon(icon_name))
     button.setToolTip(tooltip)
     button.setAutoRaise(True)
-    button.setFixedSize(ICON_BUTTON, ICON_BUTTON)
+    # Fixed in width only. A fixed height would cap the height of the whole row at the button's, and a text field beside it needs more
+    # than that on a scaled display, so its text was cut off.
+    button.setFixedWidth(ICON_BUTTON)
+    button.setMinimumHeight(ICON_BUTTON)
     return button
 
 
