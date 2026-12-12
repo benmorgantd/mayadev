@@ -211,6 +211,33 @@ def set_solver_drivers(template: dict, name: str, drivers: list) -> None:
     entry["drivers"] = rows
 
 
+def add_remap(template: dict) -> str:
+    """Appends a remap with one channel and no source or destination, and returns its name."""
+    name = new_name(template, "remap", kind="CON")
+    template.setdefault("remaps", []).append({"name": name, "channels": [{"name": "channel0"}]})
+    return name
+
+
+def set_remap_channels(template: dict, name: str, channels: list) -> None:
+    """Replaces a remap's channels. Each is a dict of the keys the user set (a key whose value is None is left out), and one the editor does
+    not know is kept as it is. `outputs[i]` is the channel in position `i`, so an edit that reorders or removes channels moves what is
+    connected to them: the channel names must be valid and unique, and there must be one channel at least."""
+    entry = find_entry(template, "remaps", name)
+    cleaned: list[dict] = []
+    for channel in channels or []:
+        if not isinstance(channel, dict):
+            raise EditError("A channel is a set of keys.")
+        item = {key: value for key, value in channel.items() if value is not None}
+        if not rig_graph.CHANNEL_NAME.match(str(item.get("name", ""))):
+            raise EditError(f"A channel name is letters, digits and _, starting with a letter, not {item.get('name', '')!r}.")
+        if any(other["name"] == item["name"] for other in cleaned):
+            raise EditError(f"Two channels are called {item['name']!r}.")
+        cleaned.append(item)
+    if not cleaned:
+        raise EditError("A remap needs at least one channel.")
+    entry["channels"] = cleaned
+
+
 def add_collision(template: dict) -> str:
     """Appends a push out with no target, a sphere of radius 1 that follows no joint yet, and returns its name. The graph reports what it
     lacks until the sidebar fills it in."""

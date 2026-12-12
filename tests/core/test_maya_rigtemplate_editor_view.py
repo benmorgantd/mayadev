@@ -478,12 +478,9 @@ class EditorTest(unittest.TestCase):
         constraints = next(a for a in add.actions() if a.text() == "Constraints").menu()
         self.assertEqual([a.text() for a in constraints.actions()], ["Parent", "Orient", "Point", "Swing", "Twist"])
         self.assertTrue(all(a.isEnabled() for a in constraints.actions()))
-        collisions = next(a for a in add.actions() if a.text() == "Collisions").menu()
-        self.assertTrue(all(a.isEnabled() for a in collisions.actions()))
-        solvers = next(a for a in add.actions() if a.text() == "Solvers").menu()
-        self.assertTrue(all(a.isEnabled() for a in solvers.actions()))
-        for title in ("Remaps",):   # this waits for its form
-            self.assertFalse(any(a.isEnabled() for a in next(a for a in add.actions() if a.text() == title).menu().actions()))
+        for title in ("Solvers", "Collisions", "Remaps"):
+            entries = next(a for a in add.actions() if a.text() == title).menu().actions()
+            self.assertTrue(entries and all(a.isEnabled() for a in entries), title)
 
 
 if __name__ == "__main__":

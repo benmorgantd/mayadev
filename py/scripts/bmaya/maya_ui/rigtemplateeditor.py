@@ -9,7 +9,7 @@ Phase 2: the sidebar edits a module's name, side, mirror, shape, arguments and p
 Each edit is made on a copy of the template with a function of `core.rigtemplate.edit` and is one step of the undo stack. What the editor
 keeps of its own (node positions, collapse modes, named groups) goes to `template.layout.json` beside the template, in the same undo stack.
 
-The Add menu's Solvers, Collisions and Remaps entries stay disabled until their forms arrive (phase 4).
+Every Add entry makes its entry with the fewest keys the user must then fill in, and selects it for the sidebar.
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ ADD_MENU = {
     "Collisions": ("Push Out",),
     "Remaps": ("Remap",),
 }
-EDITING_LATER = "Adding this arrives with its form (the constraint, solver, collision and remap phase)."
 RESULT = object()   # apply_edit's `selection`: select the name the edit returned
 
 
@@ -213,7 +212,8 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                     helpmenu.add_action(sub, name, lambda: self.add_collision(),
                                         "Add a push out at the centre of the view: a sphere of radius 1 with no target and no joint to follow. Fill them in the sidebar.")
                 else:
-                    helpmenu.add_action(sub, name, None, EDITING_LATER).setEnabled(False)
+                    helpmenu.add_action(sub, name, lambda: self.add_remap(),
+                                        "Add a remap at the centre of the view, with one channel. Set its source, ranges and curve in the sidebar.")
 
         view_menu = helpmenu.add_menu(bar, "View")
         helpmenu.add_action(view_menu, "Frame Selected or All (F)", lambda: self.view.frame(True), "Frame the selection, or everything when nothing is selected.")
@@ -412,6 +412,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
     def add_solver(self) -> None:
         self.apply_edit("Add pose solver", edit.add_solver, selection=RESULT)
         self._say("Added a pose solver. It sits on the layout until you pick its targets in the sidebar.")
+
+    def add_remap(self) -> None:
+        self.apply_edit("Add remap", edit.add_remap, selection=RESULT, place=True)
+        self._say("Added a remap with one channel. Set its source, ranges and curve in the sidebar.")
 
     def add_collision(self) -> None:
         self.apply_edit("Add push out", edit.add_collision, selection=RESULT, place=True)

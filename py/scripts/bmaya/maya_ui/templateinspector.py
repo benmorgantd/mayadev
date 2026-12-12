@@ -12,7 +12,7 @@ from PySide6 import QtCore, QtWidgets
 
 from bmaya.core.rigtemplate import args as module_args
 from bmaya.core.rigtemplate import edit, graph as rig_graph
-from bmaya.maya_ui import filtercombo, templatefields, theme, widgets
+from bmaya.maya_ui import filtercombo, remapfields, templatefields, theme, widgets
 
 RIG_FIELDS = (("rigName", "Rig name", "The rig's name."), ("rigTemplateName", "Template name", "The template's own name."),
               ("rigAuthor", "Author", "Who wrote the template."))
@@ -136,6 +136,8 @@ class Inspector(QtWidgets.QScrollArea):
             self.show_collision(template, node)
         elif node.kind == rig_graph.SOLVER:
             self.show_solver(template, node)
+        elif node.kind == rig_graph.REMAP:
+            self.show_remap(template, node)
         else:
             self.show_other(node)
 
@@ -270,6 +272,36 @@ class Inspector(QtWidgets.QScrollArea):
         note.setWordWrap(True)
         note.setProperty("muted", True)
         layout.addWidget(note)
+        layout.addStretch(1)
+        self._problems_box = QtWidgets.QVBoxLayout()
+        layout.insertLayout(1, self._problems_box)
+        self.update_problems(node)
+        page.settle()
+        self.shown_id = node.id
+
+    def show_remap(self, template: dict, node: rig_graph.Node) -> None:
+        """A remap: its channels, each a range mapping and a curve. Channels are kept in order, because `outputs[i]` is the channel in place i."""
+        try:
+            entry = edit.find_entry(template, "remaps", node.id)
+        except edit.EditError:
+            self.show_other(node)
+            return
+        name_of = node.id
+        page, form = self._new_page("Remap")
+        layout = page.layout()
+        name = templatefields.NameEdit()
+        name.set_value(node.id)
+        name.setToolTip("The remap's name: <camelCaseName>_##_<L|R|M>_CON. Unique among constraints, solvers, collisions and remaps.")
+        name.changed.connect(lambda value: self._rename_entry("remaps", name_of, value))
+        form.addRow("Name", name)
+        channels = remapfields.ChannelList()
+        channels.set_value(entry.get("channels") or [])
+        channels.changed.connect(lambda rows: self._emit(f"Set channels of {name_of}", functools.partial(
+            edit.set_remap_channels, name=name_of, channels=rows)))
+        section = widgets.CollapsibleSection("Channels")
+        section.content_layout.addWidget(channels)
+        section.setToolTip("Each channel reads a control channel, maps its range onto a curve and scales the result. Add new channels at the end.")
+        layout.addWidget(section)
         layout.addStretch(1)
         self._problems_box = QtWidgets.QVBoxLayout()
         layout.insertLayout(1, self._problems_box)

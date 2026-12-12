@@ -12,9 +12,10 @@ runs when the rig is built and is the final word.
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
 
-from bmaya.core.rigtemplate import args as module_args
+from bmaya.core.rigtemplate import args as module_args, ramp
 
 LAYOUT_ID = "layout_00_M_MOD"
 MODULE, CONSTRAINT, SOLVER, COLLISION, REMAP, LAYOUT = "module", "constraint", "solver", "collision", "remap", "layout"
@@ -22,6 +23,7 @@ DAG, MATRIX, DRIVER = "dag", "matrix", "driver"
 SIDE_LETTERS = {"Left": "L", "Right": "R", "Center": "M"}
 MODULE_TYPES = ("FkChain", "FkHierarchy", "SingleJoint", "Aim", "TwoBoneIk", "Ribbon", "ReverseFoot")
 CONSTRAINT_TYPES = ("Parent", "Orient", "Point", "Swing", "Twist")
+CHANNEL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")   # a remap channel's name
 # Pose solver settings and their allowed values (RigModules docs/templates.md, Pose solvers); the first is the default.
 SOLVER_MODES = ("matrix", "float")
 SOLVER_KERNELS = ("gaussian", "inverseQuadratic", "linear")
@@ -370,6 +372,43 @@ def _add_standalone(graph: Graph, entry: object, kind: str, type_name: str, inde
         if kind == COLLISION:
             _check_name(graph, node, "CON")
             _check_collision(graph, node, entry)
+        elif kind == REMAP:
+            _check_name(graph, node, "CON")
+            _check_remap(graph, node, entry)
+
+
+def _check_remap(graph: Graph, node: Node, entry: dict) -> None:
+    """What RigModules' docs/remap.md says about a remap and the template alone can show."""
+    channels = entry.get("channels")
+    if not isinstance(channels, list) or not channels:
+        _problem(graph, node.id, "It has no channels.")
+        return
+    seen: set[str] = set()
+    for position, channel in enumerate(channels):
+        if not isinstance(channel, dict):
+            _problem(graph, node.id, f"Channel {position} is not a set of keys.")
+            continue
+        label = str(channel.get("name", ""))
+        where = f"Channel {label!r}" if label else f"Channel {position}"
+        if not CHANNEL_NAME.match(label):
+            _problem(graph, node.id, f"{where} needs a name of letters, digits and _, starting with a letter.")
+        elif label in seen:
+            _problem(graph, node.id, f"{where}: two channels have this name.")
+        seen.add(label)
+        for key in ("inMin", "inMax", "outMin", "outMax"):
+            if key in channel and not (isinstance(channel[key], (int, float)) and not isinstance(channel[key], bool) and math.isfinite(channel[key])):
+                _problem(graph, node.id, f"{where}: {key} must be a finite number.")
+        if channel.get("inMin", 0) == channel.get("inMax", 1):
+            _problem(graph, node.id, f"{where}: inMin and inMax must differ.")
+        if "interp" in channel and channel["interp"] not in ramp.INTERPS:
+            _problem(graph, node.id, f"{where}: interp must be one of {', '.join(ramp.INTERPS)}.")
+        if "clamp" in channel and not isinstance(channel["clamp"], bool):
+            _problem(graph, node.id, f"{where}: clamp is true or false.")
+        if "curve" in channel and ramp.check(channel["curve"]):
+            _problem(graph, node.id, f"{where}: {ramp.check(channel['curve'])}")
+        for key in ("source", "connectTo"):
+            if key in channel and not (isinstance(channel[key], str) and "." in channel[key].strip(".")):
+                _problem(graph, node.id, f"{where}: {key} is written node.attribute.")
 
 
 def _check_collision(graph: Graph, node: Node, entry: dict) -> None:
