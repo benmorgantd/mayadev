@@ -70,7 +70,7 @@ class MenuLayout(unittest.TestCase):
     def test_every_tool_is_in_the_menu_once(self):
         ids = [item.tool for item in _layout().tool_items()]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 73)
+        self.assertEqual(len(ids), 74)
 
     def test_the_pose_solvers_submenu_has_a_tool_for_every_solver_command(self):
         # RigModules D98: authoring, then files, then queries and creation, then edit and delete.

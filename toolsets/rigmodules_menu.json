@@ -25,6 +25,11 @@
                     "type": "tool",
                     "tool": "rigmodules.panels.pose_solvers",
                     "enabled": true
+                },
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.panels.rig_template_editor",
+                    "enabled": true
                 }
             ]
         },

@@ -1,0 +1,345 @@
+"""The graph scene: builds the items from a graph and a LayoutState, keeps edges attached, and turns every user change into a
+(text, old state, new state) the window puts on its undo stack. The scene never undoes by itself: `apply_state` is how both
+undo and redo reach it."""
+
+from __future__ import annotations
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from bmaya.core.rigtemplate import graph as rig_graph
+from bmaya.core.rigtemplate import layout
+from bmaya.maya_ui import theme
+from bmaya.maya_ui.graphview import items
+
+MOVE_EPSILON = 0.01
+DIMMED = 0.18
+
+
+class GraphScene(QtWidgets.QGraphicsScene):
+    userChanged = QtCore.Signal(str, object, object)   # text, old LayoutState, new LayoutState
+
+    def __init__(self, parent: QtCore.QObject | None = None) -> None:
+        super().__init__(parent)
+        self.graph = rig_graph.Graph()
+        self.state = layout.LayoutState()
+        self.nodes: dict[str, items.NodeItem] = {}
+        self.pill_for: dict[str, items.PillItem] = {}
+        self.edges: list[items.EdgeItem] = []
+        self.groups: dict[str, items.GroupItem] = {}
+        self.show_implicit = False
+        self.show_constraint_edges = False
+        self._applying = False
+        self.selectionChanged.connect(self.update_edges)
+
+    # ---- building --------------------------------------------------------------------------
+
+    def load(self, graph: rig_graph.Graph, state: layout.LayoutState | None) -> layout.LayoutState:
+        """Shows a graph. With no state (or one that misses nodes) the missing positions come from `layout.auto_layout`. Returns
+        the state in use."""
+        self.clear()
+        self.graph = graph
+        self.nodes, self.pill_for, self.edges, self.groups = {}, {}, [], {}
+        state = state.copy() if state else layout.LayoutState()
+        for node in graph.placed_nodes():
+            pills = graph.pills_for(node.id) if node.kind == rig_graph.MODULE else []
+            item = items.NodeItem(node, state.mode_of(node.id), pills, state.sizes.get(node.id))
+            self.addItem(item)
+            self.nodes[node.id] = item
+            for pill in item.pill_items:
+                self.pill_for.setdefault(pill.node.id, pill)
+        for edge in graph.edges:
+            edge_item = items.EdgeItem(edge)
+            self.addItem(edge_item)
+            self.edges.append(edge_item)
+        if any(node_id not in state.positions for node_id in self.nodes):
+            fresh = self.auto_positions(state)
+            for node_id, position in fresh.items():
+                state.positions.setdefault(node_id, position)
+        state.groups = [group for group in state.groups if len([m for m in group.members if m in self.nodes]) > 1]
+        for group in state.groups:
+            group.members = [member for member in group.members if member in self.nodes]
+        self.apply_state(state)
+        return self.state
+
+    def auto_positions(self, state: layout.LayoutState) -> dict[str, tuple[float, float]]:
+        def size(node_id: str) -> tuple[float, float]:
+            item = self.nodes[node_id]
+            override = state.sizes.get(node_id)
+            return items.box_size(item.node, state.mode_of(node_id), override)[0], items.node_height(item.node, state.mode_of(node_id), len(item.pill_items), override)
+        return layout.auto_layout(self.graph, size)
+
+    # ---- state -----------------------------------------------------------------------------
+
+    def apply_state(self, state: layout.LayoutState) -> None:
+        """Makes the scene look like `state`. Undo, redo and the first load all come here."""
+        self._applying = True
+        try:
+            self.state = state.copy()
+            for node_id, item in self.nodes.items():
+                item.override = self.state.sizes.get(node_id)
+                item.set_mode(self.state.mode_of(node_id))
+                if node_id in self.state.positions:
+                    item.setPos(*self.state.positions[node_id])
+            wanted = {group.name for group in self.state.groups}
+            for name in [name for name in self.groups if name not in wanted]:
+                self.removeItem(self.groups.pop(name))
+            for group in self.state.groups:
+                if group.name in self.groups:
+                    self.groups[group.name].group = group
+                    self.groups[group.name].set_collapsed(group.collapsed)
+                else:
+                    self.groups[group.name] = items.GroupItem(group)
+                    self.addItem(self.groups[group.name])
+            self._place_groups()
+        finally:
+            self._applying = False
+        self.update_edges()
+        self.setSceneRect(self.itemsBoundingRect().adjusted(-4000, -4000, 4000, 4000))
+
+    def current_state(self) -> layout.LayoutState:
+        state = self.state.copy()
+        state.positions = {node_id: (item.x(), item.y()) for node_id, item in self.nodes.items()}
+        state.sizes = {node_id: item.override for node_id, item in self.nodes.items() if item.override}
+        return state
+
+    def _members_rect(self, group: layout.Group) -> QtCore.QRectF:
+        rect = QtCore.QRectF()
+        for member in group.members:
+            item = self.nodes.get(member)
+            if item is not None:
+                rect = rect.united(item.scene_rect())
+        return rect
+
+    def _place_groups(self) -> None:
+        for group in self.state.groups:
+            item = self.groups[group.name]
+            rect = self._members_rect(group)
+            for member in group.members:
+                self.nodes[member].setVisible(not group.collapsed)
+            if group.collapsed:
+                item.setPos(rect.topLeft())
+            else:
+                item.set_frame(rect)
+            item.last_pos = item.pos()
+        for node_id, item in self.nodes.items():
+            if self.state.group_of(node_id) is None:
+                item.setVisible(True)
+
+    # ---- changes the user makes ------------------------------------------------------------
+
+    def _emit(self, text: str, new: layout.LayoutState) -> None:
+        self.userChanged.emit(text, self.state.copy(), new)
+
+    def drag_finished(self) -> None:
+        new = self.current_state()
+        moved = any(abs(new.positions[key][0] - old[0]) > MOVE_EPSILON or abs(new.positions[key][1] - old[1]) > MOVE_EPSILON
+                    for key, old in self.state.positions.items() if key in new.positions)
+        resized = new.sizes != self.state.sizes
+        if moved or resized:
+            self._emit("Resize node" if resized and not moved else "Move nodes", new)
+
+    def node_moved(self, item: items.NodeItem) -> None:
+        if self._applying:
+            return
+        self.update_edges()
+        for group in self.state.groups:
+            if not group.collapsed and item.node.id in group.members:
+                self.groups[group.name].set_frame(self._members_rect(group))
+
+    node_resized = node_moved
+
+    def set_hover_port(self, node_id: str, port: tuple[bool, str] | None) -> None:
+        """Brightens the edges that end at the port under the cursor."""
+        for edge_item in self.edges:
+            edge = edge_item.edge
+            hit = port is not None and ((port[0] and edge.source == node_id and edge.source_port == port[1])
+                                        or (not port[0] and edge.target == node_id and edge.target_port == port[1]))
+            edge_item.set_highlight(hit)
+
+    def describe_port(self, node_id: str, outgoing: bool, name: str) -> str:
+        """The tooltip of a port: what it is, and what the template connects to it."""
+        lines = [f"{'Socket' if outgoing else 'Child plug'} {name} of {node_id}",
+                 "Other modules take their parent from a socket." if outgoing else "A child plug takes its parent from the socket connected to it."]
+        for edge in self.graph.edges:
+            kind = {rig_graph.DAG: "DAG parent", rig_graph.MATRIX: "matrix parent", rig_graph.DRIVER: "constraint driver"}[edge.kind]
+            if outgoing and edge.source == node_id and edge.source_port == name and not edge.implicit:
+                lines.append(f"{kind} of {edge.target}.{edge.target_port}" if edge.kind != rig_graph.DRIVER else f"{kind} of {edge.target}")
+            elif not outgoing and edge.target == node_id and edge.target_port == name and not edge.implicit:
+                lines.append(f"{kind} from {edge.source}.{edge.source_port}")
+        return "\n".join(lines)
+
+    def group_moved(self, item: items.GroupItem) -> None:
+        if self._applying:
+            return
+        delta = item.pos() - item.last_pos
+        item.last_pos = item.pos()
+        self._applying = True
+        try:
+            for member in item.group.members:
+                self.nodes[member].moveBy(delta.x(), delta.y())
+        finally:
+            self._applying = False
+        self.update_edges()
+
+    def set_mode(self, node_ids: list[str], mode: str) -> None:
+        if not node_ids:
+            return
+        new = self.current_state()
+        for node_id in node_ids:
+            item = self.nodes[node_id]
+            new.sizes.pop(node_id, None)   # a node changing mode goes back to the size its text needs
+            delta = items.node_height(item.node, mode, len(item.pill_items)) - item.total_height()
+            new.modes[node_id] = mode
+            x, y = new.positions[node_id]
+            if delta:   # the nodes below it in its column move with its bottom edge, so a taller node never covers them
+                for other, (other_x, other_y) in list(new.positions.items()):
+                    if other != node_id and abs(other_x - x) < 1 and other_y > y:
+                        new.positions[other] = (other_x, other_y + delta)
+        self._emit(f"Collapse mode: {mode}", new)
+
+    def set_default_mode(self, mode: str) -> None:
+        """Every node to one mode. The boxes change size, so the graph is laid out again."""
+        new = self.current_state()
+        new.default_mode, new.modes, new.sizes = mode, {}, {}
+        new.positions = self.auto_positions(new)
+        self._emit(f"Collapse mode: all {mode}", new)
+
+    def auto_layout(self) -> None:
+        new = self.current_state()
+        new.positions = self.auto_positions(new)
+        self._emit("Auto layout", new)
+
+    def group_selected(self, name: str) -> bool:
+        """Groups the selected nodes under `name`. False when fewer than two can be grouped or the name is taken."""
+        members = [node_id for node_id in self.selected_node_ids() if node_id != rig_graph.LAYOUT_ID and self.state.group_of(node_id) is None]
+        if len(members) < 2 or not name or name in self.groups:
+            return False
+        new = self.current_state()
+        new.groups.append(layout.Group(name, members))
+        self._emit(f"Group {name}", new)
+        return True
+
+    def ungroup(self, name: str) -> None:
+        new = self.current_state()
+        new.groups = [group for group in new.groups if group.name != name]
+        self._emit(f"Ungroup {name}", new)
+
+    def toggle_group(self, name: str) -> None:
+        new = self.current_state()
+        for group in new.groups:
+            if group.name == name:
+                group.collapsed = not group.collapsed
+        self._emit(f"Collapse group {name}", new)
+
+    def rename_group(self, old: str, new_name: str) -> bool:
+        if not new_name or new_name in self.groups:
+            return False
+        new = self.current_state()
+        for group in new.groups:
+            if group.name == old:
+                group.name = new_name
+        self._emit(f"Rename group {old}", new)
+        return True
+
+    # ---- reading ---------------------------------------------------------------------------
+
+    def selected_node_ids(self) -> list[str]:
+        ids: list[str] = []
+        for item in self.selectedItems():
+            if isinstance(item, items.NodeItem):
+                ids.append(item.node.id)
+            elif isinstance(item, items.GroupItem):
+                ids.extend(item.group.members)
+        return ids
+
+    def selected_frameable(self) -> bool:
+        """True when F has a selection to frame (a node, a group or a pill's module), false when it frames everything."""
+        return any(isinstance(item, (items.NodeItem, items.GroupItem, items.PillItem)) for item in self.selectedItems())
+
+    def selected_group_names(self) -> list[str]:
+        return [item.group.name for item in self.selectedItems() if isinstance(item, items.GroupItem)]
+
+    def selected_description(self) -> str:
+        selected = self.selectedItems()
+        if len(selected) == 1:
+            item = selected[0]
+            return item.node.id if isinstance(item, (items.NodeItem, items.PillItem)) else item.group.name
+        return f"{len(selected)} selected" if selected else ""
+
+    def frame_rect(self, selected_only: bool) -> QtCore.QRectF:
+        """The scene rectangle `F` frames: the selected nodes and groups, else every visible one."""
+        chosen = [item for item in self.selectedItems() if isinstance(item, (items.NodeItem, items.GroupItem))] if selected_only else []
+        if selected_only and not chosen:
+            chosen = [item for item in self.selectedItems() if isinstance(item, items.PillItem)]
+            chosen = [pill.parentItem() for pill in chosen]
+        if not chosen:
+            chosen = [item for item in list(self.nodes.values()) + list(self.groups.values()) if item.isVisible()
+                      and not (isinstance(item, items.GroupItem) and not item.group.collapsed)]
+        rect = QtCore.QRectF()
+        for item in chosen:
+            if isinstance(item, items.NodeItem):
+                rect = rect.united(item.scene_rect())
+            else:
+                rect = rect.united(item.sceneBoundingRect())
+        return rect
+
+    # ---- edges and filter ------------------------------------------------------------------
+
+    def set_edge_options(self, show_implicit: bool | None = None, show_constraint_edges: bool | None = None) -> None:
+        if show_implicit is not None:
+            self.show_implicit = show_implicit
+        if show_constraint_edges is not None:
+            self.show_constraint_edges = show_constraint_edges
+        self.update_edges()
+
+    def set_filter(self, text: str) -> list[str]:
+        """Dims every node that does not match (by name or type) and returns the ids that do."""
+        text = text.strip().lower()
+        matches = []
+        for node_id, item in self.nodes.items():
+            hit = not text or text in node_id.lower() or text in item.node.type.lower()
+            item.setOpacity(1.0 if hit else DIMMED)
+            if hit and text:
+                matches.append(node_id)
+        return matches
+
+    def _host_of(self, node_id: str) -> str:
+        pill = self.pill_for.get(node_id)
+        return pill.parentItem().node.id if pill is not None else node_id
+
+    def _collapsed_group(self, node_id: str) -> items.GroupItem | None:
+        group = self.state.group_of(node_id)
+        return self.groups.get(group.name) if group is not None and group.collapsed else None
+
+    def _end(self, node_id: str, outgoing: bool, port: str) -> QtCore.QPointF:
+        grouped = self._collapsed_group(self._host_of(node_id))
+        if grouped is not None:
+            return grouped.port_pos(outgoing)
+        pill = self.pill_for.get(node_id)
+        if pill is not None:
+            return pill.anchor()
+        return self.nodes[node_id].port_pos(outgoing, port)
+
+    def _edge_shown(self, edge: rig_graph.Edge) -> bool:
+        if edge.implicit and not self.show_implicit:
+            return False
+        if edge.source not in self.nodes or (edge.target not in self.nodes and edge.target not in self.pill_for):
+            return False
+        target_host = self._host_of(edge.target)
+        source_group, target_group = self._collapsed_group(edge.source), self._collapsed_group(target_host)
+        if source_group is not None and source_group is target_group:
+            return False
+        if edge.kind == rig_graph.DRIVER and not self.show_constraint_edges:
+            pill = self.pill_for[edge.target]
+            return pill.isSelected() or self.nodes[target_host].isSelected()
+        return True
+
+    def update_edges(self) -> None:
+        if self._applying:
+            return
+        for edge_item in self.edges:
+            edge = edge_item.edge
+            shown = self._edge_shown(edge)
+            edge_item.setVisible(shown)
+            if shown:
+                edge_item.set_ends(self._end(edge.source, True, edge.source_port), self._end(edge.target, False, edge.target_port))

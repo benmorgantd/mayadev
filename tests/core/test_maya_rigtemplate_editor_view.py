@@ -1,0 +1,481 @@
+"""The Rig Template Editor window offscreen in mayapy: the graph from a template, edges and pills, the collapse modes, undo of moves,
+modes and groups, framing (F and A), the filter, the navigator, the status line and the layout sidecar. The dock and the draw are
+checked by hand in a GUI Maya.
+
+Run with tests/core/run.bat, or: mayapy -m unittest discover -s tests/core -p "test_maya_rigtemplate*.py"
+"""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+try:
+    from PySide6 import QtCore, QtTest, QtWidgets
+except ImportError:
+    QtCore = QtTest = QtWidgets = None
+
+
+def setUpModule():
+    if QtWidgets is None:
+        raise unittest.SkipTest("needs PySide6 (mayapy)")
+    global _APP
+    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+class FakeSource:
+    def __init__(self, path=""):
+        self.path = path
+
+    def asset_ids(self):
+        return ["game\\proj\\character\\hero"]
+
+    def rigs(self, asset_id):
+        return ["default"]
+
+    def template_path(self, asset_id, rig):
+        return self.path
+
+    def active_rig(self):
+        return ("game\\proj\\character\\hero", "default")
+
+
+def entry(name, module_type="FkChain", side="Center", mirror=False, parents=None):
+    data = {"moduleType": module_type, "name": name, "side": side, "moduleArgs": {"joints": [[side, "j_00"], [side, "j_01"]]}}
+    if mirror:
+        data["mirror"] = True
+    if parents:
+        data["parentStructure"] = parents
+    return data
+
+
+TEMPLATE = {
+    "rigName": "default", "rigVersion": 1, "rigTemplateName": "hero", "rigAuthor": "a",
+    "rigModules": [
+        entry("root_00_M_MOD", "SingleJoint"),
+        entry("spine_00_M_MOD", "Ribbon", parents={"start": "root_00_M_MOD.end"}),
+        entry("clavicle_00_L_MOD", side="Left", mirror=True, parents={"start": "spine_00_M_MOD.end"}),
+        entry("arm_00_L_MOD", "TwoBoneIk", side="Left", mirror=True, parents={"start": "clavicle_00_L_MOD.end"}),
+        entry("neck_00_M_MOD", "Ribbon", parents={"start": "spine_00_M_MOD.end"}),
+    ],
+    "constraints": [{"name": "shoulderSpace_00_L_CON", "type": "Orient", "target": "arm_00_L_MOD.start", "mirror": True,
+                     "drivers": [{"driver": "layout_00_M_MOD.end", "label": "Layout"}, {"driver": "spine_00_M_MOD.end", "label": "Spine"}]}],
+}
+
+
+class EditorTest(unittest.TestCase):
+
+    def setUp(self):
+        import bmaya.core.prompts as prompts
+        import bmaya.maya_ui.rigtemplateeditor as editor
+        from bmaya.core.rigtemplate import layout
+        self.editor, self.layout, self.prompts = editor, layout, prompts
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.path = os.path.join(self.folder.name, "template.json")
+        self.write(TEMPLATE)
+        self.prompter = prompts.ScriptedPrompter()
+        self.window = editor.RigTemplateEditorWindow(FakeSource(self.path), prompter=self.prompter)
+        self.window.resize(1100, 700)
+        self.window.show()
+        self.addCleanup(self.discard, self.window)
+        self.assertTrue(self.window.load_path(self.path))
+        self.scene, self.view = self.window.scene, self.window.view
+
+    def discard(self, window):
+        window.close()
+        window.deleteLater()
+
+    def write(self, data):
+        with open(self.path, "w", encoding="utf-8") as stream:
+            json.dump(data, stream)
+
+    def shown_edges(self, kind):
+        return {(e.edge.source, e.edge.target) for e in self.scene.edges if e.edge.kind == kind and e.isVisible()}
+
+    # ---- the graph -------------------------------------------------------------------------
+
+    def test_status_line_counts_modules_constraints_and_errors(self):
+        import re
+        self.assertEqual(re.sub("<[^>]+>", "", self.window.counts_label.text()), "5 modules · 1 constraints · 0 errors")
+        self.assertFalse(self.window.errors_notice.isVisible())
+
+    def test_dag_edges_are_drawn_and_implicit_ones_only_on_request(self):
+        self.assertIn(("root_00_M_MOD", "spine_00_M_MOD"), self.shown_edges("dag"))
+        self.assertEqual([e for e in self.scene.edges if e.edge.implicit and e.isVisible()], [])
+        self.window.implicit_action.trigger()
+        self.assertTrue([e for e in self.scene.edges if e.edge.implicit and e.isVisible()])
+
+    def test_driver_edges_show_for_the_selected_pill_or_module_or_when_asked(self):
+        self.assertEqual(self.shown_edges("driver"), set())
+        self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
+        self.assertEqual(len(self.shown_edges("driver")), 2)
+        self.scene.clearSelection()
+        self.assertEqual(self.shown_edges("driver"), set())
+        self.scene.nodes["arm_00_L_MOD"].setSelected(True)
+        self.assertEqual(len(self.shown_edges("driver")), 2)
+        self.scene.clearSelection()
+        self.window.constraint_edges_action.trigger()
+        self.assertEqual(len(self.shown_edges("driver")), 2)
+
+    def test_collapse_modes_change_the_box(self):
+        item = self.scene.nodes["spine_00_M_MOD"]
+        partial = item.boundingRect().height()
+        self.scene.set_mode(["spine_00_M_MOD"], "full")
+        self.assertGreater(item.boundingRect().height(), partial)
+        self.scene.set_mode(["spine_00_M_MOD"], "minimal")
+        self.assertLess(item.boundingRect().height(), partial)
+        self.window.undo_stack.undo()
+        self.assertEqual(item.mode, "full")
+        self.window.undo_stack.undo()
+        self.assertEqual(item.mode, "partial")
+
+    def test_a_taller_node_pushes_the_ones_below_it_down(self):
+        upper, lower = self.scene.nodes["clavicle_00_L_MOD"], self.scene.nodes["neck_00_M_MOD"]
+        if upper.y() > lower.y():
+            upper, lower = lower, upper
+        original = lower.y()
+        self.scene.set_mode([upper.node.id], "full")
+        self.assertGreaterEqual(lower.y(), upper.y() + upper.total_height())
+        self.assertGreater(lower.y(), original)
+        self.window.undo_stack.undo()
+        self.assertEqual(lower.y(), original)
+
+    def test_all_nodes_to_one_mode_lays_out_again_without_overlap(self):
+        self.scene.set_default_mode("full")
+        by_column = {}
+        for item in self.scene.nodes.values():
+            by_column.setdefault(round(item.x()), []).append((item.y(), item.total_height()))
+        for boxes in by_column.values():
+            boxes.sort()
+            for (y, height), (next_y, _next) in zip(boxes, boxes[1:]):
+                self.assertGreaterEqual(next_y, y + height)
+
+    def test_every_node_gets_a_distinct_color_per_type(self):
+        from bmaya.maya_ui.graphview import items
+        colors = {self.scene.nodes[n].node.type: items.color_of(self.scene.nodes[n].node).name()
+                  for n in ("root_00_M_MOD", "spine_00_M_MOD", "clavicle_00_L_MOD", "arm_00_L_MOD")}
+        self.assertEqual(len(set(colors.values())), 4)
+
+    # ---- undo ------------------------------------------------------------------------------
+
+    def test_moving_a_node_is_one_undo_step(self):
+        item = self.scene.nodes["arm_00_L_MOD"]
+        before = item.pos()
+        item.setPos(before.x() + 100, before.y() + 50)
+        self.scene.drag_finished()
+        self.assertEqual(self.window.undo_stack.count(), 1)
+        self.assertFalse(self.window.undo_stack.isClean())
+        self.assertTrue(self.window.windowTitle().endswith("*"))
+        self.window.undo_stack.undo()
+        self.assertEqual(item.pos(), before)
+        self.window.undo_stack.redo()
+        self.assertEqual(item.pos().x(), before.x() + 100)
+
+    def test_grouping_collapsing_and_undo(self):
+        for name in ("clavicle_00_L_MOD", "arm_00_L_MOD"):
+            self.scene.nodes[name].setSelected(True)
+        self.window._prompter = self.prompts.ScriptedPrompter(["Left arm"])
+        self.window.group_selected()
+        self.assertEqual([g.name for g in self.scene.state.groups], ["Left arm"])
+        self.assertIn("Left arm", self.scene.groups)
+        self.scene.toggle_group("Left arm")
+        self.assertFalse(self.scene.nodes["arm_00_L_MOD"].isVisible())
+        self.assertIn(("spine_00_M_MOD", "clavicle_00_L_MOD"), self.shown_edges("dag"))
+        self.assertNotIn(("clavicle_00_L_MOD", "arm_00_L_MOD"), self.shown_edges("dag"))
+        self.window.undo_stack.undo()
+        self.assertTrue(self.scene.nodes["arm_00_L_MOD"].isVisible())
+        self.assertIn(("clavicle_00_L_MOD", "arm_00_L_MOD"), self.shown_edges("dag"))
+        self.window.undo_stack.undo()
+        self.assertEqual(self.scene.state.groups, [])
+        self.assertEqual(self.scene.groups, {})
+
+    def test_moving_a_collapsed_group_moves_its_members(self):
+        for name in ("clavicle_00_L_MOD", "arm_00_L_MOD"):
+            self.scene.nodes[name].setSelected(True)
+        self.assertTrue(self.scene.group_selected("Arm"))
+        self.scene.toggle_group("Arm")
+        member = self.scene.nodes["arm_00_L_MOD"]
+        before = member.pos()
+        group = self.scene.groups["Arm"]
+        group.setPos(group.pos().x() + 40, group.pos().y() + 10)
+        self.assertEqual((member.x() - before.x(), member.y() - before.y()), (40, 10))
+
+    def test_a_group_name_may_not_repeat(self):
+        for name in ("clavicle_00_L_MOD", "arm_00_L_MOD"):
+            self.scene.nodes[name].setSelected(True)
+        self.assertTrue(self.scene.group_selected("A"))
+        for name in ("root_00_M_MOD", "spine_00_M_MOD"):
+            self.scene.nodes[name].setSelected(True)
+        self.assertFalse(self.scene.group_selected("A"))
+
+    # ---- view ------------------------------------------------------------------------------
+
+    def visible_contains(self, item):
+        return self.view.visible_rect().contains(item.scene_rect())
+
+    def test_f_frames_the_selection_closely_and_everything_when_nothing_is_selected(self):
+        from bmaya.maya_ui.graphview import view as graph_view
+        self.scene.clearSelection()
+        QtTest.QTest.keyClick(self.view, QtCore.Qt.Key.Key_F)
+        self.assertTrue(all(self.visible_contains(item) for item in self.scene.nodes.values()))
+        all_zoom = self.view.zoom()
+        self.scene.nodes["arm_00_L_MOD"].setSelected(True)
+        QtTest.QTest.keyClick(self.view, QtCore.Qt.Key.Key_F)
+        self.assertTrue(self.visible_contains(self.scene.nodes["arm_00_L_MOD"]))
+        self.assertGreater(self.view.zoom(), 1.5)
+        self.assertGreater(self.view.zoom(), all_zoom)
+        self.assertLessEqual(self.view.zoom(), graph_view.MAX_FRAME_ZOOM + 1e-6)
+        self.scene.clearSelection()
+        QtTest.QTest.keyClick(self.view, QtCore.Qt.Key.Key_F)
+        self.assertTrue(all(self.visible_contains(item) for item in self.scene.nodes.values()))
+
+    def test_a_is_no_longer_a_frame_key_and_the_menu_has_one_frame_entry(self):
+        before = self.view.zoom()
+        self.scene.nodes["arm_00_L_MOD"].setSelected(True)
+        QtTest.QTest.keyClick(self.view, QtCore.Qt.Key.Key_A)
+        self.assertEqual(self.view.zoom(), before)
+        view_menu = next(a for a in self.window.menu_bar.actions() if a.text() == "View").menu()
+        self.assertEqual([a.text() for a in view_menu.actions() if a.text().startswith("Frame")], ["Frame Selected or All (F)"])
+
+    def drag(self, button, start, end, modifier=QtCore.Qt.KeyboardModifier.NoModifier):
+        viewport = self.view.viewport()
+        QtTest.QTest.mousePress(viewport, button, modifier, start)
+        QtTest.QTest.mouseMove(viewport, end)
+        QtTest.QTest.mouseRelease(viewport, button, modifier, end)
+
+    def empty_point(self):
+        return self.view.viewport().rect().topLeft() + QtCore.QPoint(6, 6)
+
+    def test_right_drag_and_alt_left_drag_pan_the_view_and_a_node_is_not_moved_by_it(self):
+        node_before = self.scene.nodes["root_00_M_MOD"].pos()
+        for button, modifier in ((QtCore.Qt.MouseButton.RightButton, QtCore.Qt.KeyboardModifier.NoModifier),
+                                 (QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.AltModifier),
+                                 (QtCore.Qt.MouseButton.MiddleButton, QtCore.Qt.KeyboardModifier.NoModifier)):
+            before = self.view.visible_rect().center()
+            start = self.empty_point()
+            self.drag(button, start, start + QtCore.QPoint(60, 40), modifier)
+            moved = self.view.visible_rect().center() - before
+            self.assertLess(moved.x(), -20, button)   # dragging right moves the view's centre left in the scene
+        self.assertEqual(self.scene.nodes["root_00_M_MOD"].pos(), node_before)
+        self.assertEqual(self.window.undo_stack.count(), 0)
+
+    def test_alt_right_drag_zooms(self):
+        before = self.view.zoom()
+        start = self.view.viewport().rect().center()
+        self.drag(QtCore.Qt.MouseButton.RightButton, start, start + QtCore.QPoint(80, 0), QtCore.Qt.KeyboardModifier.AltModifier)
+        self.assertGreater(self.view.zoom(), before)
+
+    def test_the_wheel_zooms_about_the_cursor_inside_the_limits(self):
+        from bmaya.maya_ui.graphview import view as graph_view
+        point = self.view.viewport().rect().center()
+        anchor = self.view.mapToScene(point)
+        self.view.zoom_at(1.5, point)
+        after = self.view.mapToScene(point)
+        self.assertAlmostEqual(anchor.x(), after.x(), delta=0.5)
+        self.view.zoom_at(1000, point)
+        self.assertLessEqual(self.view.zoom(), graph_view.MAX_ZOOM + 1e-6)
+        self.view.zoom_at(0.0001, point)
+        self.assertGreaterEqual(self.view.zoom(), graph_view.MIN_ZOOM - 1e-6)
+
+    def test_filter_dims_what_does_not_match_and_enter_selects_matches(self):
+        self.window.filter_edit.setText("arm")
+        self.assertEqual(self.scene.nodes["arm_00_L_MOD"].opacity(), 1.0)
+        self.assertLess(self.scene.nodes["root_00_M_MOD"].opacity(), 0.5)
+        QtTest.QTest.keyClick(self.window.filter_edit, QtCore.Qt.Key.Key_Return)
+        self.assertEqual(self.scene.selected_node_ids(), ["arm_00_L_MOD"])
+        self.window.filter_edit.clear()
+        self.assertEqual(self.scene.nodes["root_00_M_MOD"].opacity(), 1.0)
+
+    def test_the_navigator_does_not_rescale_while_the_view_moves(self):
+        navigator = self.window.navigator
+        self.assertTrue(navigator.isVisible())
+        bounds = navigator.bounds()
+        marker = navigator.to_widget(self.scene.nodes["arm_00_L_MOD"].scenePos())
+        self.view.zoom_at(2.0, self.view.viewport().rect().center())
+        for step in range(8):
+            self.view.centerOn(self.view.visible_rect().center() + QtCore.QPointF(900, -700))
+            self.assertEqual(navigator.bounds(), bounds)
+            self.assertEqual(navigator.to_widget(self.scene.nodes["arm_00_L_MOD"].scenePos()), marker)
+        self.window.navigator_action.trigger()
+        self.assertFalse(navigator.isVisible())
+
+    def test_dragging_the_navigator_rectangle_moves_the_view_by_the_distance_dragged_without_a_jump(self):
+        navigator = self.window.navigator
+        self.view.zoom_at(2.0, self.view.viewport().rect().center())
+        rect = navigator.view_rect()
+        grab = rect.center() + QtCore.QPointF(rect.width() / 4, 0)   # not the centre: a click here must not re-centre the view
+        centre_before = self.view.visible_rect().center()
+        QtTest.QTest.mousePress(navigator, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, grab.toPoint())
+        self.assertLess((self.view.visible_rect().center() - centre_before).manhattanLength(), 2.0)
+        QtTest.QTest.mouseMove(navigator, (grab + QtCore.QPointF(10, 0)).toPoint())
+        QtTest.QTest.mouseRelease(navigator, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, (grab + QtCore.QPointF(10, 0)).toPoint())
+        moved = self.view.visible_rect().center() - centre_before
+        _bounds, scale = navigator._fit()
+        self.assertAlmostEqual(moved.x(), 10 / scale, delta=3.0 / scale)
+
+    def test_clicking_outside_the_navigator_rectangle_centres_the_view(self):
+        navigator = self.window.navigator
+        self.view.zoom_at(2.0, self.view.viewport().rect().center())
+        target = QtCore.QPointF(navigator.width() - 20, navigator.height() - 20)
+        QtTest.QTest.mouseClick(navigator, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, target.toPoint())
+        expected = navigator.to_scene(target)
+        centre = self.view.visible_rect().center()
+        self.assertAlmostEqual(centre.x(), expected.x(), delta=2.0)
+        self.assertAlmostEqual(centre.y(), expected.y(), delta=2.0)
+
+    # ---- nodes fit their text and resize -----------------------------------------------------
+
+    def test_a_node_is_wide_enough_for_its_text_in_every_mode(self):
+        from bmaya.maya_ui.graphview import items
+        item = self.scene.nodes["spine_00_M_MOD"]
+        item.node.summary.append("joints: a_very_long_joint_name_that_used_to_be_clipped_00 .. another_very_long_joint_name_02 (12)")
+        for mode in ("minimal", "partial", "full"):
+            self.scene.set_default_mode(mode)
+            self.assertGreaterEqual(item.width(), items.text_width(item.node.id) + 16)
+            if mode == "full":
+                for line in items.visible_summary(item.node):
+                    self.assertGreaterEqual(item.width(), min(items.text_width(line) + 16, items.MAX_FIT_W))
+        self.assertGreater(self.scene.nodes["spine_00_M_MOD"].width(), self.scene.nodes["root_00_M_MOD"].width())
+
+    def test_the_text_never_gets_less_room_than_it_needs_after_a_resize(self):
+        item = self.scene.nodes["arm_00_L_MOD"]
+        fit_w, fit_h = item.width(), item._body
+        item.set_override((fit_w - 50, fit_h - 20))
+        self.assertEqual((item.width(), item._body), (fit_w, fit_h))
+        item.set_override((fit_w + 80, fit_h + 30))
+        self.assertEqual((item.width(), item._body), (fit_w + 80, fit_h + 30))
+
+    def test_resizing_a_node_is_one_undo_step_and_comes_back_from_the_sidecar(self):
+        item = self.scene.nodes["arm_00_L_MOD"]
+        fit_w, fit_h = item.width(), item._body
+        item.set_override((fit_w + 60, fit_h + 40))
+        self.scene.drag_finished()
+        self.assertEqual(self.window.undo_stack.count(), 1)
+        self.assertEqual(self.scene.state.sizes["arm_00_L_MOD"], (fit_w + 60, fit_h + 40))
+        self.window.undo_stack.undo()
+        self.assertEqual((item.width(), item._body), (fit_w, fit_h))
+        self.window.undo_stack.redo()
+        self.window.save_layout()
+        self.window.load_path(self.path)
+        again = self.scene.nodes["arm_00_L_MOD"]
+        self.assertEqual((again.width(), again._body), (fit_w + 60, fit_h + 40))
+
+    def test_the_grip_drags_the_size(self):
+        item = self.scene.nodes["arm_00_L_MOD"]
+        item.setSelected(True)
+        fit_w, fit_h = item.width(), item._body
+        grip = self.view.mapFromScene(item.mapToScene(QtCore.QPointF(fit_w - 4, fit_h - 4)))
+        self.drag(QtCore.Qt.MouseButton.LeftButton, grip, grip + QtCore.QPoint(40, 30))
+        self.assertGreater(item.width(), fit_w)
+        self.assertEqual(item.pos(), self.scene.state.positions["arm_00_L_MOD"] and item.pos())
+        self.assertEqual(self.window.undo_stack.count(), 1)
+
+    def test_changing_the_mode_drops_the_dragged_size(self):
+        item = self.scene.nodes["arm_00_L_MOD"]
+        item.set_override((item.width() + 100, item._body + 50))
+        self.scene.drag_finished()
+        self.scene.set_mode(["arm_00_L_MOD"], "minimal")
+        self.assertNotIn("arm_00_L_MOD", self.scene.state.sizes)
+
+    # ---- ports -----------------------------------------------------------------------------
+
+    def test_ports_say_what_they_are_and_what_is_connected(self):
+        item = self.scene.nodes["spine_00_M_MOD"]
+        tip = self.scene.describe_port("spine_00_M_MOD", True, "end")
+        self.assertIn("Socket end of spine_00_M_MOD", tip)
+        self.assertIn("DAG parent of clavicle_00_L_MOD.start", tip)
+        self.assertIn("constraint driver of shoulderSpace_00_L_CON", tip)
+        plug = self.scene.describe_port("clavicle_00_L_MOD", False, "start")
+        self.assertIn("Child plug start", plug)
+        self.assertIn("DAG parent from spine_00_M_MOD.end", plug)
+        outgoing = next(index for index, name in enumerate(item.node.sockets) if name == "end")
+        from bmaya.maya_ui.graphview import items
+        point = QtCore.QPointF(item.width() - 6, items.HEADER_H + 4 + outgoing * items.ROW_H + 4)
+        self.assertEqual(item.port_at(point), (True, "end"))
+        self.assertIsNone(item.port_at(QtCore.QPointF(item.width() / 2, items.HEADER_H + 4 + 4)))
+        self.assertEqual(item.port_at(QtCore.QPointF(2, items.HEADER_H + 8)), (False, "start"))
+
+    def test_hovering_a_port_brightens_its_edges(self):
+        self.scene.set_hover_port("spine_00_M_MOD", (True, "end"))
+        hot = [e for e in self.scene.edges if e.pen().width() > 2 and e.edge.source == "spine_00_M_MOD"]
+        self.assertTrue(hot)
+        self.scene.set_hover_port("spine_00_M_MOD", None)
+        self.assertFalse([e for e in self.scene.edges if e.pen().width() > 2 and e.edge.kind != "driver"])
+
+    def test_delete_is_in_the_menu_but_waits_for_the_editing_phase(self):
+        edit = next(a for a in self.window.menu_bar.actions() if a.text() == "Edit").menu()
+        delete = next(a for a in edit.actions() if a.text() == "Delete")
+        self.assertFalse(delete.isEnabled())
+        self.assertEqual(delete.shortcut().toString(), "Del")
+
+    def test_auto_layout_is_undoable(self):
+        item = self.scene.nodes["spine_00_M_MOD"]
+        item.setPos(900, 900)
+        self.scene.drag_finished()
+        self.scene.auto_layout()
+        self.assertLess(item.x(), 900)
+        self.window.undo_stack.undo()
+        self.assertEqual((item.x(), item.y()), (900, 900))
+
+    # ---- files -----------------------------------------------------------------------------
+
+    def test_saved_layout_comes_back_and_the_template_is_not_touched(self):
+        with open(self.path, "rb") as stream:
+            template_bytes = stream.read()
+        item = self.scene.nodes["arm_00_L_MOD"]
+        item.setPos(item.x() + 33, item.y() + 7)
+        self.scene.drag_finished()
+        self.scene.set_mode(["arm_00_L_MOD"], "full")
+        position = (item.x(), item.y())
+        self.window.save_layout()
+        self.assertTrue(self.window.undo_stack.isClean())
+        self.assertTrue(os.path.isfile(self.layout.sidecar_path(self.path)))
+        self.window.load_path(self.path)
+        again = self.scene.nodes["arm_00_L_MOD"]
+        self.assertEqual((again.x(), again.y()), position)
+        self.assertEqual(again.mode, "full")
+        with open(self.path, "rb") as stream:
+            self.assertEqual(stream.read(), template_bytes)
+
+    def test_use_active_rig_loads_the_template_through_the_source(self):
+        self.window.use_active_rig()
+        self.assertEqual(self.window.asset_combo.value(), "game\\proj\\character\\hero")
+        self.assertEqual(self.window.rig_combo.currentText(), "default")
+        self.assertEqual(self.window.path, self.path)
+
+    def test_a_template_with_problems_marks_the_node_and_lists_them(self):
+        bad = json.loads(json.dumps(TEMPLATE))
+        bad["rigModules"][1]["parentStructure"] = {"start": "ghost_00_M_MOD.end"}
+        self.write(bad)
+        self.window.load_path(self.path)
+        self.assertIn("1 errors", self.window.counts_label.text())
+        self.assertTrue(self.window.errors_notice.isVisible())
+        self.assertIn("ghost_00_M_MOD", self.window.errors_notice.details)
+        self.assertTrue(self.scene.nodes["spine_00_M_MOD"].node.errors)
+
+    def test_an_unreadable_file_keeps_the_current_graph(self):
+        with open(self.path, "w") as stream:
+            stream.write("{broken")
+        self.assertFalse(self.window.load_path(self.path))
+        self.assertIn("Could not read", self.window.message_label.text())
+        self.assertEqual(len(self.scene.nodes), 6)
+
+    def test_the_menus_and_the_disabled_add_entries(self):
+        titles = [action.text() for action in self.window.menu_bar.actions()]
+        self.assertEqual(titles, ["File", "Edit", "Add", "View", "Validate", "Help"])
+        add = next(a for a in self.window.menu_bar.actions() if a.text() == "Add").menu()
+        self.assertEqual([a.text() for a in add.actions()], ["Modules", "Constraints", "Solvers", "Collisions", "Remaps"])
+        modules = add.actions()[0].menu()
+        self.assertEqual([a.text() for a in modules.actions()],
+                         ["FkChain", "FkHierarchy", "SingleJoint", "Aim", "TwoBoneIk", "Ribbon", "ReverseFoot"])
+        self.assertFalse(any(a.isEnabled() for a in modules.actions()))
+
+
+if __name__ == "__main__":
+    unittest.main()

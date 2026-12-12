@@ -55,6 +55,37 @@ DARK = Palette()
 FONT_SIZE_PT = 9
 RADIUS = 3
 
+# Node graph colours (the Rig Template Editor). One per module type, constraint, solver and the like, so a type reads at a glance;
+# the edge colours say what a connection means. The graph canvas is a step darker than a window.
+NODE_COLORS = {
+    "Layout": "#3d6fa5", "FkChain": "#1f8a70", "FkHierarchy": "#4f8f3a", "SingleJoint": "#5f6670", "Aim": "#2e9fc4",
+    "TwoBoneIk": "#c0613a", "Ribbon": "#6b5bc4", "ReverseFoot": "#b0507a",
+    "Constraint": "#b8862a", "PoseSolver": "#a0a838", "PushOut": "#cc5555", "Remap": "#4aa3a3", "Unknown": "#8a5a5a",
+}
+EDGE_DRIVER = "#d9a441"
+GRAPH_BACKGROUND = "#1b1c1f"
+GRAPH_GRID_MINOR = "#1e1f22"
+GRAPH_GRID_MAJOR = "#232428"
+GRAPH_NODE_BODY = "#2b2d31"
+GRAPH_NODE_BORDER = "#3f4248"
+GRAPH_TEXT = "#e8eaed"         # a node's title
+GRAPH_TEXT_MUTED = "#8b8f97"   # port names and the summary lines
+GRAPH_SELECT = "#4d8fe0"       # a selected node's outline, the navigator's view rectangle, a matrix edge
+GRAPH_EDGE = "#8b8f97"         # a DAG parent edge
+GRAPH_EDGE_MATRIX = "#4d8fe0"  # a matrix parent edge (dashed)
+GRAPH_MIRROR = "#3d6fa5"       # the bar under a node whose module is mirrored
+GRAPH_PORT_FILL = "#1b1c1f"    # a plug is a hollow circle on the left edge, a socket a filled one on the right
+GRAPH_PORT_LINE = "#aeb2ba"
+GRAPH_PILL_FILL = "#3a2f17"    # a constraint or solver pill on its module
+GRAPH_PILL_LINE = "#b8862a"
+GRAPH_PILL_SELECT = "#f0b94d"
+GRAPH_PILL_TEXT = "#f0c26a"
+GRAPH_PANEL = "#232529"        # the navigator
+GRAPH_PANEL_LINE = "#43464c"
+GRAPH_MAP_NODE = "#6a6e76"
+GRAPH_ERROR = "#e5534b"
+GRAPH_OK = "#6fbf73"
+
 # Qt's QSS has no variables, so the palette is substituted into this with string.Template ($name).
 _SHEET = string.Template("""
 QWidget
