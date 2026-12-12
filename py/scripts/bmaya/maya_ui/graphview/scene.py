@@ -51,7 +51,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
         state = state.copy() if state else layout.LayoutState()
         for node in graph.placed_nodes():
             pills = graph.pills_for(node.id) if node.kind in (rig_graph.MODULE, rig_graph.LAYOUT) else []
-            item = items.NodeItem(node, state.mode_of(node.id), pills, state.sizes.get(node.id))
+            item = items.NodeItem(node, state.mode_of(node.id), pills, state.sizes.get(node.id), state.port_groups)
             self.addItem(item)
             self.nodes[node.id] = item
             for pill in item.pill_items:
@@ -74,8 +74,9 @@ class GraphScene(QtWidgets.QGraphicsScene):
         def size(node_id: str) -> tuple[float, float]:
             item = self.nodes[node_id]
             override = state.sizes.get(node_id)
-            return items.box_size(item.node, state.mode_of(node_id), override)[0], items.node_height(item.node, state.mode_of(node_id), len(item.pill_items), override)
-        return layout.auto_layout(self.graph, size)
+            return (items.box_size(item.node, state.mode_of(node_id), override, state.port_groups)[0],
+                    items.node_height(item.node, state.mode_of(node_id), len(item.pill_items), override, state.port_groups))
+        return layout.auto_layout(self.graph, size, column_gap=items.COLUMN_GAP, gap=items.ROW_GAP)
 
     # ---- state -----------------------------------------------------------------------------
 
@@ -86,6 +87,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
             self.state = state.copy()
             for node_id, item in self.nodes.items():
                 item.override = self.state.sizes.get(node_id)
+                item.port_groups = dict(self.state.port_groups)
                 item.set_mode(self.state.mode_of(node_id))
                 if node_id in self.state.positions:
                     item.setPos(*self.state.positions[node_id])
@@ -188,6 +190,23 @@ class GraphScene(QtWidgets.QGraphicsScene):
         reach = max(40.0, abs(end.x() - start.x()) * 0.5)
         path.cubicTo(start.x() + reach, start.y(), end.x() - reach, end.y(), end.x(), end.y())
         self._rubber.setPath(path)
+        self._light_drop(cursor)
+
+    def _light_drop(self, cursor: QtCore.QPointF | None) -> None:
+        """Lights what the dragged connection would connect to: the port under the cursor when it is of the right kind, else the module
+        (a drop on it offers its ports in a list). `cursor` None puts every light out."""
+        node_id, outgoing, port = self._connect if self._connect is not None else ("", False, "")
+        target = None
+        if cursor is not None:
+            target = next((item for item in self.items(cursor) if isinstance(item, items.NodeItem) and item.node.id != node_id), None)
+        hit = target.port_at(target.mapFromScene(cursor)) if target is not None else None
+        for item in self.nodes.values():
+            if item is target:
+                item.set_drop(hit if hit is not None and hit[0] != outgoing else None, hit is None or hit[0] == outgoing)
+            elif item.node.id == node_id and cursor is not None:
+                item.set_drop(None, False, (outgoing, port))
+            else:
+                item.set_drop(None, False)
 
     def finish_connect(self, drop: QtCore.QPointF, matrix: bool) -> None:
         """Ends the drag. Dropped on a child plug (from a socket) or a socket (from a child plug) of another module, it asks for the
@@ -195,6 +214,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
         if self._connect is None:
             return
         node_id, outgoing, port = self._connect
+        self._light_drop(None)
         self._connect = None
         if self._rubber is not None:
             self.removeItem(self._rubber)
@@ -265,7 +285,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
         for node_id in node_ids:
             item = self.nodes[node_id]
             new.sizes.pop(node_id, None)   # a node changing mode goes back to the size its text needs
-            delta = items.node_height(item.node, mode, len(item.pill_items)) - item.total_height()
+            delta = items.node_height(item.node, mode, len(item.pill_items), None, new.port_groups) - item.total_height()
             new.modes[node_id] = mode
             x, y = new.positions[node_id]
             if delta:   # the nodes below it in its column move with its bottom edge, so a taller node never covers them
@@ -273,6 +293,19 @@ class GraphScene(QtWidgets.QGraphicsScene):
                     if other != node_id and abs(other_x - x) < 1 and other_y > y:
                         new.positions[other] = (other_x, other_y + delta)
         self._emit(f"Collapse mode: {mode}", new)
+
+    def toggle_family(self, node_id: str, row: items.Row) -> None:
+        """Opens or folds a node's numbered ports (index_<n>, bind_<n>)."""
+        new = self.current_state()
+        new.port_groups[f"{node_id}/{row.name}"] = not row.open
+        item = self.nodes[node_id]
+        delta = items.node_height(item.node, item.mode, len(item.pill_items), item.override, new.port_groups) - item.total_height()
+        x, y = new.positions[node_id]
+        if delta:   # the nodes below in its column move with its bottom edge
+            for other, (other_x, other_y) in list(new.positions.items()):
+                if other != node_id and abs(other_x - x) < 1 and other_y > y:
+                    new.positions[other] = (other_x, other_y + delta)
+        self._emit(f"{'Open' if not row.open else 'Fold'} {row.name} ports", new)
 
     def set_default_mode(self, mode: str) -> None:
         """Every node to one mode. The boxes change size, so the graph is laid out again."""

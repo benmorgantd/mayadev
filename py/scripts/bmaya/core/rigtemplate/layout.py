@@ -32,10 +32,13 @@ class LayoutState:
     default_mode: str = PARTIAL
     groups: list[Group] = dataclasses.field(default_factory=list)
     sizes: dict[str, tuple[float, float]] = dataclasses.field(default_factory=dict)   # a node the user made larger than its text
+    # A node's numbered ports (index_0.., bind_0..) fold under one row. "<node>/<prefix>" -> True open, False folded; left out, the row is
+    # open when the template connects one of them and folded otherwise.
+    port_groups: dict[str, bool] = dataclasses.field(default_factory=dict)
 
     def copy(self) -> "LayoutState":
         return LayoutState(dict(self.positions), dict(self.modes), self.default_mode,
-                           [Group(group.name, list(group.members), group.collapsed) for group in self.groups], dict(self.sizes))
+                           [Group(group.name, list(group.members), group.collapsed) for group in self.groups], dict(self.sizes), dict(self.port_groups))
 
     def rename(self, renames: dict[str, str]) -> None:
         """Follows a template rename: the position, mode, size and group membership of a node move to its new name."""
@@ -45,6 +48,10 @@ class LayoutState:
                     table[new] = table.pop(old)
         for group in self.groups:
             group.members = [renames.get(member, member) for member in group.members]
+        for key in list(self.port_groups):
+            node, slash, prefix = key.partition("/")
+            if node in renames:
+                self.port_groups[f"{renames[node]}{slash}{prefix}"] = self.port_groups.pop(key)
 
     def mode_of(self, node_id: str) -> str:
         return self.modes.get(node_id, self.default_mode)
@@ -57,7 +64,8 @@ class LayoutState:
                 "positions": {key: [round(x, 1), round(y, 1)] for key, (x, y) in sorted(self.positions.items())},
                 "modes": dict(sorted(self.modes.items())),
                 "sizes": {key: [round(w, 1), round(h, 1)] for key, (w, h) in sorted(self.sizes.items())},
-                "groups": [{"name": g.name, "members": g.members, "collapsed": g.collapsed} for g in self.groups]}
+                "groups": [{"name": g.name, "members": g.members, "collapsed": g.collapsed} for g in self.groups],
+                "portGroups": dict(sorted(self.port_groups.items()))}
 
     @classmethod
     def from_json(cls, data: dict) -> "LayoutState":
@@ -67,7 +75,8 @@ class LayoutState:
                    default_mode=mode if mode in MODES else PARTIAL,
                    groups=[Group(str(g["name"]), [str(m) for m in g.get("members", [])], bool(g.get("collapsed", False)))
                            for g in data.get("groups") or [] if isinstance(g, dict) and "name" in g],
-                   sizes={str(k): (float(v[0]), float(v[1])) for k, v in (data.get("sizes") or {}).items()})
+                   sizes={str(k): (float(v[0]), float(v[1])) for k, v in (data.get("sizes") or {}).items()},
+                   port_groups={str(k): bool(v) for k, v in (data.get("portGroups") or {}).items()})
 
 
 def sidecar_path(template_path: str) -> str:

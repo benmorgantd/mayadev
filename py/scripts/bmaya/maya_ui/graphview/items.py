@@ -8,9 +8,11 @@ left edge, sockets (what other modules parent to) as circles in the module's col
 from __future__ import annotations
 
 import math
+import typing
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from bmaya.core.rigtemplate import args as module_args
 from bmaya.core.rigtemplate import graph as rig_graph
 from bmaya.core.rigtemplate import layout
 from bmaya.maya_ui import theme
@@ -30,6 +32,8 @@ PORT_GAP = 28.0       # between the longest plug name and the longest socket nam
 GRIP = 12.0
 GROUP_W = 172.0
 GROUP_H = 44.0
+COLUMN_GAP = 190.0    # auto layout: between the widest node of a column and the next, room to see and drag the connections
+ROW_GAP = 36.0        # auto layout: between two nodes of a column
 Z_FRAME, Z_EDGE, Z_NODE = -5.0, -1.0, 0.0
 
 
@@ -47,7 +51,8 @@ def color_of(node: rig_graph.Node) -> QtGui.QColor:
 
 BASE_FONT_HEIGHT = 16.0   # the line height of the theme's 9 pt font on a 96 dpi screen: the size the constants above are drawn for
 _BASE = {"MIN_W": MIN_W, "MAX_FIT_W": MAX_FIT_W, "HEADER_H": HEADER_H, "ROW_H": ROW_H, "SUMMARY_H": SUMMARY_H, "PILL_H": PILL_H, "PILL_GAP": PILL_GAP,
-         "PAD": PAD, "PORT_R": PORT_R, "STRIPE_W": STRIPE_W, "PORT_GAP": PORT_GAP, "GRIP": GRIP, "GROUP_W": GROUP_W, "GROUP_H": GROUP_H}
+         "PAD": PAD, "PORT_R": PORT_R, "STRIPE_W": STRIPE_W, "PORT_GAP": PORT_GAP, "GRIP": GRIP, "GROUP_W": GROUP_W, "GROUP_H": GROUP_H,
+         "COLUMN_GAP": COLUMN_GAP, "ROW_GAP": ROW_GAP}
 
 
 def node_font() -> QtGui.QFont:
@@ -79,6 +84,16 @@ def TEXT_LEFT() -> float:   # noqa: N802  where a node's plug names and argument
     return STRIPE_W + 6
 
 
+def icon_size() -> float:
+    """The side of the type icon in a node's title bar."""
+    return HEADER_H - 9
+
+
+def title_left() -> float:
+    """Where a node's title starts: after the stripe and the type icon."""
+    return STRIPE_W + 6 + icon_size() + 5
+
+
 def visible_summary(node: rig_graph.Node) -> list[str]:
     lines = node.summary[:rig_graph.MAX_SUMMARY_LINES]
     if len(node.summary) > len(lines):
@@ -98,35 +113,106 @@ def shown_ports(node: rig_graph.Node, mode: str) -> tuple[list[str], list[str]]:
     return plugs, sockets
 
 
-def body_height(node: rig_graph.Node, mode: str) -> float:
+class Row(typing.NamedTuple):
+    """A row of one column of a node's ports: a port, or the row that folds a family of numbered ports (index_0.., bind_0..) under it."""
+    kind: str                    # "port" or "family"
+    name: str                    # the port's name, or the family's prefix (`bind`)
+    members: tuple = ()          # a family's ports
+    open: bool = True            # a family's members are drawn under it
+
+
+FAMILY_MIN = 3      # numbered ports fold under one row when a node has this many
+FAMILY_INDENT = 10.0
+
+
+def _rows_of(node: rig_graph.Node, names: list[str], connected: list[str], groups: dict[str, bool]) -> list[Row]:
+    families: dict[str, list[str]] = {}
+    for name in names:
+        match = module_args.FAMILY_PORT.match(name)
+        if match:
+            families.setdefault(match.group(1), []).append(name)
+    families = {prefix: members for prefix, members in families.items() if len(members) >= FAMILY_MIN}
+    rows: list[Row] = []
+    done: set[str] = set()
+    for name in names:
+        match = module_args.FAMILY_PORT.match(name)
+        prefix = match.group(1) if match else None
+        if prefix not in families:
+            rows.append(Row("port", name))
+        elif prefix not in done:
+            done.add(prefix)
+            members = tuple(families[prefix])
+            opened = groups.get(f"{node.id}/{prefix}", any(member in connected for member in members))
+            rows.append(Row("family", prefix, members, opened))
+            if opened:
+                rows.extend(Row("port", member) for member in members)
+    return rows
+
+
+def port_rows(node: rig_graph.Node, mode: str, groups: dict[str, bool] | None = None) -> tuple[list[Row], list[Row]]:
+    """The (plug rows, socket rows) a node draws in `mode`: its shown ports, with the numbered ones folded under a row of their own."""
+    plugs, sockets = shown_ports(node, mode)
+    groups = groups or {}
+    return _rows_of(node, plugs, node.plugs, groups), _rows_of(node, sockets, node.sockets, groups)
+
+
+def colhead_h() -> float:
+    """The strip above the ports that says which column holds the child plugs and which the sockets."""
+    return ROW_H * 0.85
+
+
+def ports_top(has_ports: bool) -> float:
+    return HEADER_H + 4 + (colhead_h() if has_ports else 0.0)
+
+
+def row_label(row: Row, outgoing: bool, mode: str) -> tuple[str, str]:
+    """(the name drawn at the port, a word for what it is). The word is shown in full mode only."""
+    if row.kind == "family":
+        return f"{row.name}_<n>  ({len(row.members)})", ""
+    if mode != layout.FULL:
+        return row.name, ""
+    tag = module_args.port_tag(row.name, outgoing, matrix_only=not outgoing and row.name in rig_graph.CONTROLLESS_PLUGS)
+    lead = row.name.lower() + " "
+    return row.name, tag[len(lead):] if tag.lower().startswith(lead) else tag   # `settings` + `settings control` reads `settings control`
+
+
+def row_text_width(row: Row, outgoing: bool, mode: str) -> float:
+    name, tag = row_label(row, outgoing, mode)
+    width = text_width(name) + (8 + text_width(tag) if tag else 0.0)
+    if row.kind == "family":
+        width += 16   # the arrow
+    return width + (FAMILY_INDENT if row.kind == "port" and module_args.FAMILY_PORT.match(row.name) else 0.0)
+
+
+def body_height(node: rig_graph.Node, mode: str, groups: dict[str, bool] | None = None) -> float:
     """A node's box without its pills, for the text it shows in `mode`."""
     if mode == layout.MINIMAL:
         return HEADER_H + 4
-    plugs, sockets = shown_ports(node, mode)
+    plugs, sockets = port_rows(node, mode, groups)
     rows = max(len(plugs), len(sockets))
-    height = HEADER_H + 4 + rows * ROW_H + 4
+    height = ports_top(bool(rows)) + rows * ROW_H + 4
     if mode == layout.FULL and node.summary:
         height += 8 + len(visible_summary(node)) * SUMMARY_H
     return height
 
 
-def fit_size(node: rig_graph.Node, mode: str) -> tuple[float, float]:
+def fit_size(node: rig_graph.Node, mode: str, groups: dict[str, bool] | None = None) -> tuple[float, float]:
     """The smallest box that shows all the text of the node in `mode`."""
-    width = text_width(node.id) + STRIPE_W + 22 + (20 if node.errors else 0)
+    width = text_width(node.id) + title_left() + 16 + (20 if node.errors else 0)
     if mode != layout.MINIMAL:
-        shown_plugs, shown_sockets = shown_ports(node, mode)
-        plugs = max((text_width(name) for name in shown_plugs), default=0.0)
-        sockets = max((text_width(name) for name in shown_sockets), default=0.0)
+        plug_rows, socket_rows = port_rows(node, mode, groups)
+        plugs = max((row_text_width(row, False, mode) for row in plug_rows), default=0.0)
+        sockets = max((row_text_width(row, True, mode) for row in socket_rows), default=0.0)
         if plugs or sockets:
-            width = max(width, TEXT_LEFT() + plugs + PORT_GAP + sockets + 10)
+            width = max(width, TEXT_LEFT() + plugs + PORT_GAP + sockets + 10, TEXT_LEFT() + text_width("child plugs") + PORT_GAP + text_width("sockets") + 10)
         if mode == layout.FULL and node.summary:
             width = max(width, TEXT_LEFT() + 8 + max(text_width(line) for line in visible_summary(node)))
-    return float(math.ceil(min(max(width, MIN_W), MAX_FIT_W))), body_height(node, mode)
+    return float(math.ceil(min(max(width, MIN_W), MAX_FIT_W))), body_height(node, mode, groups)
 
 
-def box_size(node: rig_graph.Node, mode: str, override: tuple[float, float] | None = None) -> tuple[float, float]:
+def box_size(node: rig_graph.Node, mode: str, override: tuple[float, float] | None = None, groups: dict[str, bool] | None = None) -> tuple[float, float]:
     """The node's box: its text size, or the size the user dragged it to when that is larger."""
-    width, height = fit_size(node, mode)
+    width, height = fit_size(node, mode, groups)
     if override:
         width, height = max(width, override[0]), max(height, override[1])
     return width, height
@@ -136,9 +222,9 @@ def pills_height(count: int) -> float:
     return 4 + count * (PILL_H + PILL_GAP) - PILL_GAP if count else 0.0
 
 
-def node_height(node: rig_graph.Node, mode: str, pill_count: int, override: tuple[float, float] | None = None) -> float:
+def node_height(node: rig_graph.Node, mode: str, pill_count: int, override: tuple[float, float] | None = None, groups: dict[str, bool] | None = None) -> float:
     """The height the layout reserves: the box and the pills under it."""
-    return box_size(node, mode, override)[1] + pills_height(pill_count)
+    return box_size(node, mode, override, groups)[1] + pills_height(pill_count)
 
 
 class PillItem(QtWidgets.QGraphicsItem):
@@ -182,13 +268,18 @@ class NodeItem(QtWidgets.QGraphicsObject):
     """A module, the layout module, a collision or a remap. Ports show per collapse mode: minimal none (edges join the title bar),
     partial the plugs and sockets the template connects, full those and the moduleArgs."""
 
-    def __init__(self, node: rig_graph.Node, mode: str, pills: list[rig_graph.Node], override: tuple[float, float] | None = None) -> None:
+    def __init__(self, node: rig_graph.Node, mode: str, pills: list[rig_graph.Node], override: tuple[float, float] | None = None,
+                 port_groups: dict[str, bool] | None = None) -> None:
         super().__init__()
         self.node = node
         self.mode = mode
         self.override = override
+        self.port_groups = dict(port_groups or {})   # which folded families of numbered ports are open (the layout state's)
         self.pill_items: list[PillItem] = []
         self._hover_port: tuple[bool, str] | None = None
+        self.drop_port: tuple[bool, str] | None = None   # while a connection is dragged: the port the cursor is on (it takes the drop)
+        self.drop_node = False                           # ... the node the cursor is on, which offers a list of ports when no port is hit
+        self.drag_port: tuple[bool, str] | None = None   # ... the port the connection is dragged from
         self._resize: tuple[QtCore.QPointF, QtCore.QSizeF] | None = None
         self._connecting = False
         self.setFlags(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
@@ -215,7 +306,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
 
     def _relayout(self) -> None:
         self.prepareGeometryChange()
-        self._w, self._body = box_size(self.node, self.mode, self.override)
+        self._w, self._body = box_size(self.node, self.mode, self.override, self.port_groups)
         for index, pill in enumerate(self.pill_items):
             pill.prepareGeometryChange()
             pill.setPos(PAD, self._body + 4 + index * (PILL_H + PILL_GAP))
@@ -248,35 +339,75 @@ class NodeItem(QtWidgets.QGraphicsObject):
         """Scene position of a plug (outgoing False, left edge) or socket (outgoing True, right edge)."""
         y = HEADER_H / 2
         if self.mode != layout.MINIMAL:
-            plugs, sockets = shown_ports(self.node, self.mode)
-            names = sockets if outgoing else plugs
-            if port in names:
-                y = HEADER_H + 4 + names.index(port) * ROW_H + ROW_H / 2
+            plug_rows, socket_rows = port_rows(self.node, self.mode, self.port_groups)
+            rows = socket_rows if outgoing else plug_rows
+            top = ports_top(bool(max(len(plug_rows), len(socket_rows))))
+            for index, row in enumerate(rows):
+                if (row.kind == "port" and row.name == port) or (row.kind == "family" and not row.open and port in row.members):
+                    y = top + index * ROW_H + ROW_H / 2   # a port folded under its family is reached at the family's row
+                    break
         return self.mapToScene(QtCore.QPointF(self._w if outgoing else 0.0, y))
+
+    def row_at(self, pos: QtCore.QPointF) -> tuple[bool, Row] | None:
+        """(outgoing, row) of the port or family row under `pos` (item coordinates): the left half is the plugs, the right the sockets."""
+        if self.mode == layout.MINIMAL:
+            return None
+        plug_rows, socket_rows = port_rows(self.node, self.mode, self.port_groups)
+        top = ports_top(bool(max(len(plug_rows), len(socket_rows))))
+        outgoing = pos.x() > self._w / 2
+        rows = socket_rows if outgoing else plug_rows
+        index = int((pos.y() - top) // ROW_H)
+        if pos.y() >= top and 0 <= index < len(rows):
+            return outgoing, rows[index]
+        return None
 
     def port_at(self, pos: QtCore.QPointF) -> tuple[bool, str] | None:
         """(outgoing, name) of the port row under `pos` (item coordinates) when it is near that port, else None."""
-        if self.mode == layout.MINIMAL:
+        found = self.row_at(pos)
+        if found is None or found[1].kind != "port":
             return None
-        plugs, sockets = shown_ports(self.node, self.mode)
-        for outgoing, names in ((False, plugs), (True, sockets)):
-            near = pos.x() >= self._w - 24 if outgoing else pos.x() <= 24
-            row = int((pos.y() - HEADER_H - 4) // ROW_H)
-            if near and 0 <= row < len(names) and pos.y() >= HEADER_H + 4:
-                return outgoing, names[row]
-        return None
+        outgoing = found[0]
+        return (outgoing, found[1].name) if (pos.x() >= self._w - 24 if outgoing else pos.x() <= 24) else None
 
-    def _paint_plug(self, painter: QtGui.QPainter, point: QtCore.QPointF, hot: bool = False) -> None:
-        """A plug (it takes a parent) is a hollow circle."""
-        painter.setPen(QtGui.QPen(QtGui.QColor(theme.GRAPH_PORT_LINE), 1.2))
-        painter.setBrush(QtGui.QColor(theme.GRAPH_PORT_LINE) if hot else QtGui.QColor(theme.GRAPH_PORT_FILL))
+    def set_drop(self, port: tuple[bool, str] | None, node: bool, drag: tuple[bool, str] | None = None) -> None:
+        """What a connection being dragged is over on this node, so the user sees what the drop connects to."""
+        if (port, node, drag) != (self.drop_port, self.drop_node, self.drag_port):
+            self.drop_port, self.drop_node, self.drag_port = port, node, drag
+            self.update()
+
+    def _paint_plug(self, painter: QtGui.QPainter, point: QtCore.QPointF, hot: bool = False, role: str = "chain") -> None:
+        """A plug (it takes a parent) is a hollow circle, ringed in the colour of what it is."""
+        color = QtGui.QColor(theme.PORT_ROLE_COLORS.get(role, theme.GRAPH_PORT_LINE))
+        painter.setPen(QtGui.QPen(color, 1.6))
+        painter.setBrush(color if hot else QtGui.QColor(theme.GRAPH_PORT_FILL))
         painter.drawEllipse(point, PORT_R + (1.5 if hot else 0), PORT_R + (1.5 if hot else 0))
 
-    def _paint_socket(self, painter: QtGui.QPainter, point: QtCore.QPointF, hot: bool = False) -> None:
-        """A socket (children take their parent from it) is the same circle, filled."""
-        painter.setPen(QtGui.QPen(QtGui.QColor(theme.GRAPH_PORT_LINE), 1.2))
-        painter.setBrush(QtGui.QColor(theme.GRAPH_PORT_LINE))
+    def _paint_socket(self, painter: QtGui.QPainter, point: QtCore.QPointF, hot: bool = False, role: str = "chain") -> None:
+        """A socket (children take their parent from it) is the same circle, filled in the colour of what it is."""
+        color = QtGui.QColor(theme.PORT_ROLE_COLORS.get(role, theme.GRAPH_PORT_LINE))
+        painter.setPen(QtGui.QPen(color.lighter(130) if hot else color, 1.6))
+        painter.setBrush(color)
         painter.drawEllipse(point, PORT_R + (1.5 if hot else 0), PORT_R + (1.5 if hot else 0))
+
+    def _paint_family(self, painter: QtGui.QPainter, row: Row, outgoing: bool, y: float, detail: float) -> None:
+        """The row that folds numbered ports: an arrow (right when folded, down when open), the family's name and how many it holds."""
+        shade = QtGui.QColor(theme.GRAPH_TEXT_MUTED)
+        shade.setAlpha(26)
+        painter.fillRect(QtCore.QRectF(STRIPE_W + 2, y + 1, self._w - STRIPE_W - 4, ROW_H - 2), shade)
+        if detail <= 0.45:
+            return
+        name, _tag = row_label(row, outgoing, self.mode)
+        x = TEXT_LEFT() if not outgoing else self._w / 2 + 6
+        pen = QtGui.QPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED), 1.5)
+        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        centre = QtCore.QPointF(x + 5, y + ROW_H / 2)
+        r = 3.0
+        points = ([(-r / 2, -r), (r / 2, 0), (-r / 2, r)] if not row.open else [(-r, -r / 2), (0, r / 2), (r, -r / 2)])
+        painter.drawPolyline([QtCore.QPointF(centre.x() + dx, centre.y() + dy) for dx, dy in points])
+        painter.setPen(QtGui.QColor(theme.PORT_ROLE_COLORS.get(module_args.port_role(f"{row.name}_0"), theme.GRAPH_TEXT_MUTED)))
+        painter.drawText(QtCore.QRectF(x + 16, y, self._w / 2 - 22, ROW_H), QtCore.Qt.AlignmentFlag.AlignVCenter, name)
 
     # ---- painting --------------------------------------------------------------------------
 
@@ -286,8 +417,8 @@ class NodeItem(QtWidgets.QGraphicsObject):
         detail = option.levelOfDetailFromTransform(painter.worldTransform())
         rect = QtCore.QRectF(0, 0, self._w, self._body)
         selected = self.isSelected()
-        edge = QtGui.QColor(theme.GRAPH_SELECT if selected else (theme.GRAPH_ERROR if self.node.errors else theme.GRAPH_NODE_BORDER))
-        painter.setPen(QtGui.QPen(edge, 2 if selected or self.node.errors else 1))
+        edge = QtGui.QColor(theme.GRAPH_SELECT if selected or self.drop_node else (theme.GRAPH_ERROR if self.node.errors else theme.GRAPH_NODE_BORDER))
+        painter.setPen(QtGui.QPen(edge, 2 if selected or self.node.errors or self.drop_node else 1))
         painter.setBrush(QtGui.QColor(theme.GRAPH_NODE_BODY))
         painter.drawRoundedRect(rect, RADIUS, RADIUS)
         # The module's type is a slim stripe down the left edge; the body is one flat colour.
@@ -298,10 +429,12 @@ class NodeItem(QtWidgets.QGraphicsObject):
             painter.setBrush(QtGui.QColor(theme.GRAPH_MIRROR))
             painter.drawRect(QtCore.QRectF(STRIPE_W + 2, self._body - 4, self._w - STRIPE_W - 4, 3))
         if detail > 0.25:
-            title_left = STRIPE_W + 7
-            title_width = self._w - title_left - 8 - (18 if self.node.errors else 0)
+            left = title_left()
+            title_width = self._w - left - 8 - (18 if self.node.errors else 0)
+            theme.paint_node_icon(painter, "Layout" if self.node.kind == rig_graph.LAYOUT else self.node.type,
+                                  QtCore.QRectF(STRIPE_W + 6, (HEADER_H - icon_size()) / 2, icon_size(), icon_size()), self.color.lighter(135))
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT))
-            painter.drawText(QtCore.QRectF(title_left, 0, title_width, HEADER_H), QtCore.Qt.AlignmentFlag.AlignVCenter,
+            painter.drawText(QtCore.QRectF(left, 0, title_width, HEADER_H), QtCore.Qt.AlignmentFlag.AlignVCenter,
                              painter.fontMetrics().elidedText(self.node.id, QtCore.Qt.TextElideMode.ElideRight, int(title_width)))
         if self.node.errors:
             painter.setBrush(QtGui.QColor(theme.GRAPH_ERROR))
@@ -310,26 +443,57 @@ class NodeItem(QtWidgets.QGraphicsObject):
             painter.setPen(QtGui.QColor("#ffffff"))
             painter.drawText(QtCore.QRectF(self._w - 18, 0, 12, HEADER_H), QtCore.Qt.AlignmentFlag.AlignCenter, "!")
         if self.mode == layout.MINIMAL:
-            self._paint_plug(painter, QtCore.QPointF(0, HEADER_H / 2))
-            self._paint_socket(painter, QtCore.QPointF(self._w, HEADER_H / 2))
+            self._paint_plug(painter, QtCore.QPointF(0, HEADER_H / 2), self.drop_node and not (self.drag_port and not self.drag_port[0]))
+            self._paint_socket(painter, QtCore.QPointF(self._w, HEADER_H / 2), self.drop_node and not (self.drag_port and self.drag_port[0]))
             return
         muted = QtGui.QColor(theme.GRAPH_TEXT_MUTED)
-        plugs, sockets = shown_ports(self.node, self.mode)
-        for index, name in enumerate(plugs):
-            y = HEADER_H + 4 + index * ROW_H
-            self._paint_plug(painter, QtCore.QPointF(0, y + ROW_H / 2), self._hover_port == (False, name))
-            if detail > 0.45:
-                painter.setPen(muted)
-                painter.drawText(QtCore.QRectF(TEXT_LEFT(), y, self._w / 2, ROW_H), QtCore.Qt.AlignmentFlag.AlignVCenter, name)
-        for index, name in enumerate(sockets):
-            y = HEADER_H + 4 + index * ROW_H
-            self._paint_socket(painter, QtCore.QPointF(self._w, y + ROW_H / 2), self._hover_port == (True, name))
-            if detail > 0.45:
-                painter.setPen(muted)
-                painter.drawText(QtCore.QRectF(self._w / 2 - 10, y, self._w / 2, ROW_H),
-                                 QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignRight, name)
+        dim = QtGui.QColor(theme.GRAPH_TEXT_MUTED)
+        dim.setAlpha(150)
+        plug_rows, socket_rows = port_rows(self.node, self.mode, self.port_groups)
+        count = max(len(plug_rows), len(socket_rows))
+        top = ports_top(bool(count))
+        if count and detail > 0.45:   # which column is which
+            painter.setPen(dim)
+            painter.drawText(QtCore.QRectF(TEXT_LEFT(), HEADER_H, self._w / 2, colhead_h() + 4), QtCore.Qt.AlignmentFlag.AlignVCenter, "child plugs")
+            painter.drawText(QtCore.QRectF(self._w / 2 - 10, HEADER_H, self._w / 2, colhead_h() + 4),
+                             QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignRight, "sockets")
+        for outgoing, rows in ((False, plug_rows), (True, socket_rows)):
+            for index, row in enumerate(rows):
+                y = top + index * ROW_H
+                if row.kind == "family":
+                    self._paint_family(painter, row, outgoing, y, detail)
+                    continue
+                port = (outgoing, row.name)
+                if self.drop_port == port:   # the row the drop would connect to is lit
+                    lit = QtGui.QColor(theme.GRAPH_SELECT)
+                    lit.setAlpha(70)
+                    painter.fillRect(QtCore.QRectF(STRIPE_W, y, self._w - STRIPE_W, ROW_H), lit)
+                role = "matrix" if not outgoing and row.name in rig_graph.CONTROLLESS_PLUGS else module_args.port_role(row.name)
+                hot = self._hover_port == port or self.drop_port == port or self.drag_port == port
+                point = QtCore.QPointF(self._w if outgoing else 0.0, y + ROW_H / 2)
+                (self._paint_socket if outgoing else self._paint_plug)(painter, point, hot, role)
+                if detail <= 0.45:
+                    continue
+                name, tag = row_label(row, outgoing, self.mode)
+                indent = FAMILY_INDENT if module_args.FAMILY_PORT.match(row.name) else 0.0
+                flags = QtCore.Qt.AlignmentFlag.AlignVCenter | (QtCore.Qt.AlignmentFlag.AlignRight if outgoing else QtCore.Qt.AlignmentFlag.AlignLeft)
+                name_width = text_width(name)
+                if outgoing:   # the name sits against the socket and the word for it is inside
+                    right = self._w - 10 - indent
+                    painter.setPen(muted)
+                    painter.drawText(QtCore.QRectF(right - name_width - 2, y, name_width + 4, ROW_H), flags, name)
+                    if tag:
+                        painter.setPen(dim)
+                        painter.drawText(QtCore.QRectF(right - name_width - 8 - text_width(tag) - 2, y, text_width(tag) + 4, ROW_H), flags, tag)
+                else:
+                    left = TEXT_LEFT() + indent
+                    painter.setPen(muted)
+                    painter.drawText(QtCore.QRectF(left, y, name_width + 4, ROW_H), flags, name)
+                    if tag:
+                        painter.setPen(dim)
+                        painter.drawText(QtCore.QRectF(left + name_width + 8, y, text_width(tag) + 4, ROW_H), flags, tag)
         if self.mode == layout.FULL and self.node.summary and detail > 0.45:
-            top = HEADER_H + 4 + max(len(plugs), len(sockets)) * ROW_H + 8
+            top = top + count * ROW_H + 8
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))
             for index, line in enumerate(visible_summary(self.node)):
                 room = self._w - TEXT_LEFT() - 8
@@ -371,6 +535,11 @@ class NodeItem(QtWidgets.QGraphicsObject):
             event.accept()
             return
         left = event.button() == QtCore.Qt.MouseButton.LeftButton and not event.modifiers() & QtCore.Qt.KeyboardModifier.AltModifier
+        found = self.row_at(event.pos()) if left else None
+        if found is not None and found[1].kind == "family":
+            self.scene().toggle_family(self.node.id, found[1])   # a click on a folded row of numbered ports opens or folds it
+            event.accept()
+            return
         port = self.port_at(event.pos()) if left and self.node.kind in (rig_graph.MODULE, rig_graph.LAYOUT) else None
         if port is not None:
             self._connecting = True   # a drag from a port connects; a drag from anywhere else moves the node
@@ -461,25 +630,37 @@ class GroupItem(QtWidgets.QGraphicsObject):
         self.group = group
         self.frame = QtCore.QRectF()
         self.last_pos = QtCore.QPointF()   # where the scene last saw it, to move the members by the difference
+        self._framing = False              # the scene is fitting the frame to its members: that is not the user moving the group
+        self._on_chevron = False
         self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, True)
         self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
+        self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable, True)   # by its label when expanded, by its card when collapsed
         self.setAcceptHoverEvents(True)
         self.set_collapsed(group.collapsed)
 
     def set_collapsed(self, collapsed: bool) -> None:
         self.prepareGeometryChange()
         self.group.collapsed = collapsed
-        self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable, collapsed)
         self.setZValue(Z_NODE if collapsed else Z_FRAME)
-        self.setToolTip(f"{self.group.name}: {len(self.group.members)} nodes. Double-click to " + ("expand." if collapsed else "collapse."))
+        self.setToolTip(f"{self.group.name}: {len(self.group.members)} nodes. Drag the " + ("card" if collapsed else "label") + " to move them. Click the arrow "
+                        "or double-click to " + ("expand." if collapsed else "collapse."))
         self.update()
 
     def set_frame(self, rect: QtCore.QRectF) -> None:
         """The scene rectangle around the members, for the expanded frame."""
-        self.prepareGeometryChange()
-        self.frame = rect.adjusted(-14, -30, 14, 14)
-        self.setPos(self.frame.topLeft())
-        self.frame.moveTopLeft(QtCore.QPointF(0, 0))
+        self._framing = True
+        try:
+            self.prepareGeometryChange()
+            self.frame = rect.adjusted(-14, -30, 14, 14)
+            self.setPos(self.frame.topLeft())
+            self.frame.moveTopLeft(QtCore.QPointF(0, 0))
+            self.last_pos = self.pos()
+        finally:
+            self._framing = False
+
+    def chevron_rect(self) -> QtCore.QRectF:
+        """The arrow that collapses or expands the group, at the left of its label or card."""
+        return QtCore.QRectF(2, 2, 22, 22)
 
     def width(self) -> float:
         return GROUP_W
@@ -514,10 +695,11 @@ class GroupItem(QtWidgets.QGraphicsObject):
             painter.setPen(QtGui.QPen(select if selected else border, 2 if selected else 1))
             painter.setBrush(QtGui.QColor(theme.GRAPH_NODE_BODY))
             painter.drawRoundedRect(QtCore.QRectF(0, 0, GROUP_W, GROUP_H), RADIUS, RADIUS)
+            self._paint_chevron(painter, True)
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT))
-            painter.drawText(QtCore.QRectF(12, 4, GROUP_W - 20, 18), QtCore.Qt.AlignmentFlag.AlignVCenter, self.group.name)
+            painter.drawText(QtCore.QRectF(26, 4, GROUP_W - 34, 18), QtCore.Qt.AlignmentFlag.AlignVCenter, self.group.name)
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))
-            painter.drawText(QtCore.QRectF(12, 22, GROUP_W - 20, 18), QtCore.Qt.AlignmentFlag.AlignVCenter, f"{len(self.group.members)} nodes")
+            painter.drawText(QtCore.QRectF(26, 22, GROUP_W - 34, 18), QtCore.Qt.AlignmentFlag.AlignVCenter, f"{len(self.group.members)} nodes")
             painter.setPen(QtGui.QPen(QtGui.QColor(theme.GRAPH_PORT_LINE), 1.2))
             painter.setBrush(QtGui.QColor(theme.GRAPH_PORT_FILL))
             painter.drawEllipse(QtCore.QPointF(0, GROUP_H / 2), PORT_R, PORT_R)
@@ -531,15 +713,42 @@ class GroupItem(QtWidgets.QGraphicsObject):
         painter.setPen(pen)
         painter.setBrush(tint)
         painter.drawRoundedRect(self.frame, 8, 8)
+        self._paint_chevron(painter, False)
         painter.setPen(QtGui.QColor(theme.GRAPH_TEXT))
-        painter.drawText(self.label_rect().adjusted(10, 0, 0, 0), QtCore.Qt.AlignmentFlag.AlignVCenter, self.group.name)
+        painter.drawText(self.label_rect().adjusted(26, 0, 0, 0), QtCore.Qt.AlignmentFlag.AlignVCenter, self.group.name)
+
+    def _paint_chevron(self, painter: QtGui.QPainter, collapsed: bool) -> None:
+        """An arrow right when collapsed (click to expand), down when expanded."""
+        box = self.chevron_rect()
+        centre = box.center()
+        pen = QtGui.QPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED), 1.6)
+        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+        r = 4.0
+        points = ([(-r / 2, -r), (r / 2, 0), (-r / 2, r)] if collapsed else [(-r, -r / 2), (0, r / 2), (r, -r / 2)])
+        painter.drawPolyline([QtCore.QPointF(centre.x() + x, centre.y() + y) for x, y in points])
 
     def itemChange(self, change, value):
-        if change == QtWidgets.QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged and self.scene() is not None and self.group.collapsed:
+        if change == QtWidgets.QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged and self.scene() is not None and not self._framing:
             self.scene().group_moved(self)
         return super().itemChange(change, value)
 
+    def mousePressEvent(self, event: QtWidgets.QGraphicsSceneMouseEvent) -> None:
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and self.chevron_rect().contains(event.pos()):
+            self._on_chevron = True   # the arrow toggles on release and never drags
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
     def mouseReleaseEvent(self, event: QtWidgets.QGraphicsSceneMouseEvent) -> None:
+        if self._on_chevron:
+            self._on_chevron = False
+            event.accept()
+            if self.scene() is not None:
+                self.scene().toggle_group(self.group.name)
+            return
         super().mouseReleaseEvent(event)
         if self.scene() is not None:
             self.scene().drag_finished()

@@ -86,6 +86,8 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
 
         self.scene = graph_scene.GraphScene(self)
         self.view = graph_view.GraphView(self.scene)
+        self.view.modeRequested.connect(self.set_mode_selected)
+        self.view.autoLayoutRequested.connect(self.scene.auto_layout)
         self.navigator = minimap.MiniMap(self.view)
         self.scene.userChanged.connect(self._on_user_changed)
         self.scene.connectRequested.connect(self._on_connect)
@@ -218,11 +220,11 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         view_menu = helpmenu.add_menu(bar, "View")
         helpmenu.add_action(view_menu, "Frame Selected or All (F)", lambda: self.view.frame(True), "Frame the selection, or everything when nothing is selected.")
         view_menu.addSeparator()
-        helpmenu.add_action(view_menu, "Auto Layout", self.scene.auto_layout, "Place every node by parent depth, left to right.")
+        helpmenu.add_action(view_menu, "Auto Layout (L)", self.scene.auto_layout, "Place every node by parent depth, left to right, with room between the columns.")
         mode_menu = QtWidgets.QMenu("Collapse", view_menu)
         view_menu.addMenu(mode_menu)
-        for mode in layout.MODES:
-            helpmenu.add_action(mode_menu, f"{mode.capitalize()}: selected", lambda mode=mode: self.set_mode_selected(mode),
+        for number, mode in enumerate(layout.MODES, 1):
+            helpmenu.add_action(mode_menu, f"{mode.capitalize()}: selected ({number})", lambda mode=mode: self.set_mode_selected(mode),
                                 {"minimal": "Title bar only.", "partial": "The plugs and sockets the template connects.", "full": "Those and the module's arguments."}[mode])
         mode_menu.addSeparator()
         for mode in layout.MODES:

@@ -8,6 +8,7 @@ in the table is not lost: the inspector shows it as JSON text.
 from __future__ import annotations
 
 import dataclasses
+import re
 
 JOINT, JOINTS, BOOL, INT, FLOAT, CHOICE, VECTOR3, NAME, NAMES, JSON = (
     "joint", "joints", "bool", "int", "float", "choice", "vector3", "name", "names", "json")
@@ -132,6 +133,37 @@ def all_ports(module_type: str, module_args: dict | None = None) -> tuple[list[s
             plugs += ["endFollow", "ikStart"]
         sockets += [f"index_{n}" for n in range(count)] + [f"bind_{n}" for n in range(joints)]
     return list(dict.fromkeys(plugs)), list(dict.fromkeys(sockets))
+
+
+ROLES = ("chain", "control", "bind", "ik", "aim", "matrix", "other")   # what a port is, for its colour in the graph
+FAMILY_PORT = re.compile(r"^(index|bind)_(\d+)$")
+_ROLE_OF = {"start": "chain", "mid": "chain", "end": "chain", "ankle": "chain", "ik": "ik", "pole": "ik", "settings": "ik", "ikStart": "ik",
+            "ikTarget": "matrix", "endFollow": "matrix", "aim": "aim", "target": "aim", "up": "aim"}
+# A short word for what a port is, by name: a socket gives a joint or control to parent to, a plug takes a parent. A stopgap like the tables
+# above, written from RigModules docs/modules.md; the schema command will give each port's own description.
+_SOCKET_TAG = {"start": "first", "mid": "middle", "end": "last", "ik": "ik control", "pole": "pole control", "settings": "settings control",
+               "ikStart": "ik start control", "ankle": "ankle", "aim": "aim", "target": "target control", "up": "up control"}
+_PLUG_TAG = {"start": "parent", "mid": "anchor", "end": "anchor", "ik": "ik parent", "pole": "pole parent", "settings": "settings parent",
+             "ikStart": "ik start parent", "ikTarget": "ik goal", "endFollow": "end follow", "ankle": "ankle", "aim": "aim", "target": "target parent",
+             "up": "up parent"}
+MATRIX_ONLY_TAG = "matrix only"
+
+
+def port_role(name: str) -> str:
+    """The kind of thing a port is, from its name: chain (start, mid, end), control (index_<n>), bind (bind_<n>), ik, aim, matrix (a plug
+    with no control, which only says where a matrix comes from) or other."""
+    family = FAMILY_PORT.match(name)
+    return {"index": "control", "bind": "bind"}[family.group(1)] if family else _ROLE_OF.get(name, "other")
+
+
+def port_tag(name: str, outgoing: bool, matrix_only: bool = False) -> str:
+    """A word or two for what a port is, shown beside its name: `bind joint 3`, `control 0`, `ik control`, `parent`."""
+    family = FAMILY_PORT.match(name)
+    if family:
+        return {"index": "control", "bind": "bind joint"}[family.group(1)] + f" {family.group(2)}"
+    if matrix_only and not outgoing:
+        return MATRIX_ONLY_TAG
+    return (_SOCKET_TAG if outgoing else _PLUG_TAG).get(name, "")
 
 
 def spec_for(module_type: str) -> tuple[ArgSpec, ...]:

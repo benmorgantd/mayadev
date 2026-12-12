@@ -82,7 +82,10 @@ GRAPH_EDGE_MATRIX = "#4d8fe0"  # a matrix parent edge (dashed)
 GRAPH_MIRROR = "#3d6fa5"       # the bar under a node whose module is mirrored
 GRAPH_PORT_FILL = "#1b1c1f"    # a plug is a hollow circle on the left edge, a socket a filled one on the right
 GRAPH_PORT_LINE = "#aeb2ba"
-GRAPH_PILL_FILL = "#3a2f17"    # a constraint or solver pill on its module
+# A port's colour says what it is: chain (start, mid, end), control (index_<n>), bind (bind_<n>), ik, aim, matrix (a plug with no control).
+PORT_ROLE_COLORS = {"chain": "#aeb2ba", "control": "#4d8fe0", "bind": "#6fbf73", "ik": "#e0875a", "aim": "#2e9fc4", "matrix": "#b07ad9",
+                    "other": "#8b8f97"}
+GRAPH_PILL_FILL ="#3a2f17"    # a constraint or solver pill on its module
 GRAPH_PILL_LINE = "#b8862a"
 GRAPH_PILL_SELECT = "#f0b94d"
 GRAPH_PILL_TEXT = "#f0c26a"
@@ -755,6 +758,82 @@ _ICONS = {
     "info": ("accent_hover", _info),
     "warning": ("warning", _warning),
 }
+
+
+def _joints(painter: QtGui.QPainter, size: int, color: QtGui.QColor, *points: tuple[float, float], radius: float = 1.5) -> None:
+    """A solid dot at each point of the 16 grid."""
+    for x, y in points:
+        _filled_dot(painter, size, color, x, y, radius)
+
+
+def _fk_chain(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((3, 13), (8, 8), (13, 3)))(painter, size, color)
+    _joints(painter, size, color, (3, 13), (8, 8), (13, 3))
+
+
+def _fk_hierarchy(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((8, 3), (8, 7), (3.5, 7), (3.5, 12.5)), ((8, 7), (12.5, 7), (12.5, 12.5)), ((8, 7), (8, 12.5)))(painter, size, color)
+    _joints(painter, size, color, (8, 3), (3.5, 12.5), (8, 12.5), (12.5, 12.5))
+
+
+def _single_joint(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    k = size / 16
+    painter.drawEllipse(QtCore.QRectF(3.5 * k, 3.5 * k, 9 * k, 9 * k))
+    _joints(painter, size, color, (8, 8), radius=1.6)
+
+
+def _aim(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((2, 8), (13.5, 8)), ((10, 4.5), (13.5, 8), (10, 11.5)))(painter, size, color)
+    _joints(painter, size, color, (2.5, 8), radius=1.6)
+
+
+def _two_bone_ik(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    k = size / 16
+    _strokes(((3, 3), (7, 9), (11, 11)))(painter, size, color)
+    _joints(painter, size, color, (3, 3), (7, 9))
+    painter.drawRect(QtCore.QRectF(10.5 * k, 10 * k, 4 * k, 4 * k))   # the ik handle
+
+
+def _ribbon(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((1.5, 6), (5, 3.5), (8, 6), (11, 8.5), (14.5, 6)), ((1.5, 11), (5, 8.5), (8, 11), (11, 13.5), (14.5, 11)),
+             ((1.5, 6), (1.5, 11)), ((14.5, 6), (14.5, 11)))(painter, size, color)
+
+
+def _reverse_foot(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((4, 2.5), (4, 9), (2, 12.5), (14, 12.5), (14, 10.5), (8.5, 8.5), (7, 2.5), (4, 2.5)))(painter, size, color)
+
+
+def _layout_icon(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(*[((x, y), (x + 5, y), (x + 5, y + 5), (x, y + 5), (x, y)) for x in (2, 9) for y in (2, 9)])(painter, size, color)
+
+
+def _push_out(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    k = size / 16
+    painter.drawRoundedRect(QtCore.QRectF(4.5 * k, 1.5 * k, 7 * k, 13 * k), 3.5 * k, 3.5 * k)   # a capsule
+
+
+def _remap(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((2, 2), (2, 14), (14, 14)), ((3.5, 12.5), (7, 11.5), (9, 7), (11, 4), (14, 3.5)))(painter, size, color)
+
+
+_NODE_ICONS = {
+    "Layout": _layout_icon, "FkChain": _fk_chain, "FkHierarchy": _fk_hierarchy, "SingleJoint": _single_joint, "Aim": _aim,
+    "TwoBoneIk": _two_bone_ik, "Ribbon": _ribbon, "ReverseFoot": _reverse_foot, "PushOut": _push_out, "Remap": _remap,
+}
+
+
+def paint_node_icon(painter: QtGui.QPainter, type_name: str, rect: QtCore.QRectF, color: QtGui.QColor) -> None:
+    """The icon of a module (or collision, or remap) type, drawn in `rect` in `color`: a chain of joints for an FkChain, a tree for an
+    FkHierarchy, a limb ending in a handle for a TwoBoneIk, and so on. A type with no icon of its own gets the module's cube."""
+    painter.save()
+    painter.translate(rect.topLeft())
+    pen = QtGui.QPen(color, max(1.0, 1.3 * rect.width() / 16))
+    pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+    _NODE_ICONS.get(type_name, _ICONS["module"][1])(painter, rect.width(), color)
+    painter.restore()
 
 
 def icon_folder(palette: Palette = DARK) -> pathlib.Path:

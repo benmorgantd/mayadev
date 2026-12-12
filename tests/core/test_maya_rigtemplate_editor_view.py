@@ -312,7 +312,8 @@ class EditorTest(unittest.TestCase):
         grab = rect.center() + QtCore.QPointF(rect.width() / 4, 0)   # not the centre: a click here must not re-centre the view
         centre_before = self.view.visible_rect().center()
         QtTest.QTest.mousePress(navigator, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, grab.toPoint())
-        self.assertLess((self.view.visible_rect().center() - centre_before).manhattanLength(), 2.0)
+        _bounds, scale = navigator._fit()
+        self.assertLess((self.view.visible_rect().center() - centre_before).manhattanLength(), 2.0 / scale)   # under two navigator pixels
         QtTest.QTest.mouseMove(navigator, (grab + QtCore.QPointF(10, 0)).toPoint())
         QtTest.QTest.mouseRelease(navigator, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, (grab + QtCore.QPointF(10, 0)).toPoint())
         moved = self.view.visible_rect().center() - centre_before
@@ -383,7 +384,97 @@ class EditorTest(unittest.TestCase):
         self.scene.set_mode(["arm_00_L_MOD"], "minimal")
         self.assertNotIn("arm_00_L_MOD", self.scene.state.sizes)
 
-    # ---- ports -----------------------------------------------------------------------------
+    # ---- shortcuts, spacing, drop highlight, groups, icons, port meaning ------------------------
+
+    def test_keys_1_2_3_set_the_mode_of_the_selection_and_l_lays_out(self):
+        self.scene.nodes["arm_00_L_MOD"].setSelected(True)
+        for key, mode in ((QtCore.Qt.Key.Key_3, "full"), (QtCore.Qt.Key.Key_1, "minimal"), (QtCore.Qt.Key.Key_2, "partial")):
+            QtTest.QTest.keyClick(self.view, key)
+            self.assertEqual(self.scene.state.mode_of("arm_00_L_MOD"), mode)
+            self.assertEqual(self.scene.state.mode_of("root_00_M_MOD"), "partial" if mode != "full" else "partial")
+        count = self.window.undo_stack.count()
+        QtTest.QTest.keyClick(self.view, QtCore.Qt.Key.Key_L)
+        self.assertEqual(self.window.undo_stack.count(), count + 1)
+        self.assertEqual(self.window.undo_stack.undoText(), "Auto layout")
+
+    def test_auto_layout_leaves_room_between_columns(self):
+        from bmaya.maya_ui.graphview import items
+        self.scene.auto_layout()
+        root, spine = self.scene.nodes["root_00_M_MOD"], self.scene.nodes["spine_00_M_MOD"]
+        self.assertGreaterEqual(spine.x() - (root.x() + root.width()), items.COLUMN_GAP - 1)
+
+    def test_the_port_under_a_dragged_connection_lights_up(self):
+        spine, clavicle = self.scene.nodes["spine_00_M_MOD"], self.scene.nodes["clavicle_00_L_MOD"]
+        self.scene.begin_connect(spine, True, "end")
+        self.assertEqual(spine.drag_port, (True, "end"))
+        self.scene.update_connect(clavicle.port_pos(False, "start") + QtCore.QPointF(6, 0))
+        self.assertEqual(clavicle.drop_port, (False, "start"))
+        self.scene.update_connect(clavicle.mapToScene(QtCore.QPointF(clavicle.width() / 2, 2)))   # the title: the node takes it, no port
+        self.assertIsNone(clavicle.drop_port)
+        self.assertTrue(clavicle.drop_node)
+        self.scene.update_connect(QtCore.QPointF(-5000, -5000))
+        self.assertFalse(clavicle.drop_node)
+        self.scene.update_connect(clavicle.port_pos(False, "start") + QtCore.QPointF(6, 0))
+        self.scene.finish_connect(QtCore.QPointF(-5000, -5000), False)
+        self.assertIsNone(clavicle.drop_port)
+        self.assertIsNone(spine.drag_port)
+
+    def test_a_group_moves_by_its_label_and_collapses_by_its_arrow(self):
+        self.scene.nodes["arm_00_L_MOD"].setSelected(True)
+        self.scene.nodes["clavicle_00_L_MOD"].setSelected(True)
+        self.assertTrue(self.scene.group_selected("limb"))
+        frame = self.scene.groups["limb"]
+        before = {key: self.scene.nodes[key].pos() for key in ("arm_00_L_MOD", "clavicle_00_L_MOD")}
+        frame.setPos(frame.pos() + QtCore.QPointF(60, 20))   # the label is dragged
+        for key, pos in before.items():
+            self.assertEqual(self.scene.nodes[key].pos(), pos + QtCore.QPointF(60, 20))
+        self.scene.drag_finished()
+        self.assertEqual(self.window.undo_stack.undoText(), "Move nodes")
+        count = self.window.undo_stack.count()
+        self.scene.toggle_group("limb")   # what a click on the arrow calls
+        self.assertEqual(self.window.undo_stack.count(), count + 1)
+        self.assertTrue(self.scene.state.groups[0].collapsed)
+        self.assertFalse(self.scene.nodes["arm_00_L_MOD"].isVisible())
+        self.assertTrue(frame.chevron_rect().isValid())
+
+    def test_every_module_type_draws_its_own_icon(self):
+        from PySide6 import QtGui
+        from bmaya.maya_ui import theme
+        seen = set()
+        for type_name in sorted(theme._NODE_ICONS):
+            image = QtGui.QImage(32, 32, QtGui.QImage.Format.Format_ARGB32)
+            image.fill(0)
+            painter = QtGui.QPainter(image)
+            theme.paint_node_icon(painter, type_name, QtCore.QRectF(0, 0, 32, 32), QtGui.QColor("#ffffff"))
+            painter.end()
+            self.assertTrue(any(image.pixelColor(x, y).alpha() for x in range(32) for y in range(32)), type_name)
+            seen.add(bytes(image.constBits()))
+        self.assertEqual(len(seen), len(theme._NODE_ICONS))   # no two types share a picture
+
+    def test_ports_have_a_role_and_a_word_for_what_they_are(self):
+        from bmaya.core.rigtemplate import args
+        self.assertEqual(args.port_role("start"), "chain")
+        self.assertEqual(args.port_role("index_2"), "control")
+        self.assertEqual(args.port_role("bind_0"), "bind")
+        self.assertEqual(args.port_role("pole"), "ik")
+        self.assertEqual(args.port_tag("bind_3", True), "bind joint 3")
+        self.assertEqual(args.port_tag("end", True), "last")
+        self.assertEqual(args.port_tag("ikTarget", False, matrix_only=True), "matrix only")
+
+    def test_numbered_ports_fold_under_one_row_and_a_click_opens_it(self):
+        from bmaya.maya_ui.graphview import items
+        ribbon = self.scene.nodes["spine_00_M_MOD"]
+        ribbon.node.socket_choices[:] = list(dict.fromkeys(list(ribbon.node.socket_choices) + [f"index_{n}" for n in range(4)]))
+        self.scene.set_mode(["spine_00_M_MOD"], "full")
+        _plugs, sockets = items.port_rows(ribbon.node, "full", self.scene.state.port_groups)
+        family = next(row for row in sockets if row.kind == "family")
+        self.assertEqual((family.name, len(family.members), family.open), ("index", 4, False))
+        folded = ribbon._body
+        self.scene.toggle_family("spine_00_M_MOD", family)
+        self.assertTrue(self.scene.state.port_groups["spine_00_M_MOD/index"])
+        self.assertGreater(ribbon._body, folded)
+        self.window.undo_stack.undo()
+        self.assertEqual(ribbon._body, folded)
 
     def test_ports_say_what_they_are_and_what_is_connected(self):
         item = self.scene.nodes["spine_00_M_MOD"]
@@ -396,10 +487,11 @@ class EditorTest(unittest.TestCase):
         self.assertIn("DAG parent from spine_00_M_MOD.end", plug)
         outgoing = next(index for index, name in enumerate(item.node.sockets) if name == "end")
         from bmaya.maya_ui.graphview import items
-        point = QtCore.QPointF(item.width() - 6, items.HEADER_H + 4 + outgoing * items.ROW_H + 4)
+        top = items.ports_top(True)
+        point = QtCore.QPointF(item.width() - 6, top + outgoing * items.ROW_H + 4)
         self.assertEqual(item.port_at(point), (True, "end"))
-        self.assertIsNone(item.port_at(QtCore.QPointF(item.width() / 2, items.HEADER_H + 4 + 4)))
-        self.assertEqual(item.port_at(QtCore.QPointF(2, items.HEADER_H + 8)), (False, "start"))
+        self.assertIsNone(item.port_at(QtCore.QPointF(item.width() / 2, top + 4)))
+        self.assertEqual(item.port_at(QtCore.QPointF(2, top + 4)), (False, "start"))
 
     def test_hovering_a_port_brightens_its_edges(self):
         self.scene.set_hover_port("spine_00_M_MOD", (True, "end"))

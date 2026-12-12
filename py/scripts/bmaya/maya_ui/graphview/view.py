@@ -16,17 +16,23 @@ FRAME_MARGIN = 48.0       # around everything
 FRAME_MARGIN_SELECTED = 24.0   # around the selection, which is framed closer
 MAX_FRAME_ZOOM = 2.5
 NAVIGATION_HELP = ("Pan: right-drag, middle-drag, or Alt + left-drag.\nZoom: mouse wheel, or Alt + right-drag.\n"
-                   "F: frame the selection, or everything when nothing is selected.\nDrag on the background: select several nodes.\n"
+                   "F: frame the selection, or everything when nothing is selected.\nL: auto layout.\n"
+                   "1, 2, 3: collapse the selected nodes (or all, with none selected) to minimal, partial or full.\n"
+                   "Drag on the background: select several nodes.\n"
                    "Drag the grip in a node's bottom right corner to make it larger.\n"
                    "Connect: drag from a socket (right) to a child plug (left), or the reverse. Drop on the other module itself, not on a port, to pick "
                    "the port from a list: it holds the ones that are not drawn, such as a ribbon's bind_3. Hold Shift for a matrix parent.\n"
                    "Click a connection, then Delete, to remove it.")
+MODE_KEYS = {QtCore.Qt.Key.Key_1: "minimal", QtCore.Qt.Key.Key_2: "partial", QtCore.Qt.Key.Key_3: "full"}   # collapse the selected nodes
+KEYS = (QtCore.Qt.Key.Key_F, QtCore.Qt.Key.Key_L, *MODE_KEYS)
 WHEEL_STEP = 1.15
 GRID_MINOR, GRID_MAJOR = 20, 100
 
 
 class GraphView(QtWidgets.QGraphicsView):
     viewChanged = QtCore.Signal()
+    modeRequested = QtCore.Signal(str)    # 1, 2 or 3: the collapse mode for the selected nodes
+    autoLayoutRequested = QtCore.Signal()   # L
 
     def __init__(self, scene: graph_scene.GraphScene, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(scene, parent)
@@ -79,16 +85,20 @@ class GraphView(QtWidgets.QGraphicsView):
     # ---- events ----------------------------------------------------------------------------
 
     def event(self, event: QtCore.QEvent) -> bool:
-        # Maya binds F itself (frame selected in a viewport): say this key is ours so a shortcut of Maya's does not take it.
-        if event.type() == QtCore.QEvent.Type.ShortcutOverride and event.key() == QtCore.Qt.Key.Key_F \
-                and event.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier:
+        # Maya binds some of these keys itself (F frames, 1 2 3 set a smoothness level): say they are ours so a shortcut of Maya's does not take them.
+        if event.type() == QtCore.QEvent.Type.ShortcutOverride and event.key() in KEYS and event.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier:
             event.accept()
             return True
         return super().event(event)
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
-        if event.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier and event.key() == QtCore.Qt.Key.Key_F:
+        key = event.key()
+        if event.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier and key == QtCore.Qt.Key.Key_F:
             self.frame(True)
+        elif event.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier and key in MODE_KEYS:
+            self.modeRequested.emit(MODE_KEYS[key])
+        elif event.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier and key == QtCore.Qt.Key.Key_L:
+            self.autoLayoutRequested.emit()
         else:
             super().keyPressEvent(event)
 
