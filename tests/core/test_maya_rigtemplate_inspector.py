@@ -260,6 +260,28 @@ class InspectorTest(unittest.TestCase):
         self.drag("spine_00_M_MOD", "end", "twoBoneIk_00_M_MOD", "start")
         self.assertEqual(self.module_template("twoBoneIk_00_M_MOD")["parentStructure"], {"start": "spine_00_M_MOD.end"})
 
+    def test_node_rows_grow_with_the_font_so_text_is_never_cut_off(self):
+        """On a 200% display the font is twice as tall while scene units stay pixels: every row has to follow the font."""
+        from PySide6 import QtGui
+        from bmaya.maya_ui import theme
+        from bmaya.maya_ui.graphview import items
+        original = theme.FONT_SIZE_PT
+        self.addCleanup(lambda: (setattr(theme, "FONT_SIZE_PT", original), items.rescale()))
+        for points in (9, 18, 27):
+            theme.FONT_SIZE_PT = points
+            scale = items.rescale()
+            height = QtGui.QFontMetricsF(items.node_font()).height()
+            for name in ("ROW_H", "SUMMARY_H", "HEADER_H", "PILL_H"):
+                self.assertGreaterEqual(getattr(items, name), height * 0.95, f"{name} at {points} pt")
+            self.assertGreaterEqual(scale, 1.0)
+        self.scene.set_default_mode("full")
+        self.window.scene.load(self.scene.graph, self.scene.current_state())
+        node = self.scene.graph.nodes["arm_00_L_MOD"]
+        width, body = items.box_size(node, "full")
+        widest = max(items.text_width(line) for line in node.summary)
+        self.assertGreaterEqual(width, widest)   # measured with the font it is drawn with
+        self.assertGreaterEqual(body, items.HEADER_H + (len(node.plugs) + len(node.summary)) * items.SUMMARY_H)
+
     def test_the_shape_is_a_combo_and_the_default_is_left_out_of_the_template(self):
         self.select("arm_00_L_MOD")
         combo = next(c for c in fields(self.window.inspector, QtWidgets.QComboBox) if c.findText("Sphere") >= 0)

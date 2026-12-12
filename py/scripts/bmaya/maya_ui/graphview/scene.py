@@ -40,6 +40,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
     def load(self, graph: rig_graph.Graph, state: layout.LayoutState | None) -> layout.LayoutState:
         """Shows a graph. With no state (or one that misses nodes) the missing positions come from `layout.auto_layout`. Returns
         the state in use."""
+        items.rescale()   # the boxes follow the font, which follows the display scale
         self.blockSignals(True)   # clearing deselects every item, and nothing should react to items that are being deleted
         try:
             self.clear()

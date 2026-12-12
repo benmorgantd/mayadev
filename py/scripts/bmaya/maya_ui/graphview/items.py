@@ -45,8 +45,38 @@ def color_of(node: rig_graph.Node) -> QtGui.QColor:
     return QtGui.QColor(theme.NODE_COLORS[color_key(node)])
 
 
+BASE_FONT_HEIGHT = 16.0   # the line height of the theme's 9 pt font on a 96 dpi screen: the size the constants above are drawn for
+_BASE = {"MIN_W": MIN_W, "MAX_FIT_W": MAX_FIT_W, "HEADER_H": HEADER_H, "ROW_H": ROW_H, "SUMMARY_H": SUMMARY_H, "PILL_H": PILL_H, "PILL_GAP": PILL_GAP,
+         "PAD": PAD, "PORT_R": PORT_R, "STRIPE_W": STRIPE_W, "PORT_GAP": PORT_GAP, "GRIP": GRIP, "GROUP_W": GROUP_W, "GROUP_H": GROUP_H}
+
+
+def node_font() -> QtGui.QFont:
+    """The font every node, pill and group is drawn and measured with: the theme's size on the application's face, whatever style sheet
+    the view sits under. Fixing it here keeps the measured text and the drawn text the same."""
+    font = QtGui.QFont(QtWidgets.QApplication.font())
+    font.setPointSize(theme.FONT_SIZE_PT)
+    return font
+
+
+def rescale() -> float:
+    """Sizes the node's boxes for the font. Scene units are pixels, but the font follows the display scale (Maya does not scale a scene), so
+    on a 200% display the text is twice as tall as a row drawn for 96 dpi. Every size grows with the font's line height, never shrinks."""
+    line = QtGui.QFontMetricsF(node_font()).height()
+    scale = max(1.0, line / BASE_FONT_HEIGHT)
+    for name, value in _BASE.items():
+        globals()[name] = value * scale
+    for name in ("ROW_H", "SUMMARY_H", "PILL_H"):   # a row is never shorter than a line of text, whatever the font's proportions
+        globals()[name] = max(globals()[name], math.ceil(line))
+    globals()["HEADER_H"] = max(globals()["HEADER_H"], math.ceil(line) + 8)
+    return scale
+
+
 def text_width(text: str) -> float:
-    return QtGui.QFontMetricsF(QtWidgets.QApplication.font()).horizontalAdvance(text)
+    return QtGui.QFontMetricsF(node_font()).horizontalAdvance(text)
+
+
+def TEXT_LEFT() -> float:   # noqa: N802  where a node's plug names and arguments start: clear of the stripe, at any scale
+    return STRIPE_W + 6
 
 
 def visible_summary(node: rig_graph.Node) -> list[str]:
@@ -63,7 +93,7 @@ def body_height(node: rig_graph.Node, mode: str) -> float:
     rows = max(len(node.plugs), len(node.sockets))
     height = HEADER_H + 4 + rows * ROW_H + 4
     if mode == layout.FULL and node.summary:
-        height += 4 + len(visible_summary(node)) * SUMMARY_H
+        height += 8 + len(visible_summary(node)) * SUMMARY_H
     return height
 
 
@@ -74,9 +104,9 @@ def fit_size(node: rig_graph.Node, mode: str) -> tuple[float, float]:
         plugs = max((text_width(name) for name in node.plugs), default=0.0)
         sockets = max((text_width(name) for name in node.sockets), default=0.0)
         if plugs or sockets:
-            width = max(width, 10 + plugs + PORT_GAP + sockets + 10)
+            width = max(width, TEXT_LEFT() + plugs + PORT_GAP + sockets + 10)
         if mode == layout.FULL and node.summary:
-            width = max(width, 16 + max(text_width(line) for line in visible_summary(node)))
+            width = max(width, TEXT_LEFT() + 8 + max(text_width(line) for line in visible_summary(node)))
     return float(math.ceil(min(max(width, MIN_W), MAX_FIT_W))), body_height(node, mode)
 
 
@@ -122,6 +152,7 @@ class PillItem(QtWidgets.QGraphicsItem):
 
     def paint(self, painter: QtGui.QPainter, option, widget=None) -> None:
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.setFont(node_font())
         line = theme.GRAPH_ERROR if self.node.errors else (theme.GRAPH_PILL_SELECT if self.isSelected() else theme.GRAPH_PILL_LINE)
         painter.setPen(QtGui.QPen(QtGui.QColor(line), 2 if self.isSelected() else 1))
         painter.setBrush(QtGui.QColor(theme.GRAPH_PILL_FILL))
@@ -235,6 +266,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
 
     def paint(self, painter: QtGui.QPainter, option, widget=None) -> None:
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.setFont(node_font())
         detail = option.levelOfDetailFromTransform(painter.worldTransform())
         rect = QtCore.QRectF(0, 0, self._w, self._body)
         selected = self.isSelected()
@@ -271,7 +303,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
             self._paint_plug(painter, QtCore.QPointF(0, y + ROW_H / 2), self._hover_port == (False, name))
             if detail > 0.45:
                 painter.setPen(muted)
-                painter.drawText(QtCore.QRectF(10, y, self._w / 2, ROW_H), QtCore.Qt.AlignmentFlag.AlignVCenter, name)
+                painter.drawText(QtCore.QRectF(TEXT_LEFT(), y, self._w / 2, ROW_H), QtCore.Qt.AlignmentFlag.AlignVCenter, name)
         for index, name in enumerate(self.node.sockets):
             y = HEADER_H + 4 + index * ROW_H
             self._paint_socket(painter, QtCore.QPointF(self._w, y + ROW_H / 2), self._hover_port == (True, name))
@@ -283,8 +315,9 @@ class NodeItem(QtWidgets.QGraphicsObject):
             top = HEADER_H + 4 + max(len(self.node.plugs), len(self.node.sockets)) * ROW_H + 8
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))
             for index, line in enumerate(visible_summary(self.node)):
-                painter.drawText(QtCore.QRectF(8, top + index * SUMMARY_H, self._w - 16, SUMMARY_H), QtCore.Qt.AlignmentFlag.AlignVCenter,
-                                 painter.fontMetrics().elidedText(line, QtCore.Qt.TextElideMode.ElideRight, int(self._w - 16)))
+                room = self._w - TEXT_LEFT() - 8
+                painter.drawText(QtCore.QRectF(TEXT_LEFT(), top + index * SUMMARY_H, room, SUMMARY_H), QtCore.Qt.AlignmentFlag.AlignVCenter,
+                                 painter.fontMetrics().elidedText(line, QtCore.Qt.TextElideMode.ElideRight, int(room)))
         if selected or self._hover_port is not None or self.override is not None:
             grip = self._grip_rect()
             painter.setPen(QtGui.QPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED), 1.2))
@@ -452,6 +485,7 @@ class GroupItem(QtWidgets.QGraphicsObject):
 
     def paint(self, painter: QtGui.QPainter, option, widget=None) -> None:
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.setFont(node_font())
         select = QtGui.QColor(theme.GRAPH_SELECT)
         border = QtGui.QColor(theme.GRAPH_NODE_BORDER)
         selected = self.isSelected()
