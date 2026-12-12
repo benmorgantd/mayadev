@@ -157,7 +157,6 @@ def build_graph(template: dict) -> Graph:
             continue
         node = Node(name, MODULE, str(entry.get("moduleType", "")), index=index, side=str(entry.get("side", "Center")),
                     mirror=bool(entry.get("mirror", False)), summary=summarize_args(entry.get("moduleArgs", {}) or {}))
-        node.plugs, node.sockets = module_args.ports_of(node.type, entry.get("moduleArgs") or {})
         node.plug_choices, node.socket_choices = module_args.all_ports(node.type, entry.get("moduleArgs") or {})
         graph.nodes[name] = node
         if node.mirror:

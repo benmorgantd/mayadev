@@ -285,7 +285,12 @@ class InspectorTest(unittest.TestCase):
     def test_a_new_module_offers_its_ports_to_connect(self):
         self.add_action("TwoBoneIk").trigger()
         node = self.scene.graph.nodes["twoBoneIk_00_M_MOD"]
-        self.assertEqual(node.plugs[:3], ["start", "ik", "pole"])
+        from bmaya.maya_ui.graphview import items
+        self.assertEqual(node.plug_choices[:3], ["start", "ik", "pole"])
+        self.scene.set_default_mode("full")   # full mode draws every port the module can be connected through
+        self.assertEqual(items.shown_ports(self.scene.graph.nodes["twoBoneIk_00_M_MOD"], "full")[0][:3], ["start", "ik", "pole"])
+        self.assertEqual(items.shown_ports(self.scene.graph.nodes["twoBoneIk_00_M_MOD"], "partial")[0], [])
+        self.assertEqual(items.shown_ports(self.scene.graph.nodes["twoBoneIk_00_M_MOD"], "minimal"), ([], []))
         self.drag("spine_00_M_MOD", "end", "twoBoneIk_00_M_MOD", "start")
         self.assertEqual(self.module_template("twoBoneIk_00_M_MOD")["parentStructure"], {"start": "spine_00_M_MOD.end"})
 
@@ -309,7 +314,7 @@ class InspectorTest(unittest.TestCase):
         width, body = items.box_size(node, "full")
         widest = max(items.text_width(line) for line in node.summary)
         self.assertGreaterEqual(width, widest)   # measured with the font it is drawn with
-        self.assertGreaterEqual(body, items.HEADER_H + (len(node.plugs) + len(node.summary)) * items.SUMMARY_H)
+        self.assertGreaterEqual(body, items.HEADER_H + (len(node.plug_choices) + len(node.summary)) * items.SUMMARY_H)
 
     def test_the_shape_is_a_combo_and_the_default_is_left_out_of_the_template(self):
         self.select("arm_00_L_MOD")

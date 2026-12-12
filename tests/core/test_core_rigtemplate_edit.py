@@ -202,8 +202,9 @@ class PortsTest(unittest.TestCase):
 
     def test_a_module_offers_its_ports_before_the_template_uses_them(self):
         node = graph.build_graph({"rigModules": [{"moduleType": "TwoBoneIk", "name": "arm_00_L_MOD", "side": "Left"}]}).nodes["arm_00_L_MOD"]
-        self.assertEqual(node.plugs, ["start", "ik", "pole", "ikTarget"])
-        self.assertIn("settings", node.sockets)
+        self.assertEqual(node.plugs, [])   # nothing is connected: partial mode draws nothing
+        self.assertEqual(node.plug_choices[:4], ["start", "ik", "pole", "ikTarget"])
+        self.assertIn("settings", node.socket_choices)
 
     def test_a_ribbon_s_plugs_follow_its_form(self):
         self.assertEqual(args.ports_of("Ribbon", {"anchorJoints": []})[0], ["start", "mid", "end", "settings"])

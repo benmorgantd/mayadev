@@ -86,11 +86,24 @@ def visible_summary(node: rig_graph.Node) -> list[str]:
     return lines
 
 
+def shown_ports(node: rig_graph.Node, mode: str) -> tuple[list[str], list[str]]:
+    """The (plugs, sockets) a node draws in `mode`: full lists everything the module can be connected through, partial only what the
+    template connects, minimal none (it collapses them into one plug and one socket)."""
+    if mode == layout.MINIMAL:
+        return [], []
+    if mode != layout.FULL:
+        return list(node.plugs), list(node.sockets)
+    plugs = node.plug_choices + [name for name in node.plugs if name not in node.plug_choices]
+    sockets = node.socket_choices + [name for name in node.sockets if name not in node.socket_choices]
+    return plugs, sockets
+
+
 def body_height(node: rig_graph.Node, mode: str) -> float:
     """A node's box without its pills, for the text it shows in `mode`."""
     if mode == layout.MINIMAL:
         return HEADER_H + 4
-    rows = max(len(node.plugs), len(node.sockets))
+    plugs, sockets = shown_ports(node, mode)
+    rows = max(len(plugs), len(sockets))
     height = HEADER_H + 4 + rows * ROW_H + 4
     if mode == layout.FULL and node.summary:
         height += 8 + len(visible_summary(node)) * SUMMARY_H
@@ -101,8 +114,9 @@ def fit_size(node: rig_graph.Node, mode: str) -> tuple[float, float]:
     """The smallest box that shows all the text of the node in `mode`."""
     width = text_width(node.id) + STRIPE_W + 22 + (20 if node.errors else 0)
     if mode != layout.MINIMAL:
-        plugs = max((text_width(name) for name in node.plugs), default=0.0)
-        sockets = max((text_width(name) for name in node.sockets), default=0.0)
+        shown_plugs, shown_sockets = shown_ports(node, mode)
+        plugs = max((text_width(name) for name in shown_plugs), default=0.0)
+        sockets = max((text_width(name) for name in shown_sockets), default=0.0)
         if plugs or sockets:
             width = max(width, TEXT_LEFT() + plugs + PORT_GAP + sockets + 10)
         if mode == layout.FULL and node.summary:
@@ -234,7 +248,8 @@ class NodeItem(QtWidgets.QGraphicsObject):
         """Scene position of a plug (outgoing False, left edge) or socket (outgoing True, right edge)."""
         y = HEADER_H / 2
         if self.mode != layout.MINIMAL:
-            names = self.node.sockets if outgoing else self.node.plugs
+            plugs, sockets = shown_ports(self.node, self.mode)
+            names = sockets if outgoing else plugs
             if port in names:
                 y = HEADER_H + 4 + names.index(port) * ROW_H + ROW_H / 2
         return self.mapToScene(QtCore.QPointF(self._w if outgoing else 0.0, y))
@@ -243,7 +258,8 @@ class NodeItem(QtWidgets.QGraphicsObject):
         """(outgoing, name) of the port row under `pos` (item coordinates) when it is near that port, else None."""
         if self.mode == layout.MINIMAL:
             return None
-        for outgoing, names in ((False, self.node.plugs), (True, self.node.sockets)):
+        plugs, sockets = shown_ports(self.node, self.mode)
+        for outgoing, names in ((False, plugs), (True, sockets)):
             near = pos.x() >= self._w - 24 if outgoing else pos.x() <= 24
             row = int((pos.y() - HEADER_H - 4) // ROW_H)
             if near and 0 <= row < len(names) and pos.y() >= HEADER_H + 4:
@@ -298,13 +314,14 @@ class NodeItem(QtWidgets.QGraphicsObject):
             self._paint_socket(painter, QtCore.QPointF(self._w, HEADER_H / 2))
             return
         muted = QtGui.QColor(theme.GRAPH_TEXT_MUTED)
-        for index, name in enumerate(self.node.plugs):
+        plugs, sockets = shown_ports(self.node, self.mode)
+        for index, name in enumerate(plugs):
             y = HEADER_H + 4 + index * ROW_H
             self._paint_plug(painter, QtCore.QPointF(0, y + ROW_H / 2), self._hover_port == (False, name))
             if detail > 0.45:
                 painter.setPen(muted)
                 painter.drawText(QtCore.QRectF(TEXT_LEFT(), y, self._w / 2, ROW_H), QtCore.Qt.AlignmentFlag.AlignVCenter, name)
-        for index, name in enumerate(self.node.sockets):
+        for index, name in enumerate(sockets):
             y = HEADER_H + 4 + index * ROW_H
             self._paint_socket(painter, QtCore.QPointF(self._w, y + ROW_H / 2), self._hover_port == (True, name))
             if detail > 0.45:
@@ -312,7 +329,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
                 painter.drawText(QtCore.QRectF(self._w / 2 - 10, y, self._w / 2, ROW_H),
                                  QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignRight, name)
         if self.mode == layout.FULL and self.node.summary and detail > 0.45:
-            top = HEADER_H + 4 + max(len(self.node.plugs), len(self.node.sockets)) * ROW_H + 8
+            top = HEADER_H + 4 + max(len(plugs), len(sockets)) * ROW_H + 8
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))
             for index, line in enumerate(visible_summary(self.node)):
                 room = self._w - TEXT_LEFT() - 8
