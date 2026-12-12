@@ -37,6 +37,15 @@ class LayoutState:
         return LayoutState(dict(self.positions), dict(self.modes), self.default_mode,
                            [Group(group.name, list(group.members), group.collapsed) for group in self.groups], dict(self.sizes))
 
+    def rename(self, renames: dict[str, str]) -> None:
+        """Follows a template rename: the position, mode, size and group membership of a node move to its new name."""
+        for table in (self.positions, self.modes, self.sizes):
+            for old, new in renames.items():
+                if old in table:
+                    table[new] = table.pop(old)
+        for group in self.groups:
+            group.members = [renames.get(member, member) for member in group.members]
+
     def mode_of(self, node_id: str) -> str:
         return self.modes.get(node_id, self.default_mode)
 

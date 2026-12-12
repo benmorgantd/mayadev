@@ -1,0 +1,91 @@
+"""What each module type's `moduleArgs` take (RigModules `docs/modules.md`), so the editor can give each key the right field.
+
+This is a stopgap copied from the docs. RigModules' planned schema command will say it from the C++ module definitions, and this
+file goes away with it (the table and `spec_for` are the whole interface, so the inspector will not change). A key that is not
+in the table is not lost: the inspector shows it as JSON text.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+JOINT, JOINTS, BOOL, INT, FLOAT, CHOICE, VECTOR3, NAME, NAMES, JSON = (
+    "joint", "joints", "bool", "int", "float", "choice", "vector3", "name", "names", "json")
+
+
+@dataclasses.dataclass(frozen=True)
+class ArgSpec:
+    key: str
+    kind: str
+    required: bool = False
+    default: object = None          # what the module uses when the key is absent (shown as a hint)
+    minimum: float | None = None
+    maximum: float | None = None
+    choices: tuple[str, ...] = ()
+    min_count: int = 0              # JOINTS: the fewest and most selectors
+    max_count: int | None = None
+    tip: str = ""
+
+
+def _anchor_rotation(key: str, other: str, tip: str) -> ArgSpec:
+    return ArgSpec(key, CHOICE, default="full", choices=("full", other), tip=tip)
+
+
+_RIBBON = (
+    ArgSpec("joints", JOINTS, required=True, min_count=2, max_count=64, tip="The bind joints, root to tip."),
+    ArgSpec("controlCount", INT, default=3, minimum=2, maximum=8, tip="How many ik controls, the start and end included (1 to 6 interior controls when anchored)."),
+    ArgSpec("controlName", NAME, tip="The base of the control names, camelCase. Defaults to the first joint's usage."),
+    ArgSpec("startAimBlend", FLOAT, default=0.0, minimum=0, maximum=1, tip="1 aims the start down the ribbon on every build."),
+    ArgSpec("endAimBlend", FLOAT, default=0.0, minimum=0, maximum=1),
+    ArgSpec("fkStyle", BOOL, default=False, tip="Adds an fk chain under the ik controls."),
+    ArgSpec("fkControlCount", INT, default=None, minimum=2, maximum=8, tip="Needs fkStyle. Defaults to controlCount."),
+    ArgSpec("twistRamp", JSON, tip="[position, share] pairs: how much of the fk chain's roll each ik control takes. Needs fkStyle or anchorJoints."),
+    ArgSpec("anchorJoints", JOINTS, min_count=3, max_count=3, tip="The anchored form: the start, mid and end frames another module's sockets carry."),
+    _anchor_rotation("startAnchorRotation", "swing", "What the curve takes from the start anchor. Needs anchorJoints."),
+    _anchor_rotation("endAnchorRotation", "twist", "What the curve takes from the end anchor. Needs anchorJoints."),
+    ArgSpec("bendSoftness", FLOAT, default=1.0, minimum=0, maximum=1, tip="0 is a sharp corner, 1 the smooth curve. Needs anchorJoints."),
+)
+
+MODULE_ARGS: dict[str, tuple[ArgSpec, ...]] = {
+    "FkChain": (ArgSpec("joints", JOINTS, required=True, min_count=1, tip="Joint selectors in chain order, root first."),),
+    "FkHierarchy": (
+        ArgSpec("root", JOINT, required=True, tip="The top joint. Its control is the module's one child plug."),
+        ArgSpec("terminators", JOINTS, tip="Joints that end a branch. With none, the walk goes to every leaf."),
+    ),
+    "SingleJoint": (
+        ArgSpec("joint", JOINT, required=True, tip="The joint the last control drives."),
+        ArgSpec("leadControls", NAMES, tip="Names of the controls above the joint's own, top first, each in camelCase."),
+    ),
+    "Aim": (
+        ArgSpec("aim", JOINT, required=True, tip="The joint that aims."),
+        ArgSpec("target", JOINT, required=True, tip="Where the target control is placed."),
+        ArgSpec("up", JOINT, required=True, tip="Where the up control is placed."),
+    ),
+    "TwoBoneIk": (
+        ArgSpec("joints", JOINTS, required=True, min_count=3, max_count=3, tip="Root, mid and end."),
+        ArgSpec("controlName", NAME, tip="The base of the IK, pole, settings and IK start control names. An arm wants arm."),
+        ArgSpec("poleOffset", VECTOR3, tip="World-space offset of the pole control from the mid joint."),
+        ArgSpec("settingsOffset", VECTOR3, tip="World-space offset of the settings control from the end joint."),
+        ArgSpec("ikFkBlend", FLOAT, default=1.0, minimum=0, maximum=1, tip="0 is FK, 1 is IK. An arm usually wants 0."),
+        ArgSpec("ikOrientToWorld", BOOL, default=False, tip="Puts the IK handle on world axes."),
+        ArgSpec("ikAlignToPole", BOOL, default=False, tip="Needs ikOrientToWorld. For feet."),
+        ArgSpec("poleParentDefault", CHOICE, default="parent", choices=("parent", "ik"), tip="A leg usually wants ik."),
+    ),
+    "Ribbon": _RIBBON,
+    "ReverseFoot": (
+        ArgSpec("joints", JOINTS, required=True, min_count=3, max_count=3, tip="The ankle, the toe (the ball joint) and the toe tip."),
+        ArgSpec("ikFkDriver", NAME, required=True, tip="The module whose ikFkBlend the foot follows, by module name alone."),
+    ),
+}
+
+# Fields of the module entry itself, beside moduleArgs.
+SHAPE_DEFAULT = "Box"
+
+
+def spec_for(module_type: str) -> tuple[ArgSpec, ...]:
+    """The known moduleArgs of a module type; an unknown type has none, so every key shows as JSON."""
+    return MODULE_ARGS.get(module_type, ())
+
+
+def missing_required(module_type: str, args: dict) -> list[str]:
+    return [spec.key for spec in spec_for(module_type) if spec.required and spec.key not in args]

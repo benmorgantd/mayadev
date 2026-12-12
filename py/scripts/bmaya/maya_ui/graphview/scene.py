@@ -36,7 +36,11 @@ class GraphScene(QtWidgets.QGraphicsScene):
     def load(self, graph: rig_graph.Graph, state: layout.LayoutState | None) -> layout.LayoutState:
         """Shows a graph. With no state (or one that misses nodes) the missing positions come from `layout.auto_layout`. Returns
         the state in use."""
-        self.clear()
+        self.blockSignals(True)   # clearing deselects every item, and nothing should react to items that are being deleted
+        try:
+            self.clear()
+        finally:
+            self.blockSignals(False)
         self.graph = graph
         self.nodes, self.pill_for, self.edges, self.groups = {}, {}, [], {}
         state = state.copy() if state else layout.LayoutState()

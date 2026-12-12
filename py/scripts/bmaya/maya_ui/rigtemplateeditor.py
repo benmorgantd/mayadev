@@ -1,27 +1,30 @@
-"""The Rig Template Editor window, phase 1: a read-only graph of a rig template (RigModules `docs/templates.md`). A floating window,
-not a dockable one.
+"""The Rig Template Editor window (RigModules `docs/templates.md`). A floating window, not a dockable one.
 
 Top to bottom: the menu bar (File, Edit, Add, View, Validate, Help), the header (asset, rig, Use Active Rig, the module filter),
-the graph with its navigator in the bottom right corner, and the status line (modules, constraints, errors; the errors' list opens
-from the icon). Modules are nodes, parent structure is edges, a constraint or solver is a pill on its target module. The template is
-never written. What the editor keeps of its own (node positions, collapse modes, named groups) goes to `template.layout.json`
-beside the template through File > Save Layout, and every change to it is one step of the undo stack.
+the graph (about two thirds) beside the properties sidebar, the graph's navigator in its bottom right corner, and the status line
+(modules, constraints, errors; the errors' list opens from the icon). Modules are nodes, parent structure is edges, a constraint or
+solver is a pill on its target module.
 
-The Add menu lists what the editor will add; its entries stay disabled until editing arrives.
+Phase 2: the sidebar edits a module's name, side, mirror, shape, arguments and parents, and File > Save Template writes the template.
+Each edit is made on a copy of the template with a function of `core.rigtemplate.edit` and is one step of the undo stack. What the editor
+keeps of its own (node positions, collapse modes, named groups) goes to `template.layout.json` beside the template, in the same undo stack.
+
+The Add menu and Delete stay disabled until adding and removing arrive (phase 3).
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.prompts
+from bmaya.core.rigtemplate import edit, jsonfmt, layout
 from bmaya.core.rigtemplate import graph as rig_graph
-from bmaya.core.rigtemplate import layout
-from bmaya.maya_ui import filtercombo, helpmenu, host, theme, widgets
-from bmaya.maya_ui.graphview import minimap, scene as graph_scene, view as graph_view
+from bmaya.maya_ui import filtercombo, helpmenu, host, templateinspector, theme, widgets
+from bmaya.maya_ui.graphview import items as graph_items, minimap, scene as graph_scene, view as graph_view
 
 OBJECT_NAME = "bmayaRigTemplateEditor"
 DEFAULT_SIZE = (1400, 850)
@@ -50,6 +53,20 @@ class StateCommand(QtGui.QUndoCommand):
         self.scene.apply_state(self.old)
 
 
+class TemplateCommand(QtGui.QUndoCommand):
+    """One edit of the template, with the editor state that followed a rename. Undo and redo show the template as it was or became."""
+
+    def __init__(self, window: "RigTemplateEditorWindow", text: str, old: tuple[dict, layout.LayoutState, str], new: tuple[dict, layout.LayoutState, str]) -> None:
+        super().__init__(text)
+        self.window, self.old, self.new = window, old, new
+
+    def redo(self) -> None:
+        self.window.show_template(*self.new)
+
+    def undo(self) -> None:
+        self.window.show_template(*self.old)
+
+
 class RigTemplateEditorWindow(QtWidgets.QWidget):
     def __init__(self, source, parent: QtWidgets.QWidget | None = None, prompter: bmaya.core.prompts.Prompter | None = None) -> None:
         super().__init__(parent)
@@ -70,15 +87,28 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.navigator = minimap.MiniMap(self.view)
         self.scene.userChanged.connect(self._on_user_changed)
         self.scene.selectionChanged.connect(self._update_selection_label)
+        self.scene.selectionChanged.connect(self._on_selection)
         self.view.viewChanged.connect(self._update_zoom_label)
         self.undo_stack.cleanChanged.connect(lambda clean: self._update_title())
+        self.inspector = templateinspector.Inspector()
+        self.inspector.edited.connect(self.apply_edit)
+        self._newline = "\n"   # the file's own line ending, kept on save
+        self._keep_fields = False
+        self._showing = False   # while a template is being shown, selection changes are not the user's
 
         layout_ = QtWidgets.QVBoxLayout(self)
         layout_.setContentsMargins(6, 6, 6, 6)
         self.menu_bar = QtWidgets.QMenuBar()
         layout_.addWidget(self.menu_bar)
         layout_.addLayout(self._build_header())
-        layout_.addWidget(self.view, 1)
+        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        self.splitter.addWidget(self.view)
+        self.splitter.addWidget(self.inspector)
+        self.splitter.setStretchFactor(0, 2)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([DEFAULT_SIZE[0] * 2 // 3, DEFAULT_SIZE[0] // 3])
+        self.splitter.setChildrenCollapsible(False)
+        layout_.addWidget(self.splitter, 1)
         layout_.addLayout(self._build_status_row())
         self._build_menus()
         self.refresh_assets()
@@ -137,8 +167,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.save_layout_action = helpmenu.add_action(file_menu, "Save Layout", self.save_layout,
                                                       "Save node positions, collapse modes and groups beside the template (template.layout.json).")
         self.save_layout_action.setShortcut(QtGui.QKeySequence("Ctrl+S"))
-        for text in ("Save Template", "Save Template As..."):
-            helpmenu.add_action(file_menu, text, None, "Saving the template arrives with the editing phase.").setEnabled(False)
+        self.save_template_action = helpmenu.add_action(file_menu, "Save Template", self.save_template,
+                                                        "Write the template to its file, and the layout beside it. The first save of a hand-written file reformats it once.")
+        self.save_template_action.setShortcut(QtGui.QKeySequence("Ctrl+Shift+S"))
+        helpmenu.add_action(file_menu, "Save Template As...", self.save_template_as, "Write the template and its layout to another file.")
 
         edit_menu = helpmenu.add_menu(bar, "Edit")
         self.undo_action = self.undo_stack.createUndoAction(edit_menu, "Undo")
@@ -258,26 +290,57 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         """Shows the template at `path` with its saved layout (or an automatic one). False, with the reason on the status line, when the
         file cannot be read as a template."""
         try:
-            with open(path, encoding="utf-8") as stream:
-                template = json.load(stream)
+            with open(path, encoding="utf-8", newline="") as stream:
+                raw = stream.read()
+            template = json.loads(raw)
         except (OSError, ValueError) as error:
             self._say(f"Could not read {path}: {error}")
             return False
         if not isinstance(template, dict):
             self._say(f"{path} is not a rig template.")
             return False
+        self._newline = "\r\n" if "\r\n" in raw else "\n"
         state = self.scene.current_state() if keep_layout and self.path == path else layout.load_state(path)
         self.path, self.template = path, template
-        graph = rig_graph.build_graph(template)
-        self.scene.load(graph, state)
+        self._showing = True
+        try:
+            self.scene.load(rig_graph.build_graph(template), state)
+        finally:
+            self._showing = False
         self.undo_stack.clear()
         self.undo_stack.setClean()
         self.filter_edit.clear()
         self._say("")
         self._refresh_status()
+        self._show_selection()
         self.view.frame(False)
         self._frame_on_show = not self.isVisible()
         return True
+
+    def save_template(self, path: str = "") -> bool:
+        """Writes the template to `path` (default: the file it was loaded from), and the layout beside it, in `jsonfmt`'s format and the
+        file's own line ending."""
+        path = path or self.path
+        if not path or not self.template:
+            self._say("Load a template first.")
+            return False
+        try:
+            with open(path, "w", encoding="utf-8", newline="") as stream:
+                stream.write(jsonfmt.dumps(self.template).replace("\n", self._newline))
+        except OSError as error:
+            self._say(f"Could not write {path}: {error}")
+            return False
+        layout.save_state(path, self.scene.current_state())
+        self.path = path
+        self.undo_stack.setClean()
+        self._update_title()
+        self._say(f"Saved {os.path.basename(path)}")
+        return True
+
+    def save_template_as(self) -> None:
+        path = self.prompter().ask_file("Save Rig Template As", TEMPLATE_FILTER, True, os.path.dirname(self.path))
+        if path:
+            self.save_template(path)
 
     def save_layout(self) -> None:
         if not self.path:
@@ -286,6 +349,68 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         saved = layout.save_state(self.path, self.scene.current_state())
         self.undo_stack.setClean()
         self._say(f"Saved {os.path.basename(saved)}")
+
+    # ---- editing the template --------------------------------------------------------------
+
+    def apply_edit(self, text: str, apply) -> None:
+        """Makes an edit of the template with `apply(template)` on a copy, as one undo step. An edit that cannot be made says why on the
+        status line and leaves the template as it is."""
+        if not self.template:
+            return
+        new = copy.deepcopy(self.template)
+        try:
+            apply(new)
+        except edit.EditError as error:
+            self._say(str(error))
+            self._show_selection()   # puts the fields back to what the template says
+            return
+        if new == self.template:
+            return
+        state = self.scene.current_state()
+        renames = edit.name_changes(self.template, new)
+        new_state = state.copy()
+        new_state.rename(renames)
+        shown = self.inspector.shown_id
+        self._keep_fields = True   # the user typed this: the fields already say it
+        try:
+            self.undo_stack.push(TemplateCommand(self, text, (self.template, state, shown), (new, new_state, renames.get(shown, shown))))
+        finally:
+            self._keep_fields = False
+
+    def show_template(self, template: dict, state: layout.LayoutState, select: str) -> None:
+        """Shows `template` with `state`, selecting `select` (a node id, or "" for the rig). The fields of the page already shown are
+        kept while the same node stays selected, so an edit never takes the focus from the field being typed in."""
+        self.template = template
+        self._showing = True
+        try:
+            self.scene.load(rig_graph.build_graph(template), state)
+            item = self.scene.nodes.get(select)
+            if item is not None:
+                item.setSelected(True)
+        finally:
+            self._showing = False
+        self._refresh_status()
+        node = self.scene.graph.nodes.get(select)
+        if self._keep_fields and node is not None and node.id == self.inspector.shown_id:
+            self.inspector.update_problems(node)
+        else:
+            self._show_selection()
+
+    def _on_selection(self) -> None:
+        if not self._showing:
+            self._show_selection()
+
+    def _show_selection(self) -> None:
+        ids = [node_id for node_id in self.scene.selected_node_ids() if node_id in self.scene.graph.nodes]
+        pills = [item.node.id for item in self.scene.selectedItems() if isinstance(item, graph_items.PillItem)]
+        chosen = ids[0] if len(ids) == 1 and not pills else (pills[0] if len(pills) == 1 and not ids else "")
+        node = self.scene.graph.nodes.get(chosen)
+        if node is None or node.kind == rig_graph.LAYOUT:
+            self.inspector.show_rig(self.template)
+        elif node.kind == rig_graph.MODULE:
+            self.inspector.show_module(self.template, node)
+        else:
+            self.inspector.show_other(node)
 
     # ---- editing the editor's own state ----------------------------------------------------
 

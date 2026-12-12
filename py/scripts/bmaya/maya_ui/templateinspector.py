@@ -1,0 +1,272 @@
+"""The Rig Template Editor's properties sidebar: the rig's fields when nothing is selected, a module's when one is. It holds no
+template. It is shown a template entry and says what the user changed by emitting `edited(text, apply)`, where `apply(template)`
+makes the change with a function of `bmaya.core.rigtemplate.edit`. The window applies it to a copy, so each edit is one undo step.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+
+from PySide6 import QtCore, QtWidgets
+
+from bmaya.core.rigtemplate import args as module_args
+from bmaya.core.rigtemplate import edit, graph as rig_graph
+from bmaya.maya_ui import templatefields, theme, widgets
+
+RIG_FIELDS = (("rigName", "Rig name", "The rig's name."), ("rigTemplateName", "Template name", "The template's own name."),
+              ("rigAuthor", "Author", "Who wrote the template."))
+PARENT_TITLES = {"parentStructure": "DAG parents", "matrixParentStructure": "Matrix parents"}
+PARENT_TIPS = {"parentStructure": "A child plug's control is parented under the socket in the DAG.",
+               "matrixParentStructure": "A child plug takes its matrix from the socket without being parented under it."}
+
+
+class Inspector(QtWidgets.QScrollArea):
+    edited = QtCore.Signal(str, object)   # text for the undo stack, apply(template)
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.setObjectName("transparentScroll")   # theme.py paints these transparent, so the page keeps the window's colour
+        self.viewport().setObjectName("transparentScrollViewport")
+        self.shown_id = ""
+        self._fields: dict[str, QtWidgets.QWidget] = {}
+        self._problems_box: QtWidgets.QVBoxLayout | None = None
+        self.show_nothing()
+
+    # ---- what is shown ---------------------------------------------------------------------
+
+    def show_rig(self, template: dict) -> None:
+        page, form = self._new_page("Rig")
+        for key, label, tip in RIG_FIELDS:
+            field = templatefields.NameEdit()
+            field.set_value(template.get(key, ""))
+            field.setToolTip(tip)
+            field.changed.connect(lambda value, key=key: self._emit(f"Set {key}", functools.partial(edit.set_rig_field, key=key, value=value)))
+            form.addRow(label, field)
+        self.shown_id = ""
+
+    def show_nothing(self) -> None:
+        self._new_page("Rig")
+        self.shown_id = ""
+
+    def show_module(self, template: dict, node: rig_graph.Node) -> None:
+        try:
+            entry = edit.find_module(template, node.id)
+        except edit.EditError:
+            self.show_other(node)
+            return
+        page, form = self._new_page(f"{node.type} module")
+        layout = page.layout()
+        name = templatefields.NameEdit()
+        name.set_value(node.id)
+        name.setToolTip("The module's name: <camelCaseName>_##_<L|R|M>_MOD. Renaming rewrites every reference to it.")
+        name.changed.connect(lambda value, old=node.id: self._rename(old, value))
+        form.addRow("Name", name)
+        type_label = QtWidgets.QLabel(node.type)
+        type_label.setToolTip("A module's type is fixed. Remove the module and add another to change it.")
+        form.addRow("Type", type_label)
+        side = templatefields.SideRadio()
+        side.set_value(str(entry.get("side", "Center")))
+        side.changed.connect(lambda value, old=node.id: self._emit(f"Set side of {old}", functools.partial(edit.set_side, module=old, side=value)))
+        form.addRow("Side", side)
+        mirror = QtWidgets.QCheckBox("Mirror to the other side")
+        mirror.setChecked(bool(entry.get("mirror", False)))
+        mirror.setEnabled(str(entry.get("side", "Center")) in ("Left", "Right"))
+        mirror.setToolTip("Builds the other side's copy of this module. Only a Left or Right module can mirror.")
+        mirror.toggled.connect(lambda checked, old=node.id: self._emit(f"Set mirror of {old}", functools.partial(
+            edit.set_field, module=old, key="mirror", value=True if checked else None)))
+        form.addRow("", mirror)
+        shape = templatefields.NameEdit(module_args.SHAPE_DEFAULT)
+        shape.set_value(entry.get("shapeType", ""))
+        shape.setToolTip("The control shape of the module's controls. Empty uses Box.")
+        shape.changed.connect(lambda value, old=node.id: self._emit(f"Set shape of {old}", functools.partial(
+            edit.set_field, module=old, key="shapeType", value=value or None)))
+        form.addRow("Shape", shape)
+
+        arguments = widgets.CollapsibleSection("Arguments")
+        args_form = QtWidgets.QFormLayout()
+        args_form.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop)
+        arguments.content_layout.addLayout(args_form)
+        layout.addWidget(arguments)
+        args = entry.get("moduleArgs") or {}
+        known = module_args.spec_for(node.type)
+        for spec in known:
+            args_form.addRow(self._label(spec), self._arg_widget(node.id, spec, args.get(spec.key)))
+        for key in args:
+            if key not in {spec.key for spec in known}:
+                args_form.addRow(key, self._arg_widget(node.id, module_args.ArgSpec(key, module_args.JSON, tip="Not in the editor's table: edited as JSON."), args[key]))
+
+        for structure in edit.PARENT_KEYS:
+            layout.addWidget(self._parents_section(node.id, structure, entry.get(structure) or {}))
+        layout.addStretch(1)
+        self._problems_box = QtWidgets.QVBoxLayout()
+        layout.insertLayout(1, self._problems_box)
+        self.update_problems(node)
+        self.shown_id = node.id
+
+    def show_other(self, node: rig_graph.Node) -> None:
+        """A constraint, solver, collision or remap: shown read only until their forms arrive."""
+        page, form = self._new_page(f"{node.type} {node.kind}")
+        form.addRow("Name", QtWidgets.QLabel(node.id))
+        if node.targets:
+            form.addRow("Targets", QtWidgets.QLabel("\n".join(node.targets)))
+        if node.drivers:
+            form.addRow("Drivers", QtWidgets.QLabel("\n".join(driver.ref for driver in node.drivers)))
+        for line in node.summary:
+            form.addRow("", QtWidgets.QLabel(line))
+        note = QtWidgets.QLabel("Read only: editing this kind arrives with its form.")
+        note.setProperty("muted", True)
+        page.layout().addWidget(note)
+        page.layout().addStretch(1)
+        self._problems_box = QtWidgets.QVBoxLayout()
+        page.layout().insertLayout(1, self._problems_box)
+        self.update_problems(node)
+        self.shown_id = node.id
+
+    def update_problems(self, node: rig_graph.Node) -> None:
+        """Shows what is wrong with the node, without rebuilding the fields the user may be typing in."""
+        box = self._problems_box
+        if box is None:
+            return
+        while box.count():
+            item = box.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for message in node.errors:
+            label = QtWidgets.QLabel(message)
+            label.setWordWrap(True)
+            label.setProperty("error", True)
+            box.addWidget(label)
+
+    # ---- building the page -----------------------------------------------------------------
+
+    def _new_page(self, title: str) -> tuple[QtWidgets.QWidget, QtWidgets.QFormLayout]:
+        page = QtWidgets.QWidget()
+        page.setObjectName("transparentScrollContents")
+        outer = QtWidgets.QVBoxLayout(page)
+        outer.setContentsMargins(8, 8, 8, 8)
+        heading = QtWidgets.QLabel(title)
+        font = heading.font()
+        font.setBold(True)
+        heading.setFont(font)
+        outer.addWidget(heading)
+        form = QtWidgets.QFormLayout()
+        form.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop)
+        outer.addLayout(form)
+        old = self.takeWidget()   # not replaced in place: this may run inside a signal of one of the old page's own fields
+        if old is not None:
+            old.hide()
+            old.deleteLater()
+        self.setWidget(page)
+        self._problems_box = None
+        return page, form
+
+    def _label(self, spec: module_args.ArgSpec) -> QtWidgets.QLabel:
+        label = QtWidgets.QLabel(spec.key + (" *" if spec.required else ""))
+        label.setToolTip(spec.tip + ("\nRequired." if spec.required else ""))
+        return label
+
+    def _emit(self, text: str, apply) -> None:
+        self.edited.emit(text, apply)
+
+    def _set_arg(self, module: str, key: str, value: object) -> None:
+        self._emit(f"Set {key} of {module}", functools.partial(edit.set_arg, module=module, key=key, value=value))
+
+    def _arg_widget(self, module: str, spec: module_args.ArgSpec, value: object) -> QtWidgets.QWidget:
+        kind = spec.kind
+        change = functools.partial(self._set_arg, module, spec.key)
+        field: QtWidgets.QWidget
+        if kind == module_args.JOINTS:
+            field = templatefields.JointList(minimum=spec.min_count if spec.required else 0, maximum=spec.max_count)
+            field.set_value(value if isinstance(value, list) else [])
+            field.changed.connect(lambda selectors: change([selector for selector in selectors if selector[1]] or None))
+        elif kind == module_args.JOINT:
+            field = templatefields.JointSelector()
+            field.set_value(value if isinstance(value, list) else [])
+            field.changed.connect(lambda selector: change(selector if selector[1] else None))
+        elif kind == module_args.BOOL:
+            field = QtWidgets.QCheckBox()
+            field.setChecked(bool(value if value is not None else spec.default))
+            field.toggled.connect(lambda checked: change(None if checked == bool(spec.default) else checked))
+        elif kind in (module_args.INT, module_args.FLOAT):
+            field = templatefields.NumberField(spec.minimum if spec.minimum is not None else -1e6, spec.maximum if spec.maximum is not None else 1e6,
+                                               default=spec.default if spec.default is not None else (spec.minimum or 0), integer=kind == module_args.INT)
+            field.set_value(value)
+            field.changed.connect(change)
+        elif kind == module_args.CHOICE:
+            field = QtWidgets.QComboBox()
+            field.addItems(spec.choices)
+            field.setCurrentText(str(value if value is not None else spec.default))
+            field.activated.connect(lambda _index, combo=field: change(None if combo.currentText() == spec.default else combo.currentText()))
+        elif kind == module_args.VECTOR3:
+            field = templatefields.VectorField()
+            field.set_value(value)
+            field.changed.connect(change)
+        elif kind == module_args.NAMES:
+            field = templatefields.NameList()
+            field.set_value(value if isinstance(value, list) else [])
+            field.changed.connect(lambda names: change([name for name in names if name] or None))
+        elif kind == module_args.NAME:
+            field = templatefields.NameEdit()
+            field.set_value(value if isinstance(value, str) else "")
+            field.changed.connect(lambda text: change(text or None))
+        else:
+            field = self._json_field(value, change)
+        field.setToolTip(spec.tip)
+        self._fields[spec.key] = field
+        return templatefields.padded(field) if kind in (module_args.NAME, module_args.CHOICE, module_args.JSON, module_args.JOINT) else field
+
+    def _json_field(self, value: object, change) -> QtWidgets.QLineEdit:
+        field = QtWidgets.QLineEdit("" if value is None else json.dumps(value))
+        field.setPlaceholderText("JSON")
+
+        def finished() -> None:
+            text = field.text().strip()
+            try:
+                parsed = json.loads(text) if text else None
+            except ValueError:
+                theme.set_flag(field, "error", True)
+                field.setToolTip("This is not valid JSON, so it was not applied.")
+                return
+            theme.set_flag(field, "error", False)
+            change(parsed)
+        field.editingFinished.connect(finished)
+        return field
+
+    def _parents_section(self, module: str, structure: str, parents: dict) -> QtWidgets.QWidget:
+        section = widgets.CollapsibleSection(PARENT_TITLES[structure])
+        section.setToolTip(PARENT_TIPS[structure])
+        grid = QtWidgets.QFormLayout()
+        section.content_layout.addLayout(grid)
+        for plug, ref in parents.items():
+            row = QtWidgets.QHBoxLayout()
+            field = templatefields.NameEdit("module.socket")
+            field.set_value(ref if isinstance(ref, str) else json.dumps(ref))
+            field.changed.connect(lambda value, plug=plug: self._emit(f"Set parent of {module}.{plug}", functools.partial(
+                edit.set_parent, module=module, structure=structure, plug=plug, ref=value or None)))
+            remove = templatefields.icon_button("close", "Remove this parent. The plug then attaches to layout_00_M_MOD.end.")
+            remove.clicked.connect(lambda _checked=False, plug=plug: self._emit(f"Remove parent of {module}.{plug}", functools.partial(
+                edit.set_parent, module=module, structure=structure, plug=plug, ref=None)))
+            row.addWidget(field, 1)
+            row.addWidget(remove)
+            grid.addRow(plug, row)
+        add_row = QtWidgets.QHBoxLayout()
+        plug_edit, ref_edit = templatefields.NameEdit("plug"), templatefields.NameEdit("module.socket")
+        add = templatefields.icon_button("plus", "Add this parent.")
+
+        def add_clicked() -> None:
+            if plug_edit.value() and ref_edit.value():
+                self._emit(f"Add parent of {module}.{plug_edit.value()}", functools.partial(
+                    edit.set_parent, module=module, structure=structure, plug=plug_edit.value(), ref=ref_edit.value()))
+        add.clicked.connect(add_clicked)
+        add_row.addWidget(plug_edit, 1)
+        add_row.addWidget(ref_edit, 2)
+        add_row.addWidget(add)
+        grid.addRow(add_row)
+        return section
+
+    def _rename(self, old: str, new: str) -> None:
+        if new and new != old:
+            self._emit(f"Rename {old}", functools.partial(edit.rename_module, old=old, new=new))

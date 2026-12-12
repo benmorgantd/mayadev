@@ -270,6 +270,11 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox
     min-height: 18px;
 }
 
+QSpinBox[unset="true"], QDoubleSpinBox[unset="true"]
+{
+    color: $text_muted;
+}
+
 QLineEdit:hover, QPlainTextEdit:hover, QTextEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover
 {
     border-color: $border_strong;
@@ -710,6 +715,7 @@ _ICONS = {
     "dot": ("accent_text", _dot),
     "plus": ("text", _strokes(((8, 3), (8, 13)), ((3, 8), (13, 8)))),
     "minus": ("text", _polyline((3, 8), (13, 8))),
+    "close": ("text", _strokes(((4, 4), (12, 12)), ((12, 4), (4, 12)))),
     # two triangles facing each other across the centre line
     "mirror": ("text", _strokes(((8, 2), (8, 14)), ((6, 4.5), (6, 11.5), (2, 8), (6, 4.5)),
                                 ((10, 4.5), (10, 11.5), (14, 8), (10, 4.5)))),
@@ -768,7 +774,7 @@ def icon_folder(palette: Palette = DARK) -> pathlib.Path:
 def icon(name: str, palette: Palette = DARK) -> QtGui.QIcon:
     """A theme icon for widgets that set one in code (button.setIcon(theme.icon("key"))). The names are the keys of
     _ICONS: chevron_down, chevron_right, chevron_up, check, dot (the last two are white, for the accent colour), and,
-    in the text colour, plus, minus, mirror, rotate, scale, translate, key, pose, module, save, load, eye, target, pencil and folder,
+    in the text colour, plus, minus, close, mirror, rotate, scale, translate, key, pose, module, save, load, eye, target, pencil and folder,
     and two coloured ones for a note: info (the accent, a circle with an i) and warning (a triangle with an exclamation mark)."""
     return QtGui.QIcon(str(icon_folder(palette) / f"{name}.png"))
 
