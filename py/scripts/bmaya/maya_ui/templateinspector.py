@@ -12,7 +12,7 @@ from PySide6 import QtCore, QtWidgets
 
 from bmaya.core.rigtemplate import args as module_args
 from bmaya.core.rigtemplate import edit, graph as rig_graph
-from bmaya.maya_ui import templatefields, theme, widgets
+from bmaya.maya_ui import filtercombo, templatefields, theme, widgets
 
 RIG_FIELDS = (("rigName", "Rig name", "The rig's name."), ("rigTemplateName", "Template name", "The template's own name."),
               ("rigAuthor", "Author", "Who wrote the template."))
@@ -74,7 +74,7 @@ class Inspector(QtWidgets.QScrollArea):
         try:
             entry = edit.find_module(template, node.id)
         except edit.EditError:
-            self.show_other(node)
+            self.show_entry(template, node)
             return
         page, form = self._new_page(f"{node.type} module")
         layout = page.layout()
@@ -127,6 +127,79 @@ class Inspector(QtWidgets.QScrollArea):
         self.update_problems(node)
         page.settle()
         self.shown_id = node.id
+
+    def show_entry(self, template: dict, node: rig_graph.Node) -> None:
+        """A constraint, solver, collision or remap: the form of its kind, or the read only page for a kind that has none yet."""
+        if node.kind == rig_graph.CONSTRAINT:
+            self.show_constraint(template, node)
+        else:
+            self.show_other(node)
+
+    def show_constraint(self, template: dict, node: rig_graph.Node) -> None:
+        try:
+            entry = edit.find_entry(template, "constraints", node.id)
+        except edit.EditError:
+            self.show_other(node)
+            return
+        name_of = node.id
+        page, form = self._new_page(f"{node.type} constraint")
+        layout = page.layout()
+        plug_refs, socket_refs = rig_graph.ref_choices(template)
+        name = templatefields.NameEdit()
+        name.set_value(node.id)
+        name.setToolTip("The constraint's name: <camelCaseName>_##_<L|R|M>_CON. Unique among constraints, solvers, collisions and remaps.")
+        name.changed.connect(lambda value: self._rename_entry("constraints", name_of, value))
+        form.addRow("Name", name)
+
+        kind = QtWidgets.QComboBox()
+        kind.addItems(rig_graph.CONSTRAINT_TYPES)
+        kind.setCurrentText(str(entry.get("type") or rig_graph.CONSTRAINT_TYPES[0]))
+        kind.setToolTip("What the active driver gives the control: Parent all of it, Orient its rotation, Point its position, Swing its swing "
+                        "without the twist, Twist only its twist about the control's X.")
+        kind.activated.connect(lambda _index: self._emit(f"Set type of {name_of}", functools.partial(
+            edit.set_entry_field, key="constraints", name=name_of, field="type",
+            value=None if kind.currentText() == rig_graph.CONSTRAINT_TYPES[0] else kind.currentText())))
+        form.addRow("Type", kind)
+
+        target = filtercombo.FilterCombo(plug_refs)
+        target.set_value(str(entry.get("target") or ""))
+        target.lineEdit().setPlaceholderText("module.childPlug")
+        target.setToolTip("The child plug whose control gets the spaces. A plug takes one constraint, and the plug needs a control.")
+        target.committed.connect(lambda value: self._emit(f"Set target of {name_of}", functools.partial(edit.set_constraint_target, name=name_of, target=value)))
+        target.lineEdit().editingFinished.connect(lambda: self._emit(f"Set target of {name_of}", functools.partial(
+            edit.set_constraint_target, name=name_of, target=target.value())))
+        form.addRow("Target", target)
+        control = templatefields.JointSelector()
+        control.set_value(entry.get("targetControl") or [])
+        control.setToolTip("Instead of a plug: a control that has no child plug, such as an FkChain control after the first. Setting one clears the other.")
+        control.changed.connect(lambda value: self._emit(f"Set target control of {name_of}", functools.partial(
+            edit.set_constraint_target, name=name_of, target=value)))
+        form.addRow("Target control", control)
+        mirror = QtWidgets.QCheckBox("Mirror to the other side")
+        mirror.setChecked(bool(entry.get("mirror", False)))
+        mirror.setToolTip("Builds the same constraint on the other side. The target must be on a Left or Right module.")
+        mirror.toggled.connect(lambda checked: self._emit(f"Set mirror of {name_of}", functools.partial(
+            edit.set_entry_field, key="constraints", name=name_of, field="mirror", value=True if checked else None)))
+        form.addRow("", mirror)
+
+        drivers = widgets.CollapsibleSection("Drivers")
+        driver_list = templatefields.DriverList(socket_refs)
+        driver_list.set_value(entry.get("drivers") or [])
+        driver_list.changed.connect(lambda rows: self._emit(f"Set drivers of {name_of}", functools.partial(
+            edit.set_constraint_drivers, name=name_of, drivers=rows)))
+        drivers.content_layout.addWidget(driver_list)
+        drivers.setToolTip("The spaces the control can follow. With one driver its weight is rig data; with several, each is a keyable space_<label> channel.")
+        layout.addWidget(drivers)
+        layout.addStretch(1)
+        self._problems_box = QtWidgets.QVBoxLayout()
+        layout.insertLayout(1, self._problems_box)
+        self.update_problems(node)
+        page.settle()
+        self.shown_id = node.id
+
+    def _rename_entry(self, key: str, old: str, new: str) -> None:
+        if new and new != old:
+            self._emit(f"Rename {old}", functools.partial(edit.rename_entry, key=key, old=old, new=new))
 
     def show_other(self, node: rig_graph.Node) -> None:
         """A constraint, solver, collision or remap: shown read only until their forms arrive."""

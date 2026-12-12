@@ -475,7 +475,10 @@ class EditorTest(unittest.TestCase):
         self.assertEqual([a.text() for a in modules.actions()],
                          ["FkChain", "FkHierarchy", "SingleJoint", "Aim", "TwoBoneIk", "Ribbon", "ReverseFoot"])
         self.assertTrue(all(a.isEnabled() for a in modules.actions()))
-        for title in ("Constraints", "Solvers", "Collisions", "Remaps"):   # these wait for their forms
+        constraints = next(a for a in add.actions() if a.text() == "Constraints").menu()
+        self.assertEqual([a.text() for a in constraints.actions()], ["Parent", "Orient", "Point", "Swing", "Twist"])
+        self.assertTrue(all(a.isEnabled() for a in constraints.actions()))
+        for title in ("Solvers", "Collisions", "Remaps"):   # these wait for their forms
             self.assertFalse(any(a.isEnabled() for a in next(a for a in add.actions() if a.text() == title).menu().actions()))
 
 

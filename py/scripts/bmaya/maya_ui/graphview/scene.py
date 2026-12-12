@@ -50,7 +50,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
         self.nodes, self.pill_for, self.edges, self.groups = {}, {}, [], {}
         state = state.copy() if state else layout.LayoutState()
         for node in graph.placed_nodes():
-            pills = graph.pills_for(node.id) if node.kind == rig_graph.MODULE else []
+            pills = graph.pills_for(node.id) if node.kind in (rig_graph.MODULE, rig_graph.LAYOUT) else []
             item = items.NodeItem(node, state.mode_of(node.id), pills, state.sizes.get(node.id))
             self.addItem(item)
             self.nodes[node.id] = item

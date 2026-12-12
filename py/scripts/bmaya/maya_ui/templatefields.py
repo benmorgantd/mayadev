@@ -6,14 +6,17 @@ SideRadio       a side: Left, Center or Right.
 JointSelector   one joint selector, `[side, usage]` (`["Left", "upperArm"]`).
 JointList       a vertical list of joint selectors, each with an X, and an Add button. NameList is the same for plain names.
 VectorField     [x, y, z], optional.
+DriverRow       one constraint driver: a chooser, a label and a weight. DriverList is a list of them.
 NumberField     a number with a range. An optional one has a reset button: unset, it shows its default and is left out of the template.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from bmaya.maya_ui import theme
+from bmaya.maya_ui import filtercombo, theme
 
 SIDES = ("Left", "Center", "Right")
 ICON_BUTTON = 22
@@ -227,6 +230,50 @@ class NameList(ListField):
         super().__init__(lambda: NameEdit(placeholder), "Add", "Add a name to the end of the list.", "Remove this name.", parent)
 
 
+class DriverRow(QtWidgets.QWidget):
+    """One driver of a constraint: its `module.name` (a chooser that also takes typed text), a label and a weight. `value` is the
+    `{"driver", "label", "weight"}` row; an empty label and an unset weight are left out of the template by the edit."""
+
+    changed = QtCore.Signal(object)
+
+    def __init__(self, choices: Iterable[str] = (), parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        column = QtWidgets.QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(2)
+        self.ref = filtercombo.FilterCombo(choices)
+        self.ref.lineEdit().setPlaceholderText("module.socket or module.control")
+        self.ref.setToolTip("The space the control can follow: a socket (`spine_00_M_MOD.end`) or a control of any module.")
+        self.label = NameEdit("label")
+        self.label.setToolTip("The driver's name, and its weight channel `space_<label>`. Defaults to the driver.")
+        self.weight = NumberField(0.0, 1.0, default=0.0, unset_tip="Not in the template: the first driver starts at 1 and the others at 0.")
+        low = QtWidgets.QHBoxLayout()
+        low.setSpacing(2)
+        low.addWidget(self.label, 1)
+        low.addWidget(self.weight, 1)
+        column.addWidget(self.ref)
+        column.addLayout(low)
+        fixed_height(self.ref)
+        self.ref.committed.connect(lambda _text: self.changed.emit(self.value()))
+        self.ref.lineEdit().editingFinished.connect(lambda: self.changed.emit(self.value()))
+        self.label.changed.connect(lambda _text: self.changed.emit(self.value()))
+        self.weight.changed.connect(lambda _number: self.changed.emit(self.value()))
+
+    def value(self) -> dict:
+        return {"driver": self.ref.value(), "label": self.label.value(), "weight": self.weight.value()}
+
+    def set_value(self, row: object) -> None:
+        data = {"driver": row} if isinstance(row, str) else (row if isinstance(row, dict) else {})
+        self.ref.set_value(str(data.get("driver", "")))
+        self.label.set_value(str(data.get("label", "")))
+        self.weight.set_value(data.get("weight"))
+
+
+class DriverList(ListField):
+    def __init__(self, choices: Iterable[str] = (), parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(lambda: DriverRow(choices), "Add Driver", "Add a driver to the end of the list.", "Remove this driver.", parent)
+
+
 class VectorField(QtWidgets.QWidget):
     """[x, y, z], optional: unset it is left out of the template."""
 
@@ -289,9 +336,9 @@ class NumberField(QtWidgets.QWidget):
     changed = QtCore.Signal(object)
 
     def __init__(self, minimum: float, maximum: float, default: float | None = None, integer: bool = False, step: float = 0.1,
-                 parent: QtWidgets.QWidget | None = None) -> None:
+                 parent: QtWidgets.QWidget | None = None, unset_tip: str = "") -> None:
         super().__init__(parent)
-        self.default, self.integer = default, integer
+        self.default, self.integer, self.unset_tip = default, integer, unset_tip
         row = QtWidgets.QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(2)
@@ -345,4 +392,4 @@ class NumberField(QtWidgets.QWidget):
     def _refresh(self) -> None:
         theme.set_flag(self.spin, "unset", not self._set)
         self.reset_button.setVisible(self._set and self.default is not None)
-        self.spin.setToolTip("" if self._set else f"Not in the template: the module uses {self.default}.")
+        self.spin.setToolTip("" if self._set else (self.unset_tip or f"Not in the template: the module uses {self.default}."))

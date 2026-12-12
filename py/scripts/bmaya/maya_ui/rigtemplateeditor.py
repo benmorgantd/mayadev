@@ -9,7 +9,7 @@ Phase 2: the sidebar edits a module's name, side, mirror, shape, arguments and p
 Each edit is made on a copy of the template with a function of `core.rigtemplate.edit` and is one step of the undo stack. What the editor
 keeps of its own (node positions, collapse modes, named groups) goes to `template.layout.json` beside the template, in the same undo stack.
 
-The Add menu and Delete stay disabled until adding and removing arrive (phase 3).
+The Add menu's Solvers, Collisions and Remaps entries stay disabled until their forms arrive (phase 4).
 """
 
 from __future__ import annotations
@@ -203,6 +203,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                 if title == "Modules":
                     helpmenu.add_action(sub, name, lambda module_type=name: self.add_module(module_type),
                                         f"Add an empty {name} module at the centre of the view. Its type cannot change afterwards.")
+                elif title == "Constraints":
+                    helpmenu.add_action(sub, name, lambda constraint_type=name: self.add_constraint(constraint_type),
+                                        f"Add a {name} constraint with no target. Pick its target and drivers in the sidebar; until then it sits on the layout.")
                 else:
                     helpmenu.add_action(sub, name, None, EDITING_LATER).setEnabled(False)
 
@@ -396,6 +399,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.apply_edit(f"Add {module_type}", functools.partial(edit.add_module, module_type=module_type), selection=RESULT, place=True)
         self._say(f"Added a {module_type} module. Set its side and arguments in the sidebar, then connect its plugs.")
 
+    def add_constraint(self, constraint_type: str) -> None:
+        self.apply_edit(f"Add {constraint_type} constraint", functools.partial(edit.add_constraint, constraint_type=constraint_type), selection=RESULT)
+        self._say(f"Added a {constraint_type} constraint. It sits on the layout until you pick its target in the sidebar.")
+
     def delete_selected(self) -> None:
         """Removes the selected modules (with every constraint, driver and parent that names them), constraints, solvers, collisions and
         remaps, and disconnects the selected edges. What a module takes with it is listed for the user to confirm."""
@@ -455,7 +462,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._showing = True
         try:
             self.scene.load(rig_graph.build_graph(template), state)
-            item = self.scene.nodes.get(select)
+            item = self.scene.nodes.get(select) or self.scene.pill_for.get(select)
             if item is not None:
                 item.setSelected(True)
         finally:
@@ -481,7 +488,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         elif node.kind == rig_graph.MODULE:
             self.inspector.show_module(self.template, node)
         else:
-            self.inspector.show_other(node)
+            self.inspector.show_entry(self.template, node)
 
     # ---- editing the editor's own state ----------------------------------------------------
 

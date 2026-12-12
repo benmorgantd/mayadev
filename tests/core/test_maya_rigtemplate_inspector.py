@@ -107,11 +107,11 @@ class InspectorTest(unittest.TestCase):
         texts = [w.text() for w in fields(self.window.inspector, QtWidgets.QLabel)]
         self.assertTrue(any("no module 'nowhere_00_M_MOD'" in text for text in texts), texts)
 
-    def test_a_constraint_is_shown_read_only(self):
+    def test_a_constraint_shows_its_own_form(self):
         self.scene.clearSelection()
         self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
         self.assertEqual(self.window.inspector.shown_id, "shoulderSpace_00_L_CON")
-        self.assertEqual(fields(self.window.inspector, QtWidgets.QLineEdit), [])
+        self.assertIn("shoulderSpace_00_L_CON", [edit.text() for edit in fields(self.window.inspector, QtWidgets.QLineEdit)])
 
     def test_a_short_window_scrolls_the_page_and_never_squeezes_the_fields(self):
         from bmaya.maya_ui import templatefields

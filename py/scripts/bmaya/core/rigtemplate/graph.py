@@ -104,8 +104,13 @@ class Graph:
         return self.of_kind(LAYOUT, MODULE, COLLISION, REMAP)
 
     def pills_for(self, module_id: str) -> list[Node]:
-        """The constraints and solvers that sit on a plug of this module, in template order."""
-        pills = [node for node in self.of_kind(CONSTRAINT, SOLVER) if any(split_ref(t)[0] == module_id for t in node.targets)]
+        """The constraints and solvers that sit on a plug of this module, in template order. The layout node also carries the ones whose
+        targets name no module (a new constraint before it has a target, or a mistyped one), so that none is ever out of sight."""
+        if module_id == LAYOUT_ID:
+            pills = [node for node in self.of_kind(CONSTRAINT, SOLVER)
+                     if not any(self.nodes.get(split_ref(t)[0]) is not None and self.nodes[split_ref(t)[0]].kind == MODULE for t in node.targets)]
+        else:
+            pills = [node for node in self.of_kind(CONSTRAINT, SOLVER) if any(split_ref(t)[0] == module_id for t in node.targets)]
         return sorted(pills, key=lambda node: node.index)
 
     def problem_count(self) -> int:
@@ -123,6 +128,20 @@ def split_ref(ref: str) -> tuple[str, str]:
     """`module.socket` -> (module, socket). A ref with no dot gives (ref, "")."""
     module, _dot, socket = ref.partition(".")
     return module, socket
+
+
+def ref_choices(template: dict) -> tuple[list[str], list[str]]:
+    """(`module.plug` of every child plug that has a control, `module.socket` of every socket) over the template's modules and the layout,
+    for the choosers of a constraint's target and drivers. The plugs and sockets come from the stopgap table (`args.all_ports`)."""
+    plugs: list[str] = []
+    sockets: list[str] = [f"{LAYOUT_ID}.end"]
+    for entry in template.get("rigModules", []) or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        module_plugs, module_sockets = module_args.all_ports(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {})
+        plugs += [f"{entry['name']}.{plug}" for plug in module_plugs if not is_controlless(entry, plug)]
+        sockets += [f"{entry['name']}.{socket}" for socket in module_sockets]
+    return plugs, sockets
 
 
 def summarize_args(args: dict) -> list[str]:
@@ -272,6 +291,8 @@ def _add_pill(graph: Graph, mirrored: dict[str, str], entry: object, kind: str, 
     for target in targets:
         if kind == CONSTRAINT and split_ref(target) in seen:
             _problem(graph, name, f"Another constraint already targets {target}.")
+    if kind == CONSTRAINT:
+        _check_constraint(graph, node, entry)
     for driver in node.drivers:
         source, socket, via_mirror, external = _resolve(graph, mirrored, driver.ref)
         if external:
@@ -282,6 +303,22 @@ def _add_pill(graph: Graph, mirrored: dict[str, str], entry: object, kind: str, 
         if socket and socket not in graph.nodes[source].sockets:
             graph.nodes[source].sockets.append(socket)
         graph.edges.append(Edge(DRIVER, source, socket, name, driver.label or driver.ref, via_mirror=via_mirror))
+
+
+def _check_constraint(graph: Graph, node: Node, entry: dict) -> None:
+    """What RigModules' docs/templates.md says about a constraint and the template alone can show."""
+    if node.type not in CONSTRAINT_TYPES:
+        _problem(graph, node.id, f"{node.type!r} is not a constraint type ({', '.join(CONSTRAINT_TYPES)}).")
+    if not node.drivers:
+        _problem(graph, node.id, "It has no drivers.")
+    labels = [driver.label or driver.ref for driver in node.drivers]
+    for label in sorted({label for label in labels if labels.count(label) > 1}):
+        _problem(graph, node.id, f"Two drivers are called {label!r}: a label is unique within the constraint.")
+    if entry.get("target"):   # a `target` plug takes drivers from other modules only; a `targetControl` may follow its own module's earlier control
+        own = split_ref(str(entry["target"]))[0]
+        for driver in node.drivers:
+            if split_ref(driver.ref)[0] == own:
+                _problem(graph, node.id, f"A module cannot drive its own child plug: {driver.ref} is on {own}.")
 
 
 def _add_standalone(graph: Graph, entry: object, kind: str, type_name: str, index: int) -> None:

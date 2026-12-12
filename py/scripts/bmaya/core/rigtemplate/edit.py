@@ -93,6 +93,83 @@ def add_module(template: dict, module_type: str) -> str:
     return name
 
 
+def find_entry(template: dict, key: str, name: str) -> dict:
+    """An entry of one of the template's lists (`constraints`, `poseSolvers`, `collisions`, `remaps`) by name."""
+    for entry in template.get(key, []) or []:
+        if isinstance(entry, dict) and entry.get("name") == name:
+            return entry
+    raise EditError(f"There is no entry {name!r} in {key}.")
+
+
+def set_entry_field(template: dict, key: str, name: str, field: str, value: object) -> None:
+    """A field of a constraint, solver, collision or remap entry. None removes it."""
+    entry = find_entry(template, key, name)
+    if value is None:
+        entry.pop(field, None)
+    else:
+        entry[field] = value
+
+
+def rename_entry(template: dict, key: str, old: str, new: str) -> None:
+    """Renames a constraint, solver, collision or remap. Nothing in a template refers to one by name, so only the entry changes."""
+    new = new.strip()
+    if not new:
+        raise EditError("A name cannot be empty.")
+    entry = find_entry(template, key, old)
+    if new == old:
+        return
+    if new == rig_graph.LAYOUT_ID or any(isinstance(other, dict) and other.get("name") == new for lists in ENTRY_LISTS for other in template.get(lists, []) or []):
+        raise EditError(f"The name {new!r} is already used.")
+    entry["name"] = new
+
+
+def add_constraint(template: dict, constraint_type: str) -> str:
+    """Appends a constraint with no target and no drivers and returns its name. The graph reports what it lacks until the sidebar fills it
+    in. `Parent`, the default type, is left out of the entry."""
+    if constraint_type not in rig_graph.CONSTRAINT_TYPES:
+        raise EditError(f"{constraint_type!r} is not a constraint type.")
+    entry: dict = {"name": new_name(template, "space", kind="CON")}
+    if constraint_type != rig_graph.CONSTRAINT_TYPES[0]:
+        entry["type"] = constraint_type
+    entry["drivers"] = []
+    template.setdefault("constraints", []).append(entry)
+    return entry["name"]
+
+
+def set_constraint_target(template: dict, name: str, target: object) -> None:
+    """The constraint's target: a `module.childPlug` string (`target`), or `[side, usage]` (`targetControl`). Either replaces the other.
+    An empty value leaves the constraint as it is, because a constraint with no target has no module to sit on."""
+    entry = find_entry(template, "constraints", name)
+    if isinstance(target, str) and target.strip():
+        _module, dot, plug = target.strip().partition(".")
+        if not dot or not plug:
+            raise EditError(f"Write the target as module.childPlug, not {target!r}.")
+        entry.pop("targetControl", None)
+        entry["target"] = target.strip()
+    elif isinstance(target, (list, tuple)) and len(target) == 2 and str(target[1]).strip():
+        entry.pop("target", None)
+        entry["targetControl"] = [str(target[0]), str(target[1]).strip()]
+
+
+def set_constraint_drivers(template: dict, name: str, drivers: list) -> None:
+    """The constraint's drivers, from rows of `{"driver", "label", "weight"}` (a string is a driver with nothing else). A row with no
+    driver is dropped, and so is an empty label or a weight of None, so the template keeps only what the user set."""
+    entry = find_entry(template, "constraints", name)
+    rows: list[dict] = []
+    for item in drivers or []:
+        row = {"driver": item} if isinstance(item, str) else dict(item or {})
+        driver = str(row.get("driver") or "").strip()
+        if not driver:
+            continue
+        cleaned: dict = {"driver": driver}
+        if str(row.get("label") or "").strip():
+            cleaned["label"] = str(row["label"]).strip()
+        if row.get("weight") is not None:
+            cleaned["weight"] = float(row["weight"])
+        rows.append(cleaned)
+    entry["drivers"] = rows
+
+
 def connect(template: dict, target: str, plug: str, source: str, socket: str, matrix: bool = False) -> str:
     """Parents `target`'s child plug under `source`'s socket. A plug has one parent, so this replaces its entry. A plug with no control, or
     `matrix`, uses matrixParentStructure; the others parentStructure. Returns the structure written."""
