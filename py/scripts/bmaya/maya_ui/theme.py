@@ -27,33 +27,33 @@ from PySide6 import QtCore, QtGui, QtWidgets
 class Palette:
     """Every colour of the theme, as a #rrggbb string. The sheet and the icons read nothing else."""
 
-    window: str = "#1f1f1f"        # the background of a window or panel
-    raised: str = "#252526"        # a section's body: a step above the window
-    header: str = "#2d2d30"        # a section's title bar
-    header_hover: str = "#37373d"
-    input: str = "#313131"         # the field of a line edit, spin box, drop-down or list
-    border: str = "#3c3c3c"
-    border_strong: str = "#5a5a5a"  # the edge of a check box or an unfocused control that must be seen
-    text: str = "#cccccc"
-    text_muted: str = "#8b8b8b"
-    text_disabled: str = "#5e5e5e"
-    button: str = "#3a3d41"
-    button_hover: str = "#45494e"
-    button_pressed: str = "#2a2d2e"
-    accent: str = "#0078d4"
-    accent_hover: str = "#1a8ae0"
-    accent_pressed: str = "#005a9e"
+    window: str = "#1e1f22"        # the background of a window or panel
+    raised: str = "#232529"        # a section's body: a step above the window
+    header: str = "#26282c"        # a section's title bar
+    header_hover: str = "#2f3237"
+    input: str = "#2b2d31"         # the field of a line edit, spin box, drop-down or list
+    border: str = "#3a3d42"
+    border_strong: str = "#43464c"  # the edge of a check box or an unfocused control that must be seen
+    text: str = "#d6d8dc"
+    text_muted: str = "#8b8f97"
+    text_disabled: str = "#5f636b"
+    button: str = "#2f3237"
+    button_hover: str = "#3a3d42"
+    button_pressed: str = "#26282c"
+    accent: str = "#4d8fe0"
+    accent_hover: str = "#6aa3e8"
+    accent_pressed: str = "#3a74c0"
     accent_text: str = "#ffffff"
-    selection: str = "#04395e"     # a selected row: the accent, darkened to sit behind text
-    row_hover: str = "#2a2d2e"
-    error: str = "#f48771"
-    warning: str = "#cca700"
+    selection: str = "#2a4468"     # a selected row: the accent, darkened to sit behind text
+    row_hover: str = "#2a2c30"
+    error: str = "#e5534b"
+    warning: str = "#d9a441"
 
 
 DARK = Palette()
 
 FONT_SIZE_PT = 9
-RADIUS = 3
+RADIUS = 4
 
 # Qt's QSS has no variables, so the palette is substituted into this with string.Template ($name).
 _SHEET = string.Template("""
