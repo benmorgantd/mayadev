@@ -134,6 +134,19 @@ class InspectorTest(unittest.TestCase):
             row = chooser.parentWidget()
             self.assertGreaterEqual(row.layout().totalMaximumSize().height(), chooser.usage.sizeHint().height())
 
+    def test_the_x_buttons_are_square_and_every_field_ends_at_the_same_edge(self):
+        from bmaya.maya_ui import templatefields
+        self.select("arm_00_L_MOD")
+        for _pass in range(4):
+            QtWidgets.QApplication.instance().processEvents()
+        buttons = [b for b in fields(self.window.inspector, templatefields.SquareButton) if b.isVisible()]
+        self.assertTrue(buttons)
+        for button in buttons:
+            self.assertEqual(button.width(), max(templatefields.ICON_BUTTON, button.height()))
+        page = self.window.inspector.widget()
+        rights = {b.mapTo(page, b.rect().topRight()).x() for b in buttons}
+        self.assertEqual(len(rights), 1, rights)
+
     def test_the_shape_is_a_combo_and_the_default_is_left_out_of_the_template(self):
         self.select("arm_00_L_MOD")
         combo = next(c for c in fields(self.window.inspector, QtWidgets.QComboBox) if c.findText("Sphere") >= 0)

@@ -11,7 +11,7 @@ NumberField     a number with a range. An optional one has a reset button: unset
 
 from __future__ import annotations
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.maya_ui import theme
 
@@ -24,26 +24,41 @@ def fixed_height(widget: QtWidgets.QWidget) -> None:
     widget.setSizePolicy(widget.sizePolicy().horizontalPolicy(), QtWidgets.QSizePolicy.Policy.Fixed)
 
 
+class SquareButton(QtWidgets.QToolButton):
+    """A button as wide as it is tall, whatever height its row has: the height comes from the field beside it (so it follows the font and
+    the display scale), and the width follows the height. Fixed in height it would cap its row and cut off the field's text."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(ICON_BUTTON, ICON_BUTTON)
+        self.setFixedWidth(ICON_BUTTON)
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        width = max(ICON_BUTTON, self.height())
+        if self.width() != width:
+            self.setFixedWidth(width)
+
+
 def padded(widget: QtWidgets.QWidget) -> QtWidgets.QWidget:
-    """`widget` with the width of a reset button beside it, so a field that has no X lines up with the ones that do."""
+    """`widget` with the room of a reset button beside it, so a field that has no X lines up with the ones that do."""
     holder = QtWidgets.QWidget()
     row = QtWidgets.QHBoxLayout(holder)
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(2)
     row.addWidget(widget, 1)
-    row.addSpacing(ICON_BUTTON)
+    spacer = SquareButton()   # never drawn: no icon, flat and disabled, but it is as wide as the real buttons
+    spacer.setAutoRaise(True)
+    spacer.setEnabled(False)
+    row.addWidget(spacer)
     return holder
 
 
-def icon_button(icon_name: str, tooltip: str) -> QtWidgets.QToolButton:
-    button = QtWidgets.QToolButton()
+def icon_button(icon_name: str, tooltip: str) -> SquareButton:
+    button = SquareButton()
     button.setIcon(theme.icon(icon_name))
     button.setToolTip(tooltip)
     button.setAutoRaise(True)
-    # Fixed in width only. A fixed height would cap the height of the whole row at the button's, and a text field beside it needs more
-    # than that on a scaled display, so its text was cut off.
-    button.setFixedWidth(ICON_BUTTON)
-    button.setMinimumHeight(ICON_BUTTON)
     return button
 
 
