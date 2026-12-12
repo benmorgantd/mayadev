@@ -170,6 +170,51 @@ def set_constraint_drivers(template: dict, name: str, drivers: list) -> None:
     entry["drivers"] = rows
 
 
+def add_collision(template: dict) -> str:
+    """Appends a push out with no target, a sphere of radius 1 that follows no joint yet, and returns its name. The graph reports what it
+    lacks until the sidebar fills it in."""
+    name = new_name(template, "push", kind="CON")
+    template.setdefault("collisions", []).append({"name": name, "type": "PushOut", "capsule": {"follow": ["Center", ""], "radius": 1.0}})
+    return name
+
+
+def set_collision_target(template: dict, name: str, target: str) -> None:
+    """The plug whose control is pushed, as `module.childPlug`. An empty value removes it."""
+    entry = find_entry(template, "collisions", name)
+    target = (target or "").strip()
+    if not target:
+        entry.pop("target", None)
+        return
+    if "." not in target or target.endswith("."):
+        raise EditError(f"Write the target as module.childPlug, not {target!r}.")
+    entry["target"] = target
+
+
+def set_capsule(template: dict, name: str, key: str, value: object) -> None:
+    """One key of a push out's capsule: `follow` (`[side, usage]`), `radius` or `halfLength`. None removes it."""
+    if key not in ("follow", "radius", "halfLength"):
+        raise EditError(f"{key!r} is not a capsule key.")
+    capsule = find_entry(template, "collisions", name).setdefault("capsule", {})
+    if value is None:
+        capsule.pop(key, None)
+    else:
+        capsule[key] = value
+
+
+def set_capsule_offset(template: dict, name: str, part: str, value: object) -> None:
+    """`translate` or `rotate` of the capsule's offset, `[x, y, z]`. None removes it, and the offset with it when it is left empty."""
+    if part not in ("translate", "rotate"):
+        raise EditError(f"{part!r} is not an offset key.")
+    capsule = find_entry(template, "collisions", name).setdefault("capsule", {})
+    offset = capsule.setdefault("offset", {})
+    if value is None:
+        offset.pop(part, None)
+    else:
+        offset[part] = [float(number) for number in value]
+    if not offset:
+        capsule.pop("offset")
+
+
 def connect(template: dict, target: str, plug: str, source: str, socket: str, matrix: bool = False) -> str:
     """Parents `target`'s child plug under `source`'s socket. A plug has one parent, so this replaces its entry. A plug with no control, or
     `matrix`, uses matrixParentStructure; the others parentStructure. Returns the structure written."""

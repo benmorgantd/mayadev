@@ -132,6 +132,8 @@ class Inspector(QtWidgets.QScrollArea):
         """A constraint, solver, collision or remap: the form of its kind, or the read only page for a kind that has none yet."""
         if node.kind == rig_graph.CONSTRAINT:
             self.show_constraint(template, node)
+        elif node.kind == rig_graph.COLLISION:
+            self.show_collision(template, node)
         else:
             self.show_other(node)
 
@@ -190,6 +192,85 @@ class Inspector(QtWidgets.QScrollArea):
         drivers.content_layout.addWidget(driver_list)
         drivers.setToolTip("The spaces the control can follow. With one driver its weight is rig data; with several, each is a keyable space_<label> channel.")
         layout.addWidget(drivers)
+        layout.addStretch(1)
+        self._problems_box = QtWidgets.QVBoxLayout()
+        layout.insertLayout(1, self._problems_box)
+        self.update_problems(node)
+        page.settle()
+        self.shown_id = node.id
+
+    def show_collision(self, template: dict, node: rig_graph.Node) -> None:
+        """A push out: its target plug, the capsule that pushes it and the three numbers that limit the push."""
+        try:
+            entry = edit.find_entry(template, "collisions", node.id)
+        except edit.EditError:
+            self.show_other(node)
+            return
+        name_of = node.id
+        capsule = entry.get("capsule") if isinstance(entry.get("capsule"), dict) else {}
+        offset = capsule.get("offset") if isinstance(capsule.get("offset"), dict) else {}
+        page, form = self._new_page("PushOut collision")
+        layout = page.layout()
+        plug_refs, _sockets = rig_graph.ref_choices(template)
+        name = templatefields.NameEdit()
+        name.set_value(node.id)
+        name.setToolTip("The push out's name: <camelCaseName>_##_<L|R|M>_CON. Unique among constraints, solvers, collisions and remaps.")
+        name.changed.connect(lambda value: self._rename_entry("collisions", name_of, value))
+        form.addRow("Name", name)
+        type_label = QtWidgets.QLabel("PushOut")
+        type_label.setToolTip("PushOut is the only collision type.")
+        form.addRow("Type", type_label)
+        target = filtercombo.FilterCombo(plug_refs)
+        target.set_value(str(entry.get("target") or ""))
+        target.lineEdit().setPlaceholderText("module.childPlug")
+        target.setToolTip("The child plug whose control is pushed out of the capsule. A plug takes one push out, and it runs after the plug's constraint.")
+        target.committed.connect(lambda value: self._emit(f"Set target of {name_of}", functools.partial(edit.set_collision_target, name=name_of, target=value)))
+        target.lineEdit().editingFinished.connect(lambda: self._emit(f"Set target of {name_of}", functools.partial(
+            edit.set_collision_target, name=name_of, target=target.value())))
+        form.addRow("Target", target)
+        mirror = QtWidgets.QCheckBox("Mirror to the other side")
+        mirror.setChecked(bool(entry.get("mirror", False)))
+        mirror.setToolTip("Builds a copy on the other side, with the capsule reflected across X.")
+        mirror.toggled.connect(lambda checked: self._emit(f"Set mirror of {name_of}", functools.partial(
+            edit.set_entry_field, key="collisions", name=name_of, field="mirror", value=True if checked else None)))
+        form.addRow("", mirror)
+        for key, label, tip, bounds, default in (
+                ("margin", "margin", "Added to the radius: padding so the control's children and the next frame's motion do not touch.", (0.0, 1e6), 0.0),
+                ("maxPush", "maxPush", "The most the control is moved.", (0.0, 1e6), 100.0),
+                ("constraintWeight", "constraintWeight", "0 to 1: how much of the push is applied.", (0.0, 1.0), 1.0)):
+            field = templatefields.NumberField(bounds[0], bounds[1], default=default)
+            field.set_value(entry.get(key))
+            field.setToolTip(tip)
+            field.changed.connect(lambda value, key=key: self._emit(f"Set {key} of {name_of}", functools.partial(
+                edit.set_entry_field, key="collisions", name=name_of, field=key, value=value)))
+            form.addRow(key, field)
+
+        section = widgets.CollapsibleSection("Capsule")
+        capsule_form = QtWidgets.QFormLayout()
+        capsule_form.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop)
+        section.content_layout.addLayout(capsule_form)
+        follow = templatefields.JointSelector()
+        follow.set_value(capsule.get("follow") or [])
+        follow.setToolTip("The joint the capsule follows, as its markup: a side and a usage.")
+        follow.changed.connect(lambda value: self._emit(f"Set capsule joint of {name_of}", functools.partial(
+            edit.set_capsule, name=name_of, key="follow", value=value if value[1] else None)))
+        capsule_form.addRow("follow *", follow)
+        for key, tip, minimum, default in (("radius", "The capsule's radius, above 0.", 0.001, None),
+                                           ("halfLength", "Half the straight part's length. 0 is a sphere.", 0.0, 0.0)):
+            field = templatefields.NumberField(minimum, 1e6, default=default)
+            field.set_value(capsule.get(key) if capsule.get(key) is not None else (1.0 if key == "radius" else None))
+            field.setToolTip(tip)
+            field.changed.connect(lambda value, key=key: self._emit(f"Set capsule {key} of {name_of}", functools.partial(
+                edit.set_capsule, name=name_of, key=key, value=value)))
+            capsule_form.addRow(key + (" *" if default is None else ""), field)
+        for part, tip in (("translate", "Where the capsule sits relative to the joint."), ("rotate", "Degrees, applied X then Y then Z.")):
+            vector = templatefields.VectorField()
+            vector.set_value(offset.get(part))
+            vector.setToolTip(tip)
+            vector.changed.connect(lambda value, part=part: self._emit(f"Set capsule {part} of {name_of}", functools.partial(
+                edit.set_capsule_offset, name=name_of, part=part, value=value)))
+            capsule_form.addRow(f"offset {part}", vector)
+        layout.addWidget(section)
         layout.addStretch(1)
         self._problems_box = QtWidgets.QVBoxLayout()
         layout.insertLayout(1, self._problems_box)

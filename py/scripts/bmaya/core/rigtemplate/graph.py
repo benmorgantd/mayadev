@@ -324,7 +324,36 @@ def _check_constraint(graph: Graph, node: Node, entry: dict) -> None:
 def _add_standalone(graph: Graph, entry: object, kind: str, type_name: str, index: int) -> None:
     if isinstance(entry, dict) and str(entry.get("name", "")) not in graph.nodes:
         name = str(entry.get("name", ""))
-        graph.nodes[name] = Node(name, kind, type_name, index=index, summary=summarize_args({k: v for k, v in entry.items() if k not in ("name", "type")}))
+        node = Node(name, kind, type_name, index=index, summary=summarize_args({k: v for k, v in entry.items() if k not in ("name", "type")}),
+                    targets=[str(entry["target"])] if kind == COLLISION and entry.get("target") else [])
+        graph.nodes[name] = node
+        if kind == COLLISION:
+            _check_name(graph, node, "CON")
+            _check_collision(graph, node, entry)
+
+
+def _check_collision(graph: Graph, node: Node, entry: dict) -> None:
+    """What RigModules' docs/push-out.md says about a push out and the template alone can show."""
+    target = str(entry.get("target") or "")
+    if not target:
+        _problem(graph, node.id, "It has no target.")
+    elif split_ref(target)[0] not in graph.nodes or graph.nodes[split_ref(target)[0]].kind != MODULE:
+        _problem(graph, node.id, f"The target {target!r} names no module.")
+    capsule = entry.get("capsule")
+    if not isinstance(capsule, dict):
+        _problem(graph, node.id, "It has no capsule.")
+        return
+    follow = capsule.get("follow")
+    if not (isinstance(follow, list) and len(follow) == 2 and all(isinstance(part, str) and part for part in follow)):
+        _problem(graph, node.id, "The capsule follows no joint: give a side and a usage.")
+    if not isinstance(capsule.get("radius"), (int, float)) or capsule["radius"] <= 0:
+        _problem(graph, node.id, "The capsule's radius must be above 0.")
+    if "halfLength" in capsule and (not isinstance(capsule["halfLength"], (int, float)) or capsule["halfLength"] < 0):
+        _problem(graph, node.id, "The capsule's halfLength must be 0 or more.")
+    if target:
+        for other in graph.of_kind(COLLISION):
+            if other.id != node.id and other.index < node.index and target in other.targets:
+                _problem(graph, node.id, f"Another push out already targets {target}.")
 
 
 def _check_loops(graph: Graph) -> None:

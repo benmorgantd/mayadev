@@ -206,6 +206,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                 elif title == "Constraints":
                     helpmenu.add_action(sub, name, lambda constraint_type=name: self.add_constraint(constraint_type),
                                         f"Add a {name} constraint with no target. Pick its target and drivers in the sidebar; until then it sits on the layout.")
+                elif title == "Collisions":
+                    helpmenu.add_action(sub, name, lambda: self.add_collision(),
+                                        "Add a push out at the centre of the view: a sphere of radius 1 with no target and no joint to follow. Fill them in the sidebar.")
                 else:
                     helpmenu.add_action(sub, name, None, EDITING_LATER).setEnabled(False)
 
@@ -402,6 +405,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
     def add_constraint(self, constraint_type: str) -> None:
         self.apply_edit(f"Add {constraint_type} constraint", functools.partial(edit.add_constraint, constraint_type=constraint_type), selection=RESULT)
         self._say(f"Added a {constraint_type} constraint. It sits on the layout until you pick its target in the sidebar.")
+
+    def add_collision(self) -> None:
+        self.apply_edit("Add push out", edit.add_collision, selection=RESULT, place=True)
+        self._say("Added a push out. Pick its target plug and the joint its capsule follows in the sidebar.")
 
     def delete_selected(self) -> None:
         """Removes the selected modules (with every constraint, driver and parent that names them), constraints, solvers, collisions and
