@@ -48,6 +48,12 @@ class Palette:
     row_hover: str = "#2a2c30"
     error: str = "#e5534b"
     warning: str = "#d9a441"
+    warning_fill: str = "#3a2f17"  # a warning or error label is a pill: dark fill, coloured outline, light text (the graph's constraint pill)
+    warning_line: str = "#b8862a"
+    warning_text: str = "#f0c26a"
+    error_fill: str = "#3a1c1b"
+    error_line: str = "#a64540"
+    error_text: str = "#f0928c"
 
 
 DARK = Palette()
@@ -91,12 +97,20 @@ QLabel[muted="true"]
 
 QLabel[error="true"]
 {
-    color: $error;
+    color: $error_text;
+    background: $error_fill;
+    border: 1px solid $error_line;
+    border-radius: 9px;
+    padding: 1px 9px;
 }
 
 QLabel[warning="true"]
 {
-    color: $warning;
+    color: $warning_text;
+    background: $warning_fill;
+    border: 1px solid $warning_line;
+    border-radius: 9px;
+    padding: 1px 9px;
 }
 
 QToolTip
@@ -177,7 +191,8 @@ QFrame#collapsibleSection
 {
     background: $raised;
     border: 1px solid $border;
-    border-radius: ${radius}px;
+    border-left: 3px solid $accent;
+    border-radius: 6px;
 }
 
 QFrame#collapsibleSection QWidget#collapsibleBody
@@ -190,7 +205,7 @@ QPushButton#sectionHeader
     background: $header;
     color: $text;
     border: none;
-    border-radius: ${radius}px;
+    border-radius: 5px;
     text-align: left;
     padding: 5px 8px;
     font-weight: bold;
@@ -390,14 +405,20 @@ QListView, QTreeView, QTableView, QListWidget, QTreeWidget, QTableWidget
     background: $raised;
     alternate-background-color: $window;
     border: 1px solid $border;
-    border-radius: ${radius}px;
+    border-radius: 6px;
     outline: none;
 }
 
 QListView::item, QTreeView::item, QTableView::item
 {
-    padding: 2px 4px;
+    padding: 3px 4px;
     border: none;
+}
+
+/* the selected row's accent stripe: single-column lists only, because a table or tree would repeat it in every cell */
+QListView::item
+{
+    border-left: 3px solid transparent;
 }
 
 QListView::item:hover, QTreeView::item:hover, QTableView::item:hover
@@ -409,6 +430,11 @@ QListView::item:selected, QTreeView::item:selected, QTableView::item:selected
 {
     background: $selection;
     color: $accent_text;
+}
+
+QListView::item:selected
+{
+    border-left: 3px solid $accent;
 }
 
 QTreeView::branch:has-children:closed
@@ -436,7 +462,8 @@ QGroupBox
 {
     background: transparent;
     border: 1px solid $border;
-    border-radius: ${radius}px;
+    border-left: 3px solid $border_strong;
+    border-radius: 6px;
     margin-top: 10px;
     padding-top: 6px;
 }
@@ -457,6 +484,7 @@ QScrollArea#transparentScroll, QWidget#transparentScrollViewport, QWidget#transp
 QTabWidget::pane
 {
     border: 1px solid $border;
+    border-radius: 6px;
     background: $raised;
 }
 
@@ -467,6 +495,8 @@ QTabBar::tab
     padding: 5px 12px;
     border: none;
     border-top: 2px solid transparent;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
 }
 
 QTabBar::tab:hover
