@@ -584,6 +584,28 @@ class EditorTest(unittest.TestCase):
         wire.setSelected(True)
         self.assertGreater(wire.pen().widthF(), 2.0)   # the highlight is what shows the selection
 
+    def test_tab_in_the_graph_opens_the_add_menu_and_the_new_node_lands_where_it_was_asked(self):
+        from PySide6 import QtCore, QtGui, QtTest
+        opened = []
+        remap = next(a for a in self.window.add_menu.findChildren(QtGui.QAction) if a.text() == "Remap")
+        self.window._run_menu = lambda menu, point: (opened.append((menu, point)), remap.trigger() if len(opened) > 1 else None)   # no real, blocking menu
+        self.view.setFocus()
+        QtTest.QTest.keyClick(self.view, QtCore.Qt.Key.Key_Tab)
+        self.assertEqual(len(opened), 1)   # Tab is the view's, not the focus chain's
+        self.assertIs(opened[0][0], self.window.add_menu)   # the menu bar's own Add menu
+        spot = QtCore.QPointF(1234.0, -567.0)
+        self.view.addMenuRequested.emit(spot, QtCore.QPoint(10, 20))
+        self.assertEqual(opened[1][1], QtCore.QPoint(10, 20))   # at the cursor
+        name = self.window.inspector.shown_id
+        self.assertIn(name, self.scene.graph.nodes)
+        self.assertEqual(self.window.scene.current_state().positions[name], (1234.0, -567.0))
+        self.assertIsNone(self.window._place_at)   # the next Add from the menu bar goes to the centre of the view again
+        self.window.add_remap()
+        centre = self.view.mapToScene(self.view.viewport().rect().center())
+        other = self.window.inspector.shown_id
+        self.assertNotEqual(other, name)
+        self.assertEqual(self.window.scene.current_state().positions[other], (centre.x(), centre.y()))
+
     def test_delete_is_in_the_edit_menu_on_the_delete_key(self):
         edit = next(a for a in self.window.menu_bar.actions() if a.text() == "Edit").menu()
         delete = next(a for a in edit.actions() if a.text() == "Delete")

@@ -120,6 +120,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.view = graph_view.GraphView(self.scene)
         self.view.modeRequested.connect(self.set_mode_selected)
         self.view.autoLayoutRequested.connect(self.scene.auto_layout)
+        self.view.addMenuRequested.connect(self.show_add_menu)
         self.navigator = minimap.MiniMap(self.view)
         self.scene.userChanged.connect(self._on_user_changed)
         self.scene.connectRequested.connect(self._on_connect)
@@ -133,6 +134,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._newline = "\n"   # the file's own line ending, kept on save
         self._keep_fields = False
         self._showing = False   # while a template is being shown, selection changes are not the user's
+        self._place_at: QtCore.QPointF | None = None   # where the Add menu was asked for with Tab: a new node lands there, not at the view's centre
 
         layout_ = QtWidgets.QVBoxLayout(self)
         layout_.setContentsMargins(6, 6, 6, 6)
@@ -231,7 +233,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         delete_action.setShortcut(QtGui.QKeySequence("Delete"))
         self.delete_action = delete_action
 
-        add_menu = helpmenu.add_menu(bar, "Add")
+        add_menu = self.add_menu = helpmenu.add_menu(bar, "Add")
         # The module and constraint types are the plugin's: with none loaded those two menus are empty.
         for title, names in {"Modules": schema.module_types(), "Constraints": schema.constraint_types(), "Solvers": ("Pose Solver",),
                              "Collisions": ("Push Out",), "Remaps": ("Remap",)}.items():
@@ -240,7 +242,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             for name in names:
                 if title == "Modules":
                     helpmenu.add_action(sub, name, lambda module_type=name: self.add_module(module_type),
-                                        f"Add an empty {name} module at the centre of the view. Its type cannot change afterwards.")
+                                        f"Add an empty {name} module at the centre of the view (Tab in the graph: at the cursor). Its type cannot change afterwards.")
                 elif title == "Constraints":
                     helpmenu.add_action(sub, name, lambda constraint_type=name: self.add_constraint(constraint_type),
                                         f"Add a {name} constraint with no target. Pick its target and drivers in the sidebar; until then it sits on the layout.")
@@ -249,10 +251,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                                         "Add a pose solver with no targets and no drivers. Pick them in the sidebar; until a target is set it sits on the layout.")
                 elif title == "Collisions":
                     helpmenu.add_action(sub, name, lambda: self.add_collision(),
-                                        "Add a push out at the centre of the view: a sphere of radius 1 with no target and no joint to follow. Fill them in the sidebar.")
+                                        "Add a push out at the centre of the view (Tab in the graph: at the cursor): a sphere of radius 1 with no target and no joint to follow. Fill them in the sidebar.")
                 else:
                     helpmenu.add_action(sub, name, lambda: self.add_remap(),
-                                        "Add a remap at the centre of the view, with one channel. Set its source, ranges and curve in the sidebar.")
+                                        "Add a remap at the centre of the view (Tab in the graph: at the cursor), with one channel. Set its source, ranges and curve in the sidebar.")
 
         view_menu = helpmenu.add_menu(bar, "View")
         helpmenu.add_action(view_menu, "Frame Selected or All (F)", lambda: self.view.frame(True), "Frame the selection, or everything when nothing is selected.")
@@ -443,7 +445,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         """Makes an edit of the template with `apply(template)` on a copy, as one undo step. An edit that cannot be made says why on the
         status line and leaves the template as it is. `selection` is what is selected after it: None keeps the sidebar's page and follows
         a rename, a node id or "" (the rig) selects that, and RESULT selects the name `apply` returns. `place` puts that new node at the
-        centre of the view."""
+        centre of the view, or where Tab asked for the Add menu."""
         if not self.template:
             return
         new = copy.deepcopy(self.template)
@@ -462,13 +464,24 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         shown = self.inspector.shown_id
         chosen = result if selection is RESULT else (renames.get(shown, shown) if selection is None else selection)
         if place and isinstance(chosen, str):
-            centre = self.view.mapToScene(self.view.viewport().rect().center())
+            centre = self._place_at or self.view.mapToScene(self.view.viewport().rect().center())
             new_state.positions[chosen] = (centre.x(), centre.y())
         self._keep_fields = selection is None   # an edit typed in a field: the fields already say it
         try:
             self.undo_stack.push(TemplateCommand(self, text, (self.template, state, shown), (new, new_state, chosen)))
         finally:
             self._keep_fields = False
+
+    def show_add_menu(self, scene_point: QtCore.QPointF, global_point: QtCore.QPoint) -> None:
+        """Tab in the graph: the Add menu of the menu bar at the cursor. What is added there lands at `scene_point`."""
+        self._place_at = scene_point
+        try:
+            self._run_menu(self.add_menu, global_point)
+        finally:
+            self._place_at = None
+
+    def _run_menu(self, menu: QtWidgets.QMenu, global_point: QtCore.QPoint) -> None:
+        menu.exec(global_point)
 
     def add_module(self, module_type: str) -> None:
         self.apply_edit(f"Add {module_type}", functools.partial(edit.add_module, module_type=module_type), selection=RESULT, place=True)

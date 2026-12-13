@@ -1,6 +1,6 @@
 """The graph view. Mouse and keys follow Maya's Node Editor: the wheel zooms about the cursor, the right or middle button (or Alt and
 the left button) drags to pan, Alt and the right button drags to zoom, a drag on the background is a rubber band, and F frames the
-selection, or everything when nothing is selected."""
+selection, or everything when nothing is selected. Tab asks for the Add menu at the cursor."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ FRAME_MARGIN = 48.0       # around everything
 FRAME_MARGIN_SELECTED = 24.0   # around the selection, which is framed closer
 MAX_FRAME_ZOOM = 2.5
 NAVIGATION_HELP = ("Pan: right-drag, middle-drag, or Alt + left-drag.\nZoom: mouse wheel, or Alt + right-drag.\n"
-                   "F: frame the selection, or everything when nothing is selected.\nL: auto layout.\n"
+                   "F: frame the selection, or everything when nothing is selected.\nL: auto layout.\nTab: the Add menu at the cursor; the new node lands there.\n"
                    "1, 2, 3: collapse the selected nodes (or all, with none selected) to minimal, partial or full.\n"
                    "Drag on the background: select several nodes.\n"
                    "Drag the grip in a node's bottom right corner to make it larger.\n"
@@ -24,7 +24,7 @@ NAVIGATION_HELP = ("Pan: right-drag, middle-drag, or Alt + left-drag.\nZoom: mou
                    "the port from a list: it holds the ones that are not drawn, such as a ribbon's bind_3. Hold Shift for a matrix parent.\n"
                    "Click a connection, then Delete, to remove it.")
 MODE_KEYS = {QtCore.Qt.Key.Key_1: "minimal", QtCore.Qt.Key.Key_2: "partial", QtCore.Qt.Key.Key_3: "full"}   # collapse the selected nodes
-KEYS = (QtCore.Qt.Key.Key_F, QtCore.Qt.Key.Key_L, *MODE_KEYS)
+KEYS = (QtCore.Qt.Key.Key_F, QtCore.Qt.Key.Key_L, QtCore.Qt.Key.Key_Tab, *MODE_KEYS)
 WHEEL_STEP = 1.15
 GRID_MINOR, GRID_MAJOR = 20, 100
 
@@ -33,6 +33,7 @@ class GraphView(QtWidgets.QGraphicsView):
     viewChanged = QtCore.Signal()
     modeRequested = QtCore.Signal(str)    # 1, 2 or 3: the collapse mode for the selected nodes
     autoLayoutRequested = QtCore.Signal()   # L
+    addMenuRequested = QtCore.Signal(QtCore.QPointF, QtCore.QPoint)   # Tab: the scene point and the screen point of the cursor
 
     def __init__(self, scene: graph_scene.GraphScene, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(scene, parent)
@@ -89,7 +90,18 @@ class GraphView(QtWidgets.QGraphicsView):
         if event.type() == QtCore.QEvent.Type.ShortcutOverride and event.key() in KEYS and event.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier:
             event.accept()
             return True
+        if event.type() == QtCore.QEvent.Type.KeyPress and event.key() == QtCore.Qt.Key.Key_Tab and event.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier:
+            self.request_add_menu()   # here, not in keyPressEvent: a widget takes Tab for moving the focus before its key handler runs
+            event.accept()
+            return True
         return super().event(event)
+
+    def request_add_menu(self) -> None:
+        """Asks for the Add menu at the cursor (at the middle of the view when the cursor is outside it)."""
+        local = self.viewport().mapFromGlobal(QtGui.QCursor.pos())
+        if not self.viewport().rect().contains(local):
+            local = self.viewport().rect().center()
+        self.addMenuRequested.emit(self.mapToScene(local), self.viewport().mapToGlobal(local))
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
         key = event.key()
