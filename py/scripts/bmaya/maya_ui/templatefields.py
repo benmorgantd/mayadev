@@ -189,6 +189,8 @@ class ListField(QtWidgets.QWidget):
         if value is not None:
             chooser.set_value(value)
         remove = icon_button("close", self._remove_tip)
+        fixed_height(chooser)   # a chooser of several lines (a driver: ref, label and weight) keeps all of them, so a short sidebar scrolls
+        fixed_height(row)
         layout.addWidget(chooser, 1)
         layout.addWidget(remove)
         self._rows_layout.addWidget(row)

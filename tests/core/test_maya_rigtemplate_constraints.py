@@ -183,6 +183,31 @@ class ConstraintFormTest(unittest.TestCase):
         self.assertEqual([row.value()["label"] for row in rows], ["Layout", "Spine"])
         self.assertEqual([row.value()["weight"] for row in rows], [None, None])
 
+    def test_driver_rows_keep_their_full_height_at_any_font_size_and_window_height(self):
+        """The drivers list fills its minimum size: a row is never squeezed below what its fields need, so a short window scrolls."""
+        from bmaya.maya_ui import templatefields, theme
+        original = theme.FONT_SIZE_PT
+        self.addCleanup(lambda: (setattr(theme, "FONT_SIZE_PT", original), theme.apply(self.window)))
+        for points in (9, 18):
+            theme.FONT_SIZE_PT = points
+            theme.apply(self.window)
+            for height in (900, 300):
+                self.window.resize(1100, height)
+                self.scene.clearSelection()
+                self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
+                self.window.inspector.widget().adjustSize()
+                for _ in range(3):
+                    QtWidgets.QApplication.processEvents()
+                rows = self.window.inspector.widget().findChildren(templatefields.DriverRow)
+                self.assertEqual(len(rows), 2)
+                for row in rows:
+                    for held in (row, row.parentWidget()):   # the row and its holder cannot be squeezed: a fixed height has the size hint as its minimum
+                        self.assertEqual(held.sizePolicy().verticalPolicy(), QtWidgets.QSizePolicy.Policy.Fixed)
+                    need = row.minimumSizeHint().height()
+                    self.assertGreaterEqual(row.height(), need, f"{points} pt, window {height}: row {row.height()} < {need}")
+                    for field in (row.ref, row.label, row.weight):
+                        self.assertGreaterEqual(field.height(), field.minimumSizeHint().height(), f"{points} pt, window {height}: {field}")
+
     def test_changing_the_type_and_renaming_are_undoable_edits(self):
         self.scene.clearSelection()
         self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
