@@ -101,27 +101,113 @@ def save_state(template_path: str, state: LayoutState) -> str:
     return path
 
 
+def _components(nodes: list[str], below: dict[str, set[str]]) -> list[list[str]]:
+    """The strongly connected groups of `nodes` (`below[a]` = the nodes a parents), each group a list; Tarjan's, without recursion."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    found: list[list[str]] = []
+    for root in nodes:
+        if root in index:
+            continue
+        work = [(root, iter(sorted(below.get(root, ()))))]
+        index[root] = low[root] = len(index)
+        stack.append(root)
+        on_stack.add(root)
+        while work:
+            node, children = work[-1]
+            for child in children:
+                if child not in index:
+                    index[child] = low[child] = len(index)
+                    stack.append(child)
+                    on_stack.add(child)
+                    work.append((child, iter(sorted(below.get(child, ())))))
+                    break
+                if child in on_stack:
+                    low[node] = min(low[node], index[child])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] == index[node]:
+                    group = []
+                    while True:
+                        member = stack.pop()
+                        on_stack.discard(member)
+                        group.append(member)
+                        if member == node:
+                            break
+                    found.append(group)
+    return found
+
+
+def _cut_loops(nodes: list[str], parents: dict[str, set[str]], order: dict[str, int]) -> None:
+    """Removes from `parents` (node -> its parents) the edges that close a loop, in place. In each loop the module that has a parent
+    outside it comes first (a leg hangs from the root, its foot only from the leg), so the edges pointing back into that module are the
+    ones cut; with none, the module that comes first in the template."""
+    children: dict[str, set[str]] = {}
+    for node, its in parents.items():
+        for parent in its:
+            children.setdefault(parent, set()).add(node)
+    while True:
+        cut = False
+        for group in _components(nodes, children):
+            if len(group) < 2 and group[0] not in parents.get(group[0], ()):
+                continue
+            members = set(group)
+            entries = [node for node in group if parents.get(node, set()) - members]
+            first = min(entries or group, key=lambda node: order[node])
+            for parent in parents[first] & members:
+                parents[first].discard(parent)
+                children[parent].discard(first)
+            cut = True
+        if not cut:
+            return
+
+
 def depths(graph: rig_graph.Graph) -> dict[str, int]:
-    """Each placed node's column: 0 for a node with no explicit DAG parent module, else one past its deepest parent. Matrix
-    parents do not count, because a neck's end follows the head that hangs from it. A loop is cut where it closes."""
-    parents: dict[str, list[str]] = {}
-    for edge in graph.edges:
-        if edge.kind == rig_graph.DAG and not edge.implicit and edge.source != rig_graph.LAYOUT_ID:
-            parents.setdefault(edge.target, []).append(edge.source)
+    """Each placed module's column: 0 with no explicit parent, else one past its deepest parent. A matrix parent counts as a parent when
+    that does not make a loop (a head's matrix feeds the neck it hangs from, which is not a reason to put the neck after it). A DAG
+    loop (a leg takes its foot's ankle as its IK target and the foot hangs from the leg) is cut so that the module with a parent from
+    outside it, the limb, comes first."""
+    modules = [node.id for node in graph.placed_nodes() if node.kind == rig_graph.MODULE]
+    order = {node_id: graph.nodes[node_id].index for node_id in modules}
+    known = set(modules)
+
+    def parent_edges(kind: str) -> list[tuple[str, str]]:
+        return [(edge.source, edge.target) for edge in graph.edges if edge.kind == kind and not edge.implicit and edge.source != rig_graph.LAYOUT_ID
+                and edge.source != edge.target and edge.source in known and edge.target in known]
+
+    parents: dict[str, set[str]] = {node_id: set() for node_id in modules}
+    for source, target in parent_edges(rig_graph.DAG):
+        parents[target].add(source)
+    _cut_loops(modules, parents, order)
+
+    def reaches(start: str, goal: str) -> bool:
+        """True when `goal` is `start` or one of its ancestors."""
+        seen, todo = set(), [start]
+        while todo:
+            node = todo.pop()
+            if node == goal:
+                return True
+            if node not in seen:
+                seen.add(node)
+                todo.extend(parents[node])
+        return False
+
+    for source, target in sorted(parent_edges(rig_graph.MATRIX), key=lambda pair: (order[pair[1]], order[pair[0]])):
+        if not reaches(source, target):   # the source is not below the target: the edge makes no loop
+            parents[target].add(source)
+
     memo: dict[str, int] = {}
 
-    def depth(node_id: str, stack: tuple[str, ...]) -> int:
-        if node_id in memo:
-            return memo[node_id]
-        if node_id in stack:
-            return 0
-        result = 0
-        for parent in parents.get(node_id, []):
-            result = max(result, depth(parent, stack + (node_id,)) + 1)
-        memo[node_id] = result
-        return result
+    def depth(node_id: str) -> int:
+        if node_id not in memo:
+            memo[node_id] = max((depth(parent) + 1 for parent in parents[node_id]), default=0)
+        return memo[node_id]
 
-    return {node.id: depth(node.id, ()) for node in graph.placed_nodes() if node.kind == rig_graph.MODULE}
+    return {node_id: depth(node_id) for node_id in modules}
 
 
 def auto_layout(graph: rig_graph.Graph, size_of: Callable[[str], tuple[float, float]], column_gap: float = COLUMN_GAP,

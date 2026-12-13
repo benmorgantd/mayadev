@@ -151,10 +151,42 @@ class LayoutTest(unittest.TestCase):
         positions = layout.auto_layout(graph, lambda node_id: (wide.get(node_id, 172.0), 60.0))
         self.assertEqual(positions["clavicle_00_L_MOD"][0], positions["spine_00_M_MOD"][0] + 400.0 + layout.COLUMN_GAP)
 
-    def test_matrix_parents_do_not_set_the_column_and_a_loop_does_not_hang(self):
+    def test_a_loop_does_not_hang(self):
         loop = template([module("a_00_M_MOD", parents={"start": "b_00_M_MOD.end"}), module("b_00_M_MOD", parents={"start": "a_00_M_MOD.end"})])
         positions = layout.auto_layout(rig_graph.build_graph(loop), lambda node_id: (172.0, 60.0))
         self.assertEqual(set(positions), {"a_00_M_MOD", "b_00_M_MOD", rig_graph.LAYOUT_ID})
+
+    def columns(self, modules):
+        return layout.depths(rig_graph.build_graph(template(modules)))
+
+    def test_a_loop_is_cut_so_the_module_with_an_outside_parent_comes_first(self):
+        """A leg takes its foot's ankle as its IK target and the foot hangs from the leg: the leg (parented to the root) is first."""
+        columns = self.columns([
+            module("root_00_M_MOD", "SingleJoint"),
+            module("foot_00_L_MOD", parents={"start": "leg_00_L_MOD.end"}),
+            module("leg_00_L_MOD", parents={"start": "root_00_M_MOD.end", "end": "foot_00_L_MOD.end"})])
+        self.assertEqual((columns["root_00_M_MOD"], columns["leg_00_L_MOD"], columns["foot_00_L_MOD"]), (0, 1, 2))
+        self.assertEqual(self.columns([module("a_00_M_MOD", parents={"start": "b_00_M_MOD.end"}),
+                                       module("b_00_M_MOD", parents={"start": "a_00_M_MOD.end"})]), {"a_00_M_MOD": 0, "b_00_M_MOD": 1})   # no outside parent: the first in the file comes first
+
+    def test_a_matrix_only_child_sits_right_of_its_source_unless_that_makes_a_loop(self):
+        columns = self.columns([
+            module("root_00_M_MOD", "SingleJoint"),
+            module("limb_00_L_MOD", parents={"start": "root_00_M_MOD.end"}),
+            module("ribbon_00_L_MOD", "Ribbon", matrix={"start": "limb_00_L_MOD.start", "end": "limb_00_L_MOD.end"}),
+            module("head_00_M_MOD", parents={"start": "neck_00_M_MOD.end"}),
+            module("neck_00_M_MOD", "Ribbon", parents={"start": "root_00_M_MOD.end"}, matrix={"endFollow": "head_00_M_MOD.start"})])
+        self.assertEqual(columns["ribbon_00_L_MOD"], columns["limb_00_L_MOD"] + 1)
+        self.assertEqual((columns["neck_00_M_MOD"], columns["head_00_M_MOD"]), (1, 2))   # the head hangs from the neck: its matrix edge back to the neck is not a parent
+
+    def test_viking_limbs_come_first_and_their_ribbons_and_feet_to_the_right(self):
+        if not os.path.isfile(VIKING):
+            self.skipTest("the viking template is not on this machine")
+        with open(VIKING, encoding="utf-8") as stream:
+            columns = layout.depths(rig_graph.build_graph(json.load(stream)))
+        for limb, follower in (("leg_00_L_MOD", "foot_00_L_MOD"), ("leg_00_L_MOD", "legRibbon_00_L_MOD"), ("arm_00_L_MOD", "armRibbon_00_L_MOD")):
+            self.assertLess(columns[limb], columns[follower], f"{follower} is left of {limb}")
+        self.assertLess(columns["neck_00_M_MOD"], columns["head_00_M_MOD"])
 
     def test_nodes_in_a_column_do_not_overlap(self):
         graph = rig_graph.build_graph(small())

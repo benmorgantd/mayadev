@@ -259,7 +259,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         view_menu = helpmenu.add_menu(bar, "View")
         helpmenu.add_action(view_menu, "Frame Selected or All (F)", lambda: self.view.frame(True), "Frame the selection, or everything when nothing is selected.")
         view_menu.addSeparator()
-        helpmenu.add_action(view_menu, "Auto Layout (L)", self.scene.auto_layout, "Place every node by parent depth, left to right, with room between the columns.")
+        helpmenu.add_action(view_menu, "Auto Layout (L)", self.scene.auto_layout, "Place every node by parent depth, left to right, with room between the columns. A limb comes before its foot or ribbon.")
         mode_menu = QtWidgets.QMenu("Collapse", view_menu)
         view_menu.addMenu(mode_menu)
         for number, mode in enumerate(layout.MODES, 1):
