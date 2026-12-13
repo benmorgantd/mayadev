@@ -32,7 +32,7 @@ PORT_GAP = 28.0       # between the longest plug name and the longest socket nam
 GRIP = 12.0
 GROUP_W = 172.0
 GROUP_H = 44.0
-COLUMN_GAP = 190.0    # auto layout: between the widest node of a column and the next, room to see and drag the connections
+COLUMN_GAP = 133.0    # auto layout: between the widest node of a column and the next, room to see and drag the connections
 ROW_GAP = 36.0        # auto layout: between two nodes of a column
 Z_FRAME, Z_EDGE, Z_NODE = -5.0, -1.0, 0.0
 
