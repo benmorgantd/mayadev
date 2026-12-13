@@ -248,8 +248,11 @@ class GraphScene(QtWidgets.QGraphicsScene):
         """Asks which port, from a menu at the cursor. A test replaces this."""
         menu = QtWidgets.QMenu()
         menu.addSection(title)
+        actions = []
         for name in names:
-            menu.addAction(name)
+            action = QtGui.QAction(name, menu)   # built explicitly: addAction(text) returns a deleted object in a GUI Maya
+            menu.addAction(action)
+            actions.append(action)
         chosen = menu.exec(QtGui.QCursor.pos())
         return chosen.text() if chosen is not None else None
 

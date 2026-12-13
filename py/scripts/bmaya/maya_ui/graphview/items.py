@@ -1,8 +1,8 @@
 """The graphics items of the node graph: a node, a constraint pill on a module, an edge and a group.
 
 A node is as wide and as tall as its text needs in its collapse mode (`fit_size`), and the user can make it larger from the grip in
-its bottom right corner but never smaller than its text. Plugs (what a module takes its parent from) are drawn as triangles on the
-left edge, sockets (what other modules parent to) as circles in the module's colour on the right edge.
+its bottom right corner but never smaller than its text. Plugs (what a module takes its parent from) are drawn as hollow circles on the
+left edge, sockets (what other modules parent to) as filled circles in the module's colour on the right edge.
 """
 
 from __future__ import annotations
@@ -454,7 +454,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
             painter.setBrush(QtGui.QColor(theme.GRAPH_ERROR))
             painter.setPen(QtCore.Qt.PenStyle.NoPen)
             painter.drawEllipse(QtCore.QPointF(self._w - 12, HEADER_H / 2), 6, 6)
-            painter.setPen(QtGui.QColor("#ffffff"))
+            painter.setPen(QtGui.QColor(theme.Palette.accent_text))
             painter.drawText(QtCore.QRectF(self._w - 18, 0, 12, HEADER_H), QtCore.Qt.AlignmentFlag.AlignCenter, "!")
         if self.mode == layout.MINIMAL:
             self._paint_plug(painter, QtCore.QPointF(0, HEADER_H / 2), self.drop_node and not (self.drag_port and not self.drag_port[0]))

@@ -15,7 +15,7 @@ With no plugin loaded the editor still opens a template: the Add menus for modul
 | Part | What it does |
 |---|---|
 | Header | The asset and rig, Use Active Rig, and the module filter |
-| Graph | Modules are nodes, `parentStructure` entries are edges (a dashed edge is a `matrixParentStructure` one), and a constraint or pose solver is a pill on the module its target plug sits on. Plugs are triangles on a node's left edge and sockets circles on its right, coloured by role (chain, control, bind, ik, aim, matrix) |
+| Graph | Modules are nodes, `parentStructure` entries are edges (a dashed edge is a `matrixParentStructure` one), and a constraint or pose solver is a pill on the module its target plug sits on. Plugs are hollow circles on a node's left edge and sockets filled circles on its right, coloured by role (chain, control, bind, ik, aim, matrix) |
 | Sidebar | The rig's fields, or the selected module's or entry's: name, side, mirror, shape, arguments, parents. Each edit is one undo step |
 | Status line | Modules, constraints and errors. The errors' list opens from the icon |
 
