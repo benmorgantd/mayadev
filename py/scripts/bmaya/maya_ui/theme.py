@@ -94,6 +94,9 @@ GRAPH_PANEL_LINE = "#43464c"
 GRAPH_MAP_NODE = "#6a6e76"
 GRAPH_ERROR = "#e5534b"
 GRAPH_OK = "#6fbf73"
+SIDEBAR_BACKGROUND = "#24262a"   # the template editor's properties sidebar: a little lighter than the window, with a fine grain over it
+SIDEBAR_GRAIN_LIGHT = "#ffffff"  # the grain is specks of these two, drawn at a few percent opacity
+SIDEBAR_GRAIN_DARK = "#000000"
 
 # Qt's QSS has no variables, so the palette is substituted into this with string.Template ($name).
 _SHEET = string.Template("""

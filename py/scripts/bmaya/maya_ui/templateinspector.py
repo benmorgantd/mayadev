@@ -8,7 +8,7 @@ from __future__ import annotations
 import functools
 import json
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core.rigtemplate import edit, graph as rig_graph, schema
 from bmaya.maya_ui import filtercombo, remapfields, templatefields, theme, widgets
@@ -39,19 +39,47 @@ class _Page(QtWidgets.QWidget):
                 self.resize(self.width(), needed)
 
 
+GRAIN_SIZE = 96      # the grain tile's side in pixels
+GRAIN_DENSITY = 0.22  # the share of its pixels that are specks
+GRAIN_OPACITY = (10, 16)  # a speck's alpha, light and dark
+
+
+def _grain_tile() -> QtGui.QPixmap:
+    """A tile of faint light and dark specks, the same every time, that repeats without a visible seam."""
+    import random
+    rng = random.Random(7)
+    image = QtGui.QImage(GRAIN_SIZE, GRAIN_SIZE, QtGui.QImage.Format.Format_ARGB32)
+    image.fill(0)
+    light, dark = QtGui.QColor(theme.SIDEBAR_GRAIN_LIGHT), QtGui.QColor(theme.SIDEBAR_GRAIN_DARK)
+    for y in range(GRAIN_SIZE):
+        for x in range(GRAIN_SIZE):
+            if rng.random() < GRAIN_DENSITY:
+                speck = QtGui.QColor(light if rng.random() < 0.5 else dark)
+                speck.setAlpha(GRAIN_OPACITY[0] if speck == light else GRAIN_OPACITY[1])
+                image.setPixelColor(x, y, speck)
+    return QtGui.QPixmap.fromImage(image)
+
+
 class Inspector(QtWidgets.QScrollArea):
     edited = QtCore.Signal(str, object)   # text for the undo stack, apply(template)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
+        self._grain = _grain_tile()
         self.setWidgetResizable(True)
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        self.setObjectName("transparentScroll")   # theme.py paints these transparent, so the page keeps the window's colour
-        self.viewport().setObjectName("transparentScrollViewport")
+        self.setObjectName("transparentScroll")   # theme.py paints the page transparent, so the viewport's grain shows through
         self.shown_id = ""
         self._fields: dict[str, QtWidgets.QWidget] = {}
         self._problems_box: QtWidgets.QVBoxLayout | None = None
         self.show_nothing()
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        """The sidebar's background: its own colour with a grain over it. A scroll area gets its viewport's paint events, and the page on top
+        is transparent."""
+        painter = QtGui.QPainter(self.viewport())
+        painter.fillRect(event.rect(), QtGui.QColor(theme.SIDEBAR_BACKGROUND))
+        painter.drawTiledPixmap(self.viewport().rect(), self._grain)
 
     # ---- what is shown ---------------------------------------------------------------------
 
