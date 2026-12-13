@@ -11,9 +11,15 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import rigmodules_plugin
 from bmaya.core.rigtemplate import graph as rig_graph
 from bmaya.core.rigtemplate import layout
+
+
+def setUpModule():
+    rigmodules_plugin.load()
 
 VIKING = r"C:\Users\bmorgan\Documents\Art\Maya\Projects\test\character\viking\rigs\default\template.json"
 SOLOMON = r"C:\Users\bmorgan\Documents\Art\Maya\Projects\test\character\solomon\rigs\default\template.json"

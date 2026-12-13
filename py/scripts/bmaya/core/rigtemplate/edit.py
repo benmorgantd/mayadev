@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import re
 
-from bmaya.core.rigtemplate import graph as rig_graph
+from bmaya.core.rigtemplate import graph as rig_graph, schema
 
 PARENT_KEYS = ("parentStructure", "matrixParentStructure")
 ENTRY_LISTS = ("rigModules", "constraints", "poseSolvers", "collisions", "remaps")   # every list whose entries have a name
@@ -81,13 +81,14 @@ def new_name(template: dict, base: str, side_letter: str = "M", kind: str = "MOD
 def add_module(template: dict, module_type: str) -> str:
     """Appends an empty module of `module_type` (a Center one; the sidebar sets side and arguments) and returns its name. A module type
     the editor does not know is an error: moduleType is fixed after adding, so it has to be right."""
-    if module_type not in rig_graph.MODULE_TYPES:
-        raise EditError(f"{module_type!r} is not a module type the editor can add.")
+    if module_type not in schema.module_types():
+        raise EditError(f"{module_type!r} is not a module type RigModules builds.")
     base = module_type[0].lower() + module_type[1:]
     name = new_name(template, base)
     entry: dict = {"moduleType": module_type}
-    if module_type in ("TwoBoneIk", "Ribbon"):
-        entry["moduleVersion"] = 2
+    version = schema.module_version(module_type)
+    if version is not None and version > 1:   # a module still at version 1 leaves the key out
+        entry["moduleVersion"] = version
     entry.update({"name": name, "side": "Center", "moduleArgs": {}})
     template.setdefault("rigModules", []).append(entry)
     return name
@@ -126,10 +127,11 @@ def rename_entry(template: dict, key: str, old: str, new: str) -> None:
 def add_constraint(template: dict, constraint_type: str) -> str:
     """Appends a constraint with no target and no drivers and returns its name. The graph reports what it lacks until the sidebar fills it
     in. `Parent`, the default type, is left out of the entry."""
-    if constraint_type not in rig_graph.CONSTRAINT_TYPES:
+    types = schema.constraint_types()
+    if constraint_type not in types:
         raise EditError(f"{constraint_type!r} is not a constraint type.")
     entry: dict = {"name": new_name(template, "space", kind="CON")}
-    if constraint_type != rig_graph.CONSTRAINT_TYPES[0]:
+    if constraint_type != types[0]:
         entry["type"] = constraint_type
     entry["drivers"] = []
     template.setdefault("constraints", []).append(entry)
@@ -228,7 +230,8 @@ def set_remap_channels(template: dict, name: str, channels: list) -> None:
         if not isinstance(channel, dict):
             raise EditError("A channel is a set of keys.")
         item = {key: value for key, value in channel.items() if value is not None}
-        if not rig_graph.CHANNEL_NAME.match(str(item.get("name", ""))):
+        pattern = schema.channel_name_pattern()
+        if not str(item.get("name", "")).strip() or (pattern is not None and not pattern.match(str(item["name"]))):
             raise EditError(f"A channel name is letters, digits and _, starting with a letter, not {item.get('name', '')!r}.")
         if any(other["name"] == item["name"] for other in cleaned):
             raise EditError(f"Two channels are called {item['name']!r}.")
@@ -289,7 +292,7 @@ def connect(template: dict, target: str, plug: str, source: str, socket: str, ma
     if target == source:
         raise EditError("A module cannot be its own parent.")
     entry = find_module(template, target)
-    structure = "matrixParentStructure" if matrix or rig_graph.is_controlless(entry, plug) else "parentStructure"
+    structure = "matrixParentStructure" if matrix or rig_graph.is_controlless(entry, plug) else "parentStructure"   # the schema says which plugs have no control
     for other in PARENT_KEYS:
         if other != structure:
             set_parent(template, target, other, plug, None)
@@ -421,7 +424,7 @@ def set_side(template: dict, module: str, side: str) -> str:
     letter = rig_graph.SIDE_LETTERS[side]
     renamed = SIDE_NAME_LETTER.sub(f"_{letter}_", module, count=1)
     entry["side"] = side
-    if renamed != module and rig_graph.NAME_PATTERN.match(module):
+    if renamed != module and rig_graph.parse_name(module):
         rename_module(template, module, renamed)
         return renamed
     return module

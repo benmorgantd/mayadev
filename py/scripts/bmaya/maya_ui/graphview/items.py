@@ -8,11 +8,11 @@ left edge, sockets (what other modules parent to) as circles in the module's col
 from __future__ import annotations
 
 import math
+import re
 import typing
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from bmaya.core.rigtemplate import args as module_args
 from bmaya.core.rigtemplate import graph as rig_graph
 from bmaya.core.rigtemplate import layout
 from bmaya.maya_ui import theme
@@ -123,19 +123,21 @@ class Row(typing.NamedTuple):
 
 FAMILY_MIN = 3      # numbered ports fold under one row when a node has this many
 FAMILY_INDENT = 10.0
+FAMILY_PORT = re.compile(r"^([A-Za-z]+)_(\d+)$")   # a numbered port, `<prefix>_<n>`: what the schema calls a family
+MATRIX_ONLY_TAG = "matrix only"
 
 
 def _rows_of(node: rig_graph.Node, names: list[str], connected: list[str], groups: dict[str, bool]) -> list[Row]:
     families: dict[str, list[str]] = {}
     for name in names:
-        match = module_args.FAMILY_PORT.match(name)
+        match = FAMILY_PORT.match(name)
         if match:
             families.setdefault(match.group(1), []).append(name)
     families = {prefix: members for prefix, members in families.items() if len(members) >= FAMILY_MIN}
     rows: list[Row] = []
     done: set[str] = set()
     for name in names:
-        match = module_args.FAMILY_PORT.match(name)
+        match = FAMILY_PORT.match(name)
         prefix = match.group(1) if match else None
         if prefix not in families:
             rows.append(Row("port", name))
@@ -165,23 +167,35 @@ def ports_top(has_ports: bool) -> float:
     return HEADER_H + 4 + (colhead_h() if has_ports else 0.0)
 
 
-def row_label(row: Row, outgoing: bool, mode: str) -> tuple[str, str]:
+def port_role(node: rig_graph.Node, outgoing: bool, name: str) -> str:
+    """What a port is, from the schema, for its colour: chain, control, bind, ik, aim, matrix or other. A plug with no control only says
+    where a matrix comes from, so it is `matrix`."""
+    port = node.port_info.get((outgoing, name))
+    if port is None:
+        return "other"
+    return "matrix" if port.matrix_only and not outgoing else port.role
+
+
+def row_label(node: rig_graph.Node, row: Row, outgoing: bool, mode: str) -> tuple[str, str]:
     """(the name drawn at the port, a word for what it is). The word is shown in full mode only."""
     if row.kind == "family":
         return f"{row.name}_<n>  ({len(row.members)})", ""
     if mode != layout.FULL:
         return row.name, ""
-    tag = module_args.port_tag(row.name, outgoing, matrix_only=not outgoing and row.name in rig_graph.CONTROLLESS_PLUGS)
+    port = node.port_info.get((outgoing, row.name))
+    if port is None:
+        return row.name, ""
+    tag = MATRIX_ONLY_TAG if port.matrix_only and not outgoing else port.tag
     lead = row.name.lower() + " "
     return row.name, tag[len(lead):] if tag.lower().startswith(lead) else tag   # `settings` + `settings control` reads `settings control`
 
 
-def row_text_width(row: Row, outgoing: bool, mode: str) -> float:
-    name, tag = row_label(row, outgoing, mode)
+def row_text_width(node: rig_graph.Node, row: Row, outgoing: bool, mode: str) -> float:
+    name, tag = row_label(node, row, outgoing, mode)
     width = text_width(name) + (8 + text_width(tag) if tag else 0.0)
     if row.kind == "family":
         width += 16   # the arrow
-    return width + (FAMILY_INDENT if row.kind == "port" and module_args.FAMILY_PORT.match(row.name) else 0.0)
+    return width + (FAMILY_INDENT if row.kind == "port" and FAMILY_PORT.match(row.name) else 0.0)
 
 
 def body_height(node: rig_graph.Node, mode: str, groups: dict[str, bool] | None = None) -> float:
@@ -201,8 +215,8 @@ def fit_size(node: rig_graph.Node, mode: str, groups: dict[str, bool] | None = N
     width = text_width(node.id) + title_left() + 16 + (20 if node.errors else 0)
     if mode != layout.MINIMAL:
         plug_rows, socket_rows = port_rows(node, mode, groups)
-        plugs = max((row_text_width(row, False, mode) for row in plug_rows), default=0.0)
-        sockets = max((row_text_width(row, True, mode) for row in socket_rows), default=0.0)
+        plugs = max((row_text_width(node, row, False, mode) for row in plug_rows), default=0.0)
+        sockets = max((row_text_width(node, row, True, mode) for row in socket_rows), default=0.0)
         if plugs or sockets:
             width = max(width, TEXT_LEFT() + plugs + PORT_GAP + sockets + 10, TEXT_LEFT() + text_width("child plugs") + PORT_GAP + text_width("sockets") + 10)
         if mode == layout.FULL and node.summary:
@@ -396,7 +410,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
         painter.fillRect(QtCore.QRectF(STRIPE_W + 2, y + 1, self._w - STRIPE_W - 4, ROW_H - 2), shade)
         if detail <= 0.45:
             return
-        name, _tag = row_label(row, outgoing, self.mode)
+        name, _tag = row_label(self.node, row, outgoing, self.mode)
         x = TEXT_LEFT() if not outgoing else self._w / 2 + 6
         pen = QtGui.QPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED), 1.5)
         pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
@@ -406,7 +420,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
         r = 3.0
         points = ([(-r / 2, -r), (r / 2, 0), (-r / 2, r)] if not row.open else [(-r, -r / 2), (0, r / 2), (r, -r / 2)])
         painter.drawPolyline([QtCore.QPointF(centre.x() + dx, centre.y() + dy) for dx, dy in points])
-        painter.setPen(QtGui.QColor(theme.PORT_ROLE_COLORS.get(module_args.port_role(f"{row.name}_0"), theme.GRAPH_TEXT_MUTED)))
+        painter.setPen(QtGui.QColor(theme.PORT_ROLE_COLORS.get(port_role(self.node, outgoing, row.members[0]), theme.GRAPH_TEXT_MUTED)))
         painter.drawText(QtCore.QRectF(x + 16, y, self._w / 2 - 22, ROW_H), QtCore.Qt.AlignmentFlag.AlignVCenter, name)
 
     # ---- painting --------------------------------------------------------------------------
@@ -468,14 +482,14 @@ class NodeItem(QtWidgets.QGraphicsObject):
                     lit = QtGui.QColor(theme.GRAPH_SELECT)
                     lit.setAlpha(70)
                     painter.fillRect(QtCore.QRectF(STRIPE_W, y, self._w - STRIPE_W, ROW_H), lit)
-                role = "matrix" if not outgoing and row.name in rig_graph.CONTROLLESS_PLUGS else module_args.port_role(row.name)
+                role = port_role(self.node, outgoing, row.name)
                 hot = self._hover_port == port or self.drop_port == port or self.drag_port == port
                 point = QtCore.QPointF(self._w if outgoing else 0.0, y + ROW_H / 2)
                 (self._paint_socket if outgoing else self._paint_plug)(painter, point, hot, role)
                 if detail <= 0.45:
                     continue
-                name, tag = row_label(row, outgoing, self.mode)
-                indent = FAMILY_INDENT if module_args.FAMILY_PORT.match(row.name) else 0.0
+                name, tag = row_label(self.node, row, outgoing, self.mode)
+                indent = FAMILY_INDENT if FAMILY_PORT.match(row.name) else 0.0
                 flags = QtCore.Qt.AlignmentFlag.AlignVCenter | (QtCore.Qt.AlignmentFlag.AlignRight if outgoing else QtCore.Qt.AlignmentFlag.AlignLeft)
                 name_width = text_width(name)
                 if outgoing:   # the name sits against the socket and the word for it is inside

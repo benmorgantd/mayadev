@@ -23,7 +23,7 @@ import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.prompts
-from bmaya.core.rigtemplate import edit, jsonfmt, layout
+from bmaya.core.rigtemplate import edit, jsonfmt, layout, schema
 from bmaya.core.rigtemplate import graph as rig_graph
 from bmaya.maya_ui import filtercombo, helpmenu, host, templateinspector, theme, widgets
 from bmaya.maya_ui.graphview import items as graph_items, minimap, scene as graph_scene, view as graph_view
@@ -31,13 +31,6 @@ from bmaya.maya_ui.graphview import items as graph_items, minimap, scene as grap
 OBJECT_NAME = "bmayaRigTemplateEditor"
 DEFAULT_SIZE = (1400, 850)
 TEMPLATE_FILTER = "Rig templates (*.json);;All files (*)"
-ADD_MENU = {
-    "Modules": rig_graph.MODULE_TYPES,
-    "Constraints": rig_graph.CONSTRAINT_TYPES,
-    "Solvers": ("Pose Solver",),
-    "Collisions": ("Push Out",),
-    "Remaps": ("Remap",),
-}
 ORGANIZATION = "bmaya"
 APPLICATION = "RigTemplateEditor"
 RECENT_MAX = 10
@@ -206,7 +199,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.delete_action = delete_action
 
         add_menu = helpmenu.add_menu(bar, "Add")
-        for title, names in ADD_MENU.items():
+        # The module and constraint types are the plugin's: with none loaded those two menus are empty.
+        for title, names in {"Modules": schema.module_types(), "Constraints": schema.constraint_types(), "Solvers": ("Pose Solver",),
+                             "Collisions": ("Push Out",), "Remaps": ("Remap",)}.items():
             sub = QtWidgets.QMenu(title, add_menu)
             add_menu.addMenu(sub)
             for name in names:
@@ -249,7 +244,8 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
 
         validate_menu = helpmenu.add_menu(bar, "Validate")
         helpmenu.add_action(validate_menu, "Check Template", self.check_template, "Check the names, references and parent loops that can be found from the file alone.")
-        helpmenu.add_action(validate_menu, "Check With RigModules", None, "Runs RigModules' own validation. Arrives with the schema command.").setEnabled(False)
+        helpmenu.add_action(validate_menu, "Check With RigModules", self.check_with_rigmodules, "Runs RigModules' own read phase checks on the template: "
+                            "keys, arguments, names, module types and parent structure. It does not resolve joints, so a clean result is not a build.")
 
         help_menu = helpmenu.add_help_menu(bar, [helpmenu.HelpLink("Rig Templates", helpmenu.rigmodules_doc("templates.md")),
                                                  helpmenu.HelpLink("Modules", helpmenu.rigmodules_doc("modules.md"))])
@@ -610,6 +606,20 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.scene.load(graph, self.scene.current_state())
         self._refresh_status()
         self._say("No problems found." if not graph.problems else f"{len(graph.problems)} problems found.")
+
+    def check_with_rigmodules(self) -> None:
+        """Sends the template's text to RigModules' validation and lists what it reports."""
+        if not self.template:
+            self._say("Load a template first.")
+            return
+        problems = schema.validate(json.dumps(self.template))
+        if problems is None:
+            self._say("The RigModules plugin is not loaded, so there is nothing to check against.")
+        elif not problems:
+            self._say("RigModules found no problems.")
+        else:
+            self._say(f"RigModules found {len(problems)} problems.")
+            widgets.show_text_dialog(self, "Check With RigModules", "\n".join(f"{problem.where}: {problem.message}" for problem in problems))
 
     def _refresh_status(self) -> None:
         graph = self.scene.graph

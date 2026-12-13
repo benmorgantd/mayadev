@@ -2,11 +2,11 @@
 constraint or solver is a node whose drivers are edges and whose targets are the plugs it sits on (the editor draws it as
 a pill on the target module). Read only: nothing here writes a template.
 
-Ports are derived from what the template names, so a module that connects nothing shows no ports. RigModules' schema
-command (planned) will add the unconnected ones.
+Ports come from RigModules' schema (`schema.ports`): every child plug and socket a module has with its arguments, connected or not.
+With no plugin loaded there is no schema, so a node shows only the ports the template names and nothing is checked against the rules.
 
-`check` gives the problems that can be found from the template alone (names, references, loops). RigModules' own validation
-runs when the rig is built and is the final word.
+`check` gives the problems that can be found from the template alone (names, references, loops). `schema.validate` runs RigModules'
+own read-phase checks, and the build is the final word.
 """
 
 from __future__ import annotations
@@ -15,25 +15,14 @@ import dataclasses
 import math
 import re
 
-from bmaya.core.rigtemplate import args as module_args, ramp
+from bmaya.core.rigtemplate import ramp, schema
 
 LAYOUT_ID = "layout_00_M_MOD"
 MODULE, CONSTRAINT, SOLVER, COLLISION, REMAP, LAYOUT = "module", "constraint", "solver", "collision", "remap", "layout"
 DAG, MATRIX, DRIVER = "dag", "matrix", "driver"
 SIDE_LETTERS = {"Left": "L", "Right": "R", "Center": "M"}
-MODULE_TYPES = ("FkChain", "FkHierarchy", "SingleJoint", "Aim", "TwoBoneIk", "Ribbon", "ReverseFoot")
-CONSTRAINT_TYPES = ("Parent", "Orient", "Point", "Swing", "Twist")
-CHANNEL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")   # a remap channel's name
-# Pose solver settings and their allowed values (RigModules docs/templates.md, Pose solvers); the first is the default.
-SOLVER_MODES = ("matrix", "float")
-SOLVER_KERNELS = ("gaussian", "inverseQuadratic", "linear")
-SOLVER_METRICS = ("rotation", "translation", "full")
-NAME_PATTERN = re.compile(r"^(?P<base>[a-z][A-Za-z0-9]*)_(?P<index>\d\d)_(?P<side>[LRM])_(?P<kind>[A-Z]+)$")
 _SIDE_TOKEN = re.compile(r"_([LR])_")
 MAX_SUMMARY_LINES = 12
-# Child plugs that have no control (RigModules docs/templates.md, parentStructure), by name. An anchored Ribbon's start, mid and end are
-# added by build_graph. RigModules' schema command will say this per module and make the list unnecessary.
-CONTROLLESS_PLUGS = ("ikTarget", "aim", "endFollow")
 
 
 def swap_side(name: str) -> str:
@@ -41,10 +30,20 @@ def swap_side(name: str) -> str:
     return _SIDE_TOKEN.sub(lambda match: "_R_" if match.group(1) == "L" else "_L_", name, count=1)
 
 
+def parse_name(name: str) -> tuple[str, str, str, str] | None:
+    """`shoulderSpace_00_L_CON` -> (`shoulderSpace`, `00`, `L`, `CON`), or None when the name does not follow the convention (or there is
+    no schema to say what the convention is)."""
+    pattern = schema.name_pattern()
+    if pattern is None or not pattern.match(name):
+        return None
+    base, index, side, kind = name.rsplit("_", 3)
+    return base, index, side, kind
+
+
 def base_name(name: str) -> str:
     """`shoulderSpace_00_L_CON` -> `shoulderSpace`; a name that does not follow the convention comes back whole."""
-    match = NAME_PATTERN.match(name)
-    return match.group("base") if match else name
+    parsed = parse_name(name)
+    return parsed[0] if parsed else name
 
 
 @dataclasses.dataclass(frozen=True)
@@ -67,6 +66,7 @@ class Node:
     sockets: list[str] = dataclasses.field(default_factory=list)    # sockets other nodes read
     plug_choices: list[str] = dataclasses.field(default_factory=list)     # every plug and socket the module can be connected through,
     socket_choices: list[str] = dataclasses.field(default_factory=list)   # for the menu a drop on its body offers (bind_3 of a ribbon)
+    port_info: dict[tuple[bool, str], schema.Port] = dataclasses.field(default_factory=dict)   # (outgoing, name) -> the schema's port
     summary: list[str] = dataclasses.field(default_factory=list)    # moduleArgs as short lines, for the full collapse mode
     targets: list[str] = dataclasses.field(default_factory=list)    # constraint and solver: module.plug ids
     drivers: list[Driver] = dataclasses.field(default_factory=list)
@@ -126,9 +126,7 @@ class Graph:
 
 def is_controlless(entry: dict, plug: str) -> bool:
     """True for a child plug that has no control, so it can only name where its matrix comes from (matrixParentStructure)."""
-    if plug in CONTROLLESS_PLUGS:
-        return True
-    return plug in ("start", "mid", "end") and "anchorJoints" in (entry.get("moduleArgs") or {})
+    return schema.is_matrix_only(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {}, plug)
 
 
 def split_ref(ref: str) -> tuple[str, str]:
@@ -139,13 +137,13 @@ def split_ref(ref: str) -> tuple[str, str]:
 
 def ref_choices(template: dict) -> tuple[list[str], list[str]]:
     """(`module.plug` of every child plug that has a control, `module.socket` of every socket) over the template's modules and the layout,
-    for the choosers of a constraint's target and drivers. The plugs and sockets come from the stopgap table (`args.all_ports`)."""
+    for the choosers of a constraint's target and drivers."""
     plugs: list[str] = []
     sockets: list[str] = [f"{LAYOUT_ID}.end"]
     for entry in template.get("rigModules", []) or []:
         if not isinstance(entry, dict) or not entry.get("name"):
             continue
-        module_plugs, module_sockets = module_args.all_ports(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {})
+        module_plugs, module_sockets = schema.port_names(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {})
         plugs += [f"{entry['name']}.{plug}" for plug in module_plugs if not is_controlless(entry, plug)]
         sockets += [f"{entry['name']}.{socket}" for socket in module_sockets]
     return plugs, sockets
@@ -183,7 +181,10 @@ def build_graph(template: dict) -> Graph:
             continue
         node = Node(name, MODULE, str(entry.get("moduleType", "")), index=index, side=str(entry.get("side", "Center")),
                     mirror=bool(entry.get("mirror", False)), summary=summarize_args(entry.get("moduleArgs", {}) or {}))
-        node.plug_choices, node.socket_choices = module_args.all_ports(node.type, entry.get("moduleArgs") or {})
+        listed = schema.ports(node.type, entry.get("moduleArgs") or {})
+        node.port_info = {(port.outgoing, port.name): port for port in listed}
+        node.plug_choices = [port.name for port in listed if not port.outgoing]
+        node.socket_choices = [port.name for port in listed if port.outgoing]
         graph.nodes[name] = node
         if node.mirror:
             if node.side not in ("Left", "Right"):
@@ -228,13 +229,16 @@ def _problem(graph: Graph, node_id: str, message: str) -> None:
 
 
 def _check_name(graph: Graph, node: Node, kind: str) -> None:
-    match = NAME_PATTERN.match(node.id)
     if node.id == LAYOUT_ID:
         _problem(graph, node.id, "This name is reserved for the layout module.")
-    elif match is None or match.group("kind") != kind:
+        return
+    if schema.name_pattern() is None:
+        return   # no schema, so no rule to check against
+    parsed = parse_name(node.id)
+    if parsed is None or parsed[3] != kind:
         _problem(graph, node.id, f"The name must follow <camelCaseName>_##_<L|R|M>_{kind}.")
-    elif node.kind == MODULE and SIDE_LETTERS.get(node.side) != match.group("side"):
-        _problem(graph, node.id, f"The side letter {match.group('side')} does not match side {node.side}.")
+    elif node.kind == MODULE and SIDE_LETTERS.get(node.side) != parsed[2]:
+        _problem(graph, node.id, f"The side letter {parsed[2]} does not match side {node.side}.")
 
 
 def _resolve(graph: Graph, mirrored: dict[str, str], ref: str) -> tuple[str | None, str, bool, bool]:
@@ -319,8 +323,9 @@ def _add_pill(graph: Graph, mirrored: dict[str, str], entry: object, kind: str, 
 
 def _check_constraint(graph: Graph, node: Node, entry: dict) -> None:
     """What RigModules' docs/templates.md says about a constraint and the template alone can show."""
-    if node.type not in CONSTRAINT_TYPES:
-        _problem(graph, node.id, f"{node.type!r} is not a constraint type ({', '.join(CONSTRAINT_TYPES)}).")
+    types = schema.constraint_types()
+    if types and node.type not in types:
+        _problem(graph, node.id, f"{node.type!r} is not a constraint type ({', '.join(types)}).")
     if not node.drivers:
         _problem(graph, node.id, "It has no drivers.")
     labels = [driver.label or driver.ref for driver in node.drivers]
@@ -335,8 +340,8 @@ def _check_constraint(graph: Graph, node: Node, entry: dict) -> None:
 
 def _check_solver(graph: Graph, node: Node, entry: dict) -> None:
     """What RigModules' docs/templates.md says about a pose solver and the template alone can show."""
-    for key, allowed in (("mode", SOLVER_MODES), ("kernel", SOLVER_KERNELS), ("metric", SOLVER_METRICS)):
-        if key in entry and entry[key] not in allowed:
+    for key, allowed in (("mode", schema.solver_values("modes")), ("kernel", schema.solver_values("kernels")), ("metric", schema.solver_values("metrics"))):
+        if allowed and key in entry and entry[key] not in allowed:
             _problem(graph, node.id, f"{key} must be one of {', '.join(allowed)}, not {entry[key]!r}.")
     if "radius" in entry and entry["radius"] != "auto" and not (isinstance(entry["radius"], (int, float)) and entry["radius"] > 0):
         _problem(graph, node.id, "radius must be a number above 0, or auto.")
@@ -390,7 +395,10 @@ def _check_remap(graph: Graph, node: Node, entry: dict) -> None:
             continue
         label = str(channel.get("name", ""))
         where = f"Channel {label!r}" if label else f"Channel {position}"
-        if not CHANNEL_NAME.match(label):
+        pattern = schema.channel_name_pattern()
+        if not label:
+            _problem(graph, node.id, f"{where} needs a name.")
+        elif pattern is not None and not pattern.match(label):
             _problem(graph, node.id, f"{where} needs a name of letters, digits and _, starting with a letter.")
         elif label in seen:
             _problem(graph, node.id, f"{where}: two channels have this name.")

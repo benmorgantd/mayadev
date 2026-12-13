@@ -1,0 +1,216 @@
+"""What RigModules says a rig template may contain: module types and their `moduleArgs`, child plugs and sockets, control shapes,
+constraint types, solver settings and the naming rule. Everything here is read from the plugin's `cmds.getRigTemplateSchema`, once, so a
+module or an argument added to RigModules shows up in the editor with no change here.
+
+With no plugin loaded there is no schema: `available()` is False, every list is empty, a module's arguments are JSON text and nothing is
+checked. There is no copy to fall back on, because a copy is what goes out of date.
+
+`validate` runs RigModules' own read-phase checks on a template's text (`cmds.validateRigTemplate`).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import functools
+import json
+import re
+
+JOINT, JOINTS, BOOL, INT, FLOAT, CHOICE, VECTOR3, NAME, NAMES, JSON = (
+    "joint", "joints", "bool", "int", "float", "choice", "vector3", "name", "names", "json")
+
+UNLIMITED = 1_000_000          # the schema's largest `maximum` for a joint list means no limit
+SHAPE_DEFAULT = "Box"          # the control shape a module has when `shapeType` is left out
+HIDDEN_SHAPES = ("Axis",)      # the marker locators' shape, not offered for a module's controls
+_PORT_CACHE_SIZE = 512
+
+
+@dataclasses.dataclass(frozen=True)
+class ArgSpec:
+    key: str
+    kind: str
+    required: bool = False
+    default: object = None          # what the module uses when the key is absent (shown as a hint)
+    minimum: float | None = None
+    maximum: float | None = None
+    choices: tuple[str, ...] = ()
+    min_count: int = 0              # JOINTS: the fewest and most selectors
+    max_count: int | None = None
+    tip: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class Port:
+    name: str
+    outgoing: bool                  # a socket (True) gives a matrix to a child plug; a child plug (False) takes one
+    role: str                       # chain, control, bind, ik, aim, matrix or other: the colour in the graph
+    tag: str                        # a word or two for what it is: `ik control`, `bind joint 3`
+    matrix_only: bool = False       # a plug with no control, which only says where a matrix comes from
+
+
+@dataclasses.dataclass(frozen=True)
+class Problem:
+    where: str
+    message: str
+
+
+_schema: dict | None = None
+
+
+def use(schema: dict | None) -> None:
+    """Replaces the schema, for a test. None forgets it, so the next read asks the plugin again."""
+    global _schema
+    _schema = schema
+    _ports.cache_clear()
+
+
+def reset() -> None:
+    use(None)
+
+
+def _read() -> dict:
+    global _schema
+    if _schema is None:
+        try:
+            import maya.cmds as cmds
+            loaded = json.loads(cmds.getRigTemplateSchema())
+        except (ImportError, AttributeError, RuntimeError, ValueError):
+            return {}
+        _schema = loaded if isinstance(loaded, dict) else {}
+    return _schema
+
+
+def available() -> bool:
+    return bool(_read())
+
+
+def _names(key: str) -> tuple[str, ...]:
+    return tuple(str(name) for name in _read().get(key, []))
+
+
+def module_types() -> tuple[str, ...]:
+    return tuple(_read().get("modules", {}))
+
+
+def module_version(module_type: str) -> int | None:
+    version = _read().get("modules", {}).get(module_type, {}).get("moduleVersion")
+    return version if isinstance(version, int) else None
+
+
+def constraint_types() -> tuple[str, ...]:
+    return _names("constraintTypes")
+
+
+def control_shapes() -> tuple[str, ...]:
+    return tuple(shape for shape in _names("controlShapes") if shape not in HIDDEN_SHAPES)
+
+
+def solver_values(key: str) -> tuple[str, ...]:
+    """`modes`, `kernels` or `metrics` of a pose solver; the first is the default."""
+    return tuple(str(name) for name in _read().get("poseSolver", {}).get(key, []))
+
+
+def remap_interps() -> tuple[str, ...]:
+    return _names("remapInterps")
+
+
+def sides() -> tuple[str, ...]:
+    return _names("sides")
+
+
+def layout_module() -> str:
+    return str(_read().get("layoutModule", "layout_00_M_MOD"))
+
+
+def name_pattern() -> re.Pattern | None:
+    """The rule every joint, control, module and constraint name follows, or None with no schema (nothing is checked then)."""
+    pattern = _read().get("naming", {}).get("pattern")
+    return _compiled(pattern) if isinstance(pattern, str) else None
+
+
+@functools.lru_cache(maxsize=4)
+def _compiled(pattern: str) -> re.Pattern:
+    return re.compile(pattern)
+
+
+def channel_name_pattern() -> re.Pattern | None:
+    """The rule a remap channel's name follows, or None with no schema."""
+    pattern = _read().get("naming", {}).get("remapChannelPattern")
+    return _compiled(pattern) if isinstance(pattern, str) else None
+
+
+def name_form() -> str:
+    return str(_read().get("naming", {}).get("form", ""))
+
+
+def key_set(section: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(required keys, optional keys) of a template section: `module`, `constraint`, `collision`, `remapChannel` and the others."""
+    keys = _read().get("keySets", {}).get(section, {})
+    return tuple(keys.get("required", [])), tuple(keys.get("optional", []))
+
+
+def _spec(item: dict) -> ArgSpec:
+    kind = str(item.get("kind", JSON))
+    minimum, maximum = item.get("minimum"), item.get("maximum")
+    counts = kind == JOINTS
+    return ArgSpec(key=str(item["key"]), kind=kind, required=bool(item.get("required", False)), default=item.get("default"),
+                   minimum=None if counts else minimum, maximum=None if counts else maximum, choices=tuple(item.get("choices", ())),
+                   min_count=int(minimum or 0) if counts else 0,
+                   max_count=int(maximum) if counts and maximum is not None and maximum < UNLIMITED else None, tip=str(item.get("tip", "")))
+
+
+def spec_for(module_type: str) -> tuple[ArgSpec, ...]:
+    """The moduleArgs of a module type; an unknown type, or no schema, has none, so every key shows as JSON."""
+    return tuple(_spec(item) for item in _read().get("modules", {}).get(module_type, {}).get("args", []))
+
+
+def missing_required(module_type: str, args: dict) -> list[str]:
+    return [spec.key for spec in spec_for(module_type) if spec.required and spec.key not in args]
+
+
+@functools.lru_cache(maxsize=_PORT_CACHE_SIZE)
+def _ports(module_type: str, args_text: str) -> tuple[Port, ...]:
+    if module_type not in _read().get("modules", {}):
+        return ()
+    try:
+        import maya.cmds as cmds
+        listed = json.loads(cmds.getRigTemplateSchema(moduleType=module_type, moduleArgs=args_text)).get("ports", [])
+    except (ImportError, AttributeError, RuntimeError, ValueError):
+        return ()
+    return tuple(Port(str(port["name"]), port.get("side") == "socket", str(port.get("role", "other")), str(port.get("tag", "")),
+                      bool(port.get("matrixOnly", False))) for port in listed)
+
+
+def ports(module_type: str, module_args: dict | None = None) -> tuple[Port, ...]:
+    """Every child plug and socket a module of this type has with these arguments, plugs first, in the module's own order. The plugin
+    works them out, because they follow the arguments (a Ribbon's form, a chain's joint count)."""
+    try:
+        text = json.dumps(module_args if isinstance(module_args, dict) else {}, sort_keys=True)
+    except (TypeError, ValueError):
+        text = "{}"
+    return _ports(module_type, text)
+
+
+def port_names(module_type: str, module_args: dict | None = None) -> tuple[list[str], list[str]]:
+    """(child plug names, socket names) of `ports`."""
+    listed = ports(module_type, module_args)
+    return [port.name for port in listed if not port.outgoing], [port.name for port in listed if port.outgoing]
+
+
+def is_matrix_only(module_type: str, module_args: dict | None, plug: str) -> bool:
+    """True for a child plug that has no control, so it can only name where its matrix comes from (matrixParentStructure)."""
+    return any(port.matrix_only and port.name == plug and not port.outgoing for port in ports(module_type, module_args))
+
+
+def validate(template_text: str) -> list[Problem] | None:
+    """RigModules' read-phase checks on a template's text, errors then warnings (a warning's message starts `warning: `). None when
+    the plugin is not loaded. It does not resolve joints or check constraints, collisions or loops, so a clean result is not a build."""
+    if not available():
+        return None
+    try:
+        import maya.cmds as cmds
+        report = json.loads(cmds.validateRigTemplate(template=template_text))
+    except (ImportError, AttributeError, RuntimeError, ValueError):
+        return None
+    problems = [Problem(str(item.get("where", "")), str(item.get("message", ""))) for item in report.get("errors", [])]
+    problems += [Problem(str(item.get("where", "")), "warning: " + str(item.get("message", ""))) for item in report.get("warnings", [])]
+    return problems

@@ -10,8 +10,14 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from bmaya.core.rigtemplate import args, edit, graph, jsonfmt
+import rigmodules_plugin
+from bmaya.core.rigtemplate import edit, graph, jsonfmt, schema
+
+
+def setUpModule():
+    rigmodules_plugin.load()
 
 
 def template():
@@ -203,38 +209,84 @@ class PortsTest(unittest.TestCase):
     def test_a_module_offers_its_ports_before_the_template_uses_them(self):
         node = graph.build_graph({"rigModules": [{"moduleType": "TwoBoneIk", "name": "arm_00_L_MOD", "side": "Left"}]}).nodes["arm_00_L_MOD"]
         self.assertEqual(node.plugs, [])   # nothing is connected: partial mode draws nothing
-        self.assertEqual(node.plug_choices[:4], ["start", "ik", "pole", "ikTarget"])
+        self.assertEqual(node.plug_choices[:3], ["start", "ik", "pole"])
         self.assertIn("settings", node.socket_choices)
+        self.assertTrue(node.port_info[(False, "ikTarget")].matrix_only)
 
     def test_a_ribbon_s_plugs_follow_its_form(self):
-        self.assertEqual(args.ports_of("Ribbon", {"anchorJoints": []})[0], ["start", "mid", "end", "settings"])
-        self.assertEqual(args.ports_of("Ribbon", {"fkStyle": True})[0], ["start"])
-        self.assertEqual(args.ports_of("Ribbon", {})[0], ["start", "end"])
+        self.assertEqual(schema.port_names("Ribbon", {"anchorJoints": []})[0], ["start", "mid", "end", "settings"])
+        self.assertEqual(schema.port_names("Ribbon", {"fkStyle": True})[0][0], "start")
+        self.assertIn("endFollow", schema.port_names("Ribbon", {"fkStyle": True})[0])
+        self.assertEqual(schema.port_names("Ribbon", {})[0], ["start", "end"])
+
+    def test_numbered_sockets_follow_the_arguments(self):
+        joints = [["Center", name] for name in "abcd"]
+        self.assertEqual([name for name in schema.port_names("FkChain", {"joints": joints})[1] if name.startswith("index_")],
+                         [f"index_{n}" for n in range(4)])
 
     def test_the_layout_always_offers_its_end(self):
         self.assertEqual(graph.build_graph({}).nodes[graph.LAYOUT_ID].sockets, ["end"])
 
 
-class ArgTableTest(unittest.TestCase):
+class WithoutPluginTest(unittest.TestCase):
+    """No schema: the editor offers nothing it would have to guess, and checks nothing."""
 
-    def test_every_module_type_the_editor_adds_has_a_table(self):
-        for module_type in graph.MODULE_TYPES:
-            if module_type != "Layout":
-                self.assertIn(module_type, args.MODULE_ARGS, module_type)
+    def setUp(self):
+        schema.use({})
+        self.addCleanup(schema.reset)
+
+    def test_nothing_is_offered_and_arguments_are_json(self):
+        self.assertFalse(schema.available())
+        self.assertEqual((schema.module_types(), schema.constraint_types(), schema.control_shapes()), ((), (), ()))
+        self.assertEqual(schema.spec_for("FkChain"), ())
+        self.assertEqual(schema.port_names("FkChain", {}), ([], []))
+        self.assertIsNone(schema.validate("{}"))
+        with self.assertRaises(edit.EditError):
+            edit.add_module({}, "FkChain")
+
+    def test_names_are_not_checked(self):
+        problems = graph.build_graph({"rigModules": [{"moduleType": "FkChain", "name": "leg_l"}]}).problems
+        self.assertEqual(problems, [])
+
+
+class SchemaTest(unittest.TestCase):
+
+    def test_every_module_type_has_arguments(self):
+        self.assertTrue(schema.available())
+        self.assertIn("FkChain", schema.module_types())
+        for module_type in schema.module_types():
+            self.assertTrue(schema.spec_for(module_type), module_type)
 
     def test_required_args_are_reported_missing(self):
-        self.assertEqual(args.missing_required("Aim", {"aim": ["Left", "eye"]}), ["target", "up"])
-        self.assertEqual(args.missing_required("Unknown", {}), [])
+        self.assertEqual(schema.missing_required("Aim", {"aim": ["Left", "eye"]}), ["target", "up"])
+        self.assertEqual(schema.missing_required("Unknown", {}), [])
 
-    def test_the_table_knows_every_arg_of_the_reference_templates(self):
+    def test_a_joint_list_carries_its_counts(self):
+        joints = next(spec for spec in schema.spec_for("TwoBoneIk") if spec.key == "joints")
+        self.assertEqual((joints.min_count, joints.max_count), (3, 3))
+        chain = next(spec for spec in schema.spec_for("FkChain") if spec.key == "joints")
+        self.assertEqual((chain.min_count, chain.max_count), (1, None))
+
+    def test_the_name_rule_is_the_plugins(self):
+        self.assertEqual(graph.parse_name("shoulderSpace_00_L_CON"), ("shoulderSpace", "00", "L", "CON"))
+        self.assertIsNone(graph.parse_name("leg_l"))
+        self.assertEqual(graph.base_name("leg_l"), "leg_l")
+
+    def test_validate_reports_with_a_path(self):
+        problems = schema.validate(json.dumps({"rigModules": [{"moduleType": "Nope", "name": "x_00_M_MOD"}]}))
+        self.assertTrue(problems)
+        self.assertTrue(all(problem.where and problem.message for problem in problems))
+
+    def test_the_reference_templates_pass_validation_and_use_known_arguments(self):
         path = os.environ.get("RIG_TEMPLATE_REFERENCE", "")
         if not path or not os.path.isfile(path):
-            self.skipTest("set RIG_TEMPLATE_REFERENCE to a template.json (viking, solomon) to check the table against it")
+            self.skipTest("set RIG_TEMPLATE_REFERENCE to a template.json (viking, solomon) to check the schema against it")
         with open(path, encoding="utf-8") as stream:
-            data = json.load(stream)
-        unknown = sorted({(entry["moduleType"], key) for entry in data.get("rigModules", []) for key in entry.get("moduleArgs", {})
-                          if key not in {spec.key for spec in args.spec_for(entry["moduleType"])}})
+            text = stream.read()
+        unknown = sorted({(entry["moduleType"], key) for entry in json.loads(text).get("rigModules", []) for key in entry.get("moduleArgs", {})
+                          if key not in {spec.key for spec in schema.spec_for(entry["moduleType"])}})
         self.assertEqual(unknown, [])
+        self.assertEqual([problem for problem in schema.validate(text) if not problem.message.startswith("warning: ")], [])
 
 
 class WriterTest(unittest.TestCase):

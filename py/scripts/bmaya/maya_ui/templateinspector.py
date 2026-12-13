@@ -10,8 +10,7 @@ import json
 
 from PySide6 import QtCore, QtWidgets
 
-from bmaya.core.rigtemplate import args as module_args
-from bmaya.core.rigtemplate import edit, graph as rig_graph
+from bmaya.core.rigtemplate import edit, graph as rig_graph, schema
 from bmaya.maya_ui import filtercombo, remapfields, templatefields, theme, widgets
 
 RIG_FIELDS = (("rigName", "Rig name", "The rig's name."), ("rigTemplateName", "Template name", "The template's own name."),
@@ -98,12 +97,13 @@ class Inspector(QtWidgets.QScrollArea):
             edit.set_field, module=old, key="mirror", value=True if checked else None)))
         form.addRow("", mirror)
         shape = QtWidgets.QComboBox()
-        current = str(entry.get("shapeType") or module_args.SHAPE_DEFAULT)
-        shape.addItems(module_args.SHAPES if current in module_args.SHAPES else (current,) + module_args.SHAPES)   # a shape the table lacks stays
+        current = str(entry.get("shapeType") or schema.SHAPE_DEFAULT)
+        shapes = schema.control_shapes()
+        shape.addItems(shapes if current in shapes else (current,) + shapes)   # a shape the plugin lacks stays
         shape.setCurrentText(current)
-        shape.setToolTip(f"The shape of the module's controls. {module_args.SHAPE_DEFAULT} is the default and is left out of the template.")
+        shape.setToolTip(f"The shape of the module's controls. {schema.SHAPE_DEFAULT} is the default and is left out of the template.")
         shape.activated.connect(lambda _index, old=node.id, combo=shape: self._emit(f"Set shape of {old}", functools.partial(
-            edit.set_field, module=old, key="shapeType", value=None if combo.currentText() == module_args.SHAPE_DEFAULT else combo.currentText())))
+            edit.set_field, module=old, key="shapeType", value=None if combo.currentText() == schema.SHAPE_DEFAULT else combo.currentText())))
         form.addRow("Shape", shape)
 
         arguments = widgets.CollapsibleSection("Arguments")
@@ -112,12 +112,12 @@ class Inspector(QtWidgets.QScrollArea):
         arguments.content_layout.addLayout(args_form)
         layout.addWidget(arguments)
         args = entry.get("moduleArgs") or {}
-        known = module_args.spec_for(node.type)
+        known = schema.spec_for(node.type)
         for spec in known:
             args_form.addRow(self._label(spec), self._arg_widget(node.id, spec, args.get(spec.key)))
         for key in args:
             if key not in {spec.key for spec in known}:
-                args_form.addRow(key, self._arg_widget(node.id, module_args.ArgSpec(key, module_args.JSON, tip="Not in the editor's table: edited as JSON."), args[key]))
+                args_form.addRow(key, self._arg_widget(node.id, schema.ArgSpec(key, schema.JSON, tip="Not in RigModules' schema: edited as JSON." if schema.available() else "RigModules is not loaded: edited as JSON."), args[key]))
 
         for structure in edit.PARENT_KEYS:
             layout.addWidget(self._parents_section(node.id, structure, entry.get(structure) or {}))
@@ -158,13 +158,15 @@ class Inspector(QtWidgets.QScrollArea):
         form.addRow("Name", name)
 
         kind = QtWidgets.QComboBox()
-        kind.addItems(rig_graph.CONSTRAINT_TYPES)
-        kind.setCurrentText(str(entry.get("type") or rig_graph.CONSTRAINT_TYPES[0]))
+        types = schema.constraint_types()   # the first is the default, which the entry leaves out
+        default_type = types[0] if types else ""
+        kind.addItems(types if str(entry.get("type") or default_type) in types else (str(entry.get("type")),) + types)
+        kind.setCurrentText(str(entry.get("type") or default_type))
         kind.setToolTip("What the active driver gives the control: Parent all of it, Orient its rotation, Point its position, Swing its swing "
                         "without the twist, Twist only its twist about the control's X.")
         kind.activated.connect(lambda _index: self._emit(f"Set type of {name_of}", functools.partial(
             edit.set_entry_field, key="constraints", name=name_of, field="type",
-            value=None if kind.currentText() == rig_graph.CONSTRAINT_TYPES[0] else kind.currentText())))
+            value=None if kind.currentText() == default_type else kind.currentText())))
         form.addRow("Type", kind)
 
         target = filtercombo.FilterCombo(plug_refs)
@@ -214,7 +216,8 @@ class Inspector(QtWidgets.QScrollArea):
         page, form = self._new_page("PoseSolver")
         layout = page.layout()
         plug_refs, socket_refs = rig_graph.ref_choices(template)
-        mode = str(entry.get("mode") or rig_graph.SOLVER_MODES[0])
+        modes, kernels, metrics = (schema.solver_values(key) for key in ("modes", "kernels", "metrics"))   # the first of each is its default
+        mode = str(entry.get("mode") or (modes[0] if modes else "matrix"))
         name = templatefields.NameEdit()
         name.set_value(node.id)
         name.setToolTip("The solver's name: <camelCaseName>_##_<L|R|M>_CON. Unique among constraints, solvers, collisions and remaps.")
@@ -230,13 +233,13 @@ class Inspector(QtWidgets.QScrollArea):
         drivers = templatefields.SolverDriverList(socket_refs, mode)
         drivers.set_value(entry.get("drivers") or [])
         drivers.changed.connect(lambda rows: self._emit(f"Set drivers of {name_of}", functools.partial(edit.set_solver_drivers, name=name_of, drivers=rows)))
-        mode_box = self._choice("poseSolvers", name_of, "mode", rig_graph.SOLVER_MODES, mode,
+        mode_box = self._choice("poseSolvers", name_of, "mode", modes, mode,
                                 "matrix: the drivers are socket or control matrices. float: the drivers are control channels.")
         mode_box.currentTextChanged.connect(drivers.set_mode)
         form.addRow("mode", mode_box)
-        form.addRow("kernel", self._choice("poseSolvers", name_of, "kernel", rig_graph.SOLVER_KERNELS, str(entry.get("kernel") or rig_graph.SOLVER_KERNELS[0]),
+        form.addRow("kernel", self._choice("poseSolvers", name_of, "kernel", kernels, str(entry.get("kernel") or (kernels[0] if kernels else "")),
                                            "How a pose's weight falls off with distance."))
-        form.addRow("metric", self._choice("poseSolvers", name_of, "metric", rig_graph.SOLVER_METRICS, str(entry.get("metric") or rig_graph.SOLVER_METRICS[0]),
+        form.addRow("metric", self._choice("poseSolvers", name_of, "metric", metrics, str(entry.get("metric") or (metrics[0] if metrics else "")),
                                            "How a matrix distance is measured: rotation, translation, or both (full)."))
         radius = templatefields.NumberField(0.0, 1e6, default=0.0, unset_tip="auto: the mean nearest-pose distance times 1.5.")
         radius.spin.setSpecialValueText("auto")   # the unset value shows as auto; a 0 typed in reads as a number and is reported
@@ -312,11 +315,12 @@ class Inspector(QtWidgets.QScrollArea):
     def _choice(self, key: str, name_of: str, field: str, items: tuple[str, ...], current: str, tip: str) -> QtWidgets.QComboBox:
         """A combo of the allowed values of an entry's field. The first item is the default, and choosing it leaves the field out."""
         combo = QtWidgets.QComboBox()
+        default = items[0] if items else ""
         combo.addItems(items if current in items else (current,) + items)
         combo.setCurrentText(current)
-        combo.setToolTip(f"{tip} {items[0]} is the default and is left out of the template.")
+        combo.setToolTip(f"{tip} {default} is the default and is left out of the template." if default else tip)
         combo.activated.connect(lambda _index: self._emit(f"Set {field} of {name_of}", functools.partial(
-            edit.set_entry_field, key=key, name=name_of, field=field, value=None if combo.currentText() == items[0] else combo.currentText())))
+            edit.set_entry_field, key=key, name=name_of, field=field, value=None if combo.currentText() == default else combo.currentText())))
         return combo
 
     def show_collision(self, template: dict, node: rig_graph.Node) -> None:
@@ -459,7 +463,7 @@ class Inspector(QtWidgets.QScrollArea):
         self._problems_box = None
         return page, form
 
-    def _label(self, spec: module_args.ArgSpec) -> QtWidgets.QLabel:
+    def _label(self, spec: schema.ArgSpec) -> QtWidgets.QLabel:
         label = QtWidgets.QLabel(spec.key + (" *" if spec.required else ""))
         label.setToolTip(spec.tip + ("\nRequired." if spec.required else ""))
         return label
@@ -470,41 +474,41 @@ class Inspector(QtWidgets.QScrollArea):
     def _set_arg(self, module: str, key: str, value: object) -> None:
         self._emit(f"Set {key} of {module}", functools.partial(edit.set_arg, module=module, key=key, value=value))
 
-    def _arg_widget(self, module: str, spec: module_args.ArgSpec, value: object) -> QtWidgets.QWidget:
+    def _arg_widget(self, module: str, spec: schema.ArgSpec, value: object) -> QtWidgets.QWidget:
         kind = spec.kind
         change = functools.partial(self._set_arg, module, spec.key)
         field: QtWidgets.QWidget
-        if kind == module_args.JOINTS:
+        if kind == schema.JOINTS:
             field = templatefields.JointList(minimum=spec.min_count if spec.required else 0, maximum=spec.max_count)
             field.set_value(value if isinstance(value, list) else [])
             field.changed.connect(lambda selectors: change([selector for selector in selectors if selector[1]] or None))
-        elif kind == module_args.JOINT:
+        elif kind == schema.JOINT:
             field = templatefields.JointSelector()
             field.set_value(value if isinstance(value, list) else [])
             field.changed.connect(lambda selector: change(selector if selector[1] else None))
-        elif kind == module_args.BOOL:
+        elif kind == schema.BOOL:
             field = QtWidgets.QCheckBox()
             field.setChecked(bool(value if value is not None else spec.default))
             field.toggled.connect(lambda checked: change(None if checked == bool(spec.default) else checked))
-        elif kind in (module_args.INT, module_args.FLOAT):
+        elif kind in (schema.INT, schema.FLOAT):
             field = templatefields.NumberField(spec.minimum if spec.minimum is not None else -1e6, spec.maximum if spec.maximum is not None else 1e6,
-                                               default=spec.default if spec.default is not None else (spec.minimum or 0), integer=kind == module_args.INT)
+                                               default=spec.default if spec.default is not None else (spec.minimum or 0), integer=kind == schema.INT)
             field.set_value(value)
             field.changed.connect(change)
-        elif kind == module_args.CHOICE:
+        elif kind == schema.CHOICE:
             field = QtWidgets.QComboBox()
             field.addItems(spec.choices)
             field.setCurrentText(str(value if value is not None else spec.default))
             field.activated.connect(lambda _index, combo=field: change(None if combo.currentText() == spec.default else combo.currentText()))
-        elif kind == module_args.VECTOR3:
+        elif kind == schema.VECTOR3:
             field = templatefields.VectorField()
             field.set_value(value)
             field.changed.connect(change)
-        elif kind == module_args.NAMES:
+        elif kind == schema.NAMES:
             field = templatefields.NameList()
             field.set_value(value if isinstance(value, list) else [])
             field.changed.connect(lambda names: change([name for name in names if name] or None))
-        elif kind == module_args.NAME:
+        elif kind == schema.NAME:
             field = templatefields.NameEdit()
             field.set_value(value if isinstance(value, str) else "")
             field.changed.connect(lambda text: change(text or None))
@@ -512,7 +516,7 @@ class Inspector(QtWidgets.QScrollArea):
             field = self._json_field(value, change)
         field.setToolTip(spec.tip)
         self._fields[spec.key] = field
-        return templatefields.padded(field) if kind in (module_args.NAME, module_args.CHOICE, module_args.JSON, module_args.JOINT) else field
+        return templatefields.padded(field) if kind in (schema.NAME, schema.CHOICE, schema.JSON, schema.JOINT) else field
 
     def _json_field(self, value: object, change) -> QtWidgets.QLineEdit:
         field = QtWidgets.QLineEdit("" if value is None else json.dumps(value))

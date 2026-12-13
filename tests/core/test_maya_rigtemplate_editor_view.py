@@ -15,6 +15,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import rigmodules_plugin
+
 try:
     from PySide6 import QtCore, QtTest, QtWidgets
 except ImportError:
@@ -25,7 +27,8 @@ def setUpModule():
     if QtWidgets is None:
         raise unittest.SkipTest("needs PySide6 (mayapy)")
     global _APP
-    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])   # before Maya starts, which would make a QCoreApplication
+    rigmodules_plugin.load()   # the module and port lists are the plugin's
 
 
 class FakeSource:
@@ -476,14 +479,24 @@ class EditorTest(unittest.TestCase):
         self.assertEqual(len(seen), len(theme._NODE_ICONS))   # no two types share a picture
 
     def test_ports_have_a_role_and_a_word_for_what_they_are(self):
-        from bmaya.core.rigtemplate import args
-        self.assertEqual(args.port_role("start"), "chain")
-        self.assertEqual(args.port_role("index_2"), "control")
-        self.assertEqual(args.port_role("bind_0"), "bind")
-        self.assertEqual(args.port_role("pole"), "ik")
-        self.assertEqual(args.port_tag("bind_3", True), "bind joint 3")
-        self.assertEqual(args.port_tag("end", True), "last")
-        self.assertEqual(args.port_tag("ikTarget", False, matrix_only=True), "matrix only")
+        from bmaya.core.rigtemplate import graph as rig_graph
+        from bmaya.maya_ui.graphview import items
+        chain = [["Center", name] for name in ("a", "b", "c")]
+        nodes = rig_graph.build_graph({"rigModules": [
+            {"moduleType": "TwoBoneIk", "name": "arm_00_L_MOD", "side": "Left", "moduleArgs": {"joints": chain}},
+            {"moduleType": "FkChain", "name": "spine_00_M_MOD", "moduleArgs": {"joints": chain}},
+            {"moduleType": "Ribbon", "name": "tail_00_M_MOD", "moduleArgs": {"joints": chain * 2}}]}).nodes
+        ik, spine, ribbon = nodes["arm_00_L_MOD"], nodes["spine_00_M_MOD"], nodes["tail_00_M_MOD"]
+        port = items.Row
+        self.assertEqual(items.port_role(spine, True, "start"), "chain")
+        self.assertEqual(items.port_role(spine, True, "index_2"), "control")
+        self.assertEqual(items.port_role(ribbon, True, "bind_0"), "bind")
+        self.assertEqual(items.port_role(ik, True, "pole"), "ik")
+        self.assertEqual(items.port_role(ik, False, "ikTarget"), "matrix")
+        self.assertEqual(items.row_label(ribbon, port("port", "bind_3"), True, "full"), ("bind_3", "bind joint 3"))
+        self.assertEqual(items.row_label(spine, port("port", "end"), True, "full"), ("end", "last"))
+        self.assertEqual(items.row_label(ik, port("port", "ikTarget"), False, "full"), ("ikTarget", "matrix only"))
+        self.assertEqual(items.row_label(ik, port("port", "pole"), True, "partial"), ("pole", ""))   # the word is for full mode
 
     def test_numbered_ports_fold_under_one_row_and_a_click_opens_it(self):
         from bmaya.maya_ui.graphview import items
@@ -588,11 +601,13 @@ class EditorTest(unittest.TestCase):
         add = next(a for a in self.window.menu_bar.actions() if a.text() == "Add").menu()
         self.assertEqual([a.text() for a in add.actions()], ["Modules", "Constraints", "Solvers", "Collisions", "Remaps"])
         modules = add.actions()[0].menu()
-        self.assertEqual([a.text() for a in modules.actions()],
-                         ["FkChain", "FkHierarchy", "SingleJoint", "Aim", "TwoBoneIk", "Ribbon", "ReverseFoot"])
+        from bmaya.core.rigtemplate import schema
+        self.assertEqual([a.text() for a in modules.actions()], list(schema.module_types()))   # the plugin's own list
+        self.assertIn("TwoBoneIk", [a.text() for a in modules.actions()])
         self.assertTrue(all(a.isEnabled() for a in modules.actions()))
         constraints = next(a for a in add.actions() if a.text() == "Constraints").menu()
-        self.assertEqual([a.text() for a in constraints.actions()], ["Parent", "Orient", "Point", "Swing", "Twist"])
+        self.assertEqual([a.text() for a in constraints.actions()], list(schema.constraint_types()))
+        self.assertEqual(constraints.actions()[0].text(), "Parent")
         self.assertTrue(all(a.isEnabled() for a in constraints.actions()))
         for title in ("Solvers", "Collisions", "Remaps"):
             entries = next(a for a in add.actions() if a.text() == title).menu().actions()
