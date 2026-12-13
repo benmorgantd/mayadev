@@ -623,6 +623,13 @@ class EdgeItem(QtWidgets.QGraphicsPathItem):
         self.setPen(pen)
         self.setZValue(Z_EDGE + (0.5 if hot else 0))
 
+    def paint(self, painter: QtGui.QPainter, option, widget=None) -> None:
+        """The wire only. A selected path item would also draw the dashed box of its bounding rectangle; the highlight (`set_highlight`) is
+        how a selected wire shows."""
+        plain = QtWidgets.QStyleOptionGraphicsItem(option)
+        plain.state &= ~(QtWidgets.QStyle.StateFlag.State_Selected | QtWidgets.QStyle.StateFlag.State_HasFocus)
+        super().paint(painter, plain, widget)
+
     def shape(self) -> QtGui.QPainterPath:
         stroker = QtGui.QPainterPathStroker()
         stroker.setWidth(12)   # a wider target than the line, so it can be clicked

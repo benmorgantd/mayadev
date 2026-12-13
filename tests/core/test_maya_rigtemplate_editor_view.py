@@ -537,6 +537,27 @@ class EditorTest(unittest.TestCase):
         self.scene.set_hover_port("spine_00_M_MOD", None)
         self.assertFalse([e for e in self.scene.edges if e.pen().width() > 2 and e.edge.kind != "driver"])
 
+    def test_a_selected_wire_is_highlighted_but_draws_no_selection_box(self):
+        from PySide6 import QtGui
+        wire = next(e for e in self.scene.edges if e.isVisible() and e.flags() & e.GraphicsItemFlag.ItemIsSelectable)
+
+        def drawn(state):
+            image = QtGui.QImage(400, 400, QtGui.QImage.Format.Format_ARGB32)
+            image.fill(0)
+            painter = QtGui.QPainter(image)
+            painter.translate(-wire.boundingRect().left() + 10, -wire.boundingRect().top() + 10)
+            option = QtWidgets.QStyleOptionGraphicsItem()
+            option.state = state
+            wire.paint(painter, option)
+            painter.end()
+            return image
+
+        plain = drawn(QtWidgets.QStyle.StateFlag.State_None)
+        picked = drawn(QtWidgets.QStyle.StateFlag.State_Selected | QtWidgets.QStyle.StateFlag.State_HasFocus)
+        self.assertEqual(plain, picked)   # the dashed bounding box of a selected path item is not drawn
+        wire.setSelected(True)
+        self.assertGreater(wire.pen().widthF(), 2.0)   # the highlight is what shows the selection
+
     def test_delete_is_in_the_edit_menu_on_the_delete_key(self):
         edit = next(a for a in self.window.menu_bar.actions() if a.text() == "Edit").menu()
         delete = next(a for a in edit.actions() if a.text() == "Delete")
