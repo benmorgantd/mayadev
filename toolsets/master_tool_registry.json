@@ -194,6 +194,18 @@
             "enabled": true
         },
         {
+            "id": "rigmodules.panels.rig_template_editor",
+            "name": "Rig Template Editor",
+            "short_name": "Template Editor",
+            "call": {
+                "module": "bmaya.maya_ui.rigtemplateeditor",
+                "function": "show_window",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
             "id": "rigmodules.control.select_all",
             "name": "Select All Controls",
             "short_name": "Sel Ctrls",

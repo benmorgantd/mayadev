@@ -172,6 +172,7 @@ Most tools act on the **active rig**, so nobody selects a rig root ([below](#the
 | Active Rig Panel | Opens the [active rig panel](#the-active-rig-panel), docked beside the Attribute Editor (`bmaya.maya_ui.rigpanel.show_window`) |
 | Library Browser | Opens the [library browser](#the-library-browser), docked the same way (`bmaya.maya_ui.librarybrowser.show_window`) |
 | Pose Solvers | Opens the [Pose Solvers editor](pose-solvers.md), docked the same way (`bmaya.maya_ui.posesolvers.show_window`): a rig's pose solvers and their poses with live weights, New solver (a name, mode, drivers and targets, made on the rig and kept in the scene only, with **Copy template entry** for the template), Zero, ghosts, Add, Combo, Rename, Remove, Mirror to, Capture, Go to Pose, a **Tools** menu (Select Target Controls, Save Poses to the asset or to a file and Load Poses from either, Mirror All Poses to Twin, Copy Poses to Solver, Solver Settings (kernel and radius), Copy Template Entry, Create Solvers from File, Check Solver, Print Solver, Print Remap, and Edit and Delete Solver) and a **Help** menu |
+| Rig Template Editor | Opens the [Rig Template Editor](rig-template-editor.md), a floating window (`rigmodules.panels.rig_template_editor`): a rig template as a node graph with a properties sidebar |
 | Asset Editor | Opens the [Asset Editor](#the-asset-editor), docked the same way (`bmaya.maya_ui.asseteditor.show_window`) |
 
 #### asset

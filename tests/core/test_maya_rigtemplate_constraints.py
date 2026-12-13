@@ -1,0 +1,231 @@
+"""Constraints in the Rig Template Editor: the edit functions, what the graph says about a constraint, and the sidebar form with the Add
+menu, offscreen in mayapy. The look is checked by hand in a GUI Maya.
+
+Run with tests/core/run.bat, or: mayapy -m unittest discover -s tests/core -p "test_maya_rigtemplate_constraints.py"
+"""
+
+import copy
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import test_maya_rigtemplate_editor_view as base
+from test_maya_rigtemplate_editor_view import setUpModule  # noqa: F401  (unittest runs it)
+
+from bmaya.core.rigtemplate import edit, graph as rig_graph
+
+try:
+    from PySide6 import QtWidgets
+except ImportError:
+    QtWidgets = None
+
+
+def constraint(template, name):
+    return next(entry for entry in template["constraints"] if entry["name"] == name)
+
+
+class ConstraintEditTest(unittest.TestCase):
+    def template(self):
+        return copy.deepcopy(base.TEMPLATE)
+
+    def test_a_new_constraint_has_no_target_and_no_drivers(self):
+        template = self.template()
+        name = edit.add_constraint(template, "Twist")
+        self.assertEqual(name, "space_00_M_CON")
+        self.assertEqual(constraint(template, name), {"name": name, "type": "Twist", "drivers": []})
+
+    def test_parent_the_default_type_is_left_out_and_names_stay_unique(self):
+        template = self.template()
+        first, second = edit.add_constraint(template, "Parent"), edit.add_constraint(template, "Parent")
+        self.assertNotIn("type", constraint(template, first))
+        self.assertNotEqual(first, second)
+
+    def test_an_unknown_type_is_refused(self):
+        with self.assertRaises(edit.EditError):
+            edit.add_constraint(self.template(), "Banana")
+
+    def test_the_target_is_a_plug_or_a_control_and_one_replaces_the_other(self):
+        template = self.template()
+        name = edit.add_constraint(template, "Parent")
+        edit.set_constraint_target(template, name, "arm_00_L_MOD.start")
+        self.assertEqual(constraint(template, name)["target"], "arm_00_L_MOD.start")
+        edit.set_constraint_target(template, name, ["Left", "lowerArm"])
+        self.assertNotIn("target", constraint(template, name))
+        self.assertEqual(constraint(template, name)["targetControl"], ["Left", "lowerArm"])
+        edit.set_constraint_target(template, name, "neck_00_M_MOD.start")
+        self.assertNotIn("targetControl", constraint(template, name))
+
+    def test_an_empty_target_changes_nothing_and_a_target_without_a_plug_is_refused(self):
+        template = self.template()
+        name = edit.add_constraint(template, "Parent")
+        before = copy.deepcopy(template)
+        edit.set_constraint_target(template, name, "")
+        edit.set_constraint_target(template, name, ["Left", ""])
+        self.assertEqual(template, before)
+        with self.assertRaises(edit.EditError):
+            edit.set_constraint_target(template, name, "arm_00_L_MOD")
+
+    def test_drivers_keep_only_what_the_user_set(self):
+        template = self.template()
+        name = edit.add_constraint(template, "Parent")
+        edit.set_constraint_drivers(template, name, [
+            {"driver": "layout_00_M_MOD.end", "label": "World", "weight": 1.0},
+            {"driver": " spine_00_M_MOD.end ", "label": "", "weight": None},
+            {"driver": "", "label": "Lost", "weight": 0.5}])
+        self.assertEqual(constraint(template, name)["drivers"], [
+            {"driver": "layout_00_M_MOD.end", "label": "World", "weight": 1.0}, {"driver": "spine_00_M_MOD.end"}])
+
+    def test_a_constraint_is_renamed_without_touching_anything_else(self):
+        template = self.template()
+        edit.rename_entry(template, "constraints", "shoulderSpace_00_L_CON", "armSpace_00_L_CON")
+        self.assertEqual(template["constraints"][0]["name"], "armSpace_00_L_CON")
+        with self.assertRaises(edit.EditError):
+            edit.rename_entry(template, "constraints", "armSpace_00_L_CON", "arm_00_L_MOD")   # a module has the name
+        with self.assertRaises(edit.EditError):
+            edit.rename_entry(template, "constraints", "armSpace_00_L_CON", "")
+
+    def test_the_choosers_offer_plugs_with_controls_and_every_socket(self):
+        plugs, sockets = rig_graph.ref_choices(self.template())
+        self.assertIn("arm_00_L_MOD.start", plugs)
+        self.assertNotIn("arm_00_L_MOD.ikTarget", plugs)   # a plug with no control takes no constraint
+        self.assertIn("layout_00_M_MOD.end", sockets)
+        self.assertIn("spine_00_M_MOD.end", sockets)
+
+
+class ConstraintGraphTest(unittest.TestCase):
+    def build(self, **changes):
+        template = copy.deepcopy(base.TEMPLATE)
+        name = edit.add_constraint(template, "Orient")
+        entry = constraint(template, name)
+        entry.update(changes)
+        return rig_graph.build_graph(template), name
+
+    def test_a_constraint_with_no_target_sits_on_the_layout_and_says_what_it_lacks(self):
+        graph, name = self.build()
+        self.assertIn(name, [pill.id for pill in graph.pills_for(rig_graph.LAYOUT_ID)])
+        self.assertIn("It has no target.", graph.nodes[name].errors)
+        self.assertIn("It has no drivers.", graph.nodes[name].errors)
+
+    def test_a_constraint_with_a_target_sits_on_its_module(self):
+        graph, name = self.build(target="neck_00_M_MOD.start", drivers=[{"driver": "layout_00_M_MOD.end"}])
+        self.assertEqual([pill.id for pill in graph.pills_for("neck_00_M_MOD")], [name])
+        self.assertNotIn(name, [pill.id for pill in graph.pills_for(rig_graph.LAYOUT_ID)])
+        self.assertEqual(graph.nodes[name].errors, [])
+
+    def test_a_module_cannot_drive_its_own_plug_but_a_target_control_may_follow_its_own_module(self):
+        graph, name = self.build(target="neck_00_M_MOD.start", drivers=[{"driver": "neck_00_M_MOD.end"}])
+        self.assertTrue(any("cannot drive its own child plug" in error for error in graph.nodes[name].errors))
+        graph, name = self.build(targetControl=["Center", "j_01"], drivers=[{"driver": "neck_00_M_MOD.end"}])
+        self.assertFalse(any("own child plug" in error for error in graph.nodes[name].errors))
+
+    def test_two_drivers_with_one_label_are_reported(self):
+        graph, name = self.build(target="neck_00_M_MOD.start",
+                                 drivers=[{"driver": "layout_00_M_MOD.end", "label": "A"}, {"driver": "spine_00_M_MOD.end", "label": "A"}])
+        self.assertTrue(any("'A'" in error for error in graph.nodes[name].errors))
+
+
+@unittest.skipIf(QtWidgets is None, "PySide6 is not installed")
+class ConstraintFormTest(unittest.TestCase):
+    setUp = base.EditorTest.setUp
+    discard = base.EditorTest.discard
+    write = base.EditorTest.write
+    shown_edges = base.EditorTest.shown_edges
+
+    def template_constraint(self, name):
+        return constraint(self.window.template, name)
+
+    def test_add_constraint_selects_it_and_shows_its_form(self):
+        self.window.add_constraint("Twist")
+        self.assertEqual(self.window.inspector.shown_id, "space_00_M_CON")
+        self.assertIn("space_00_M_CON", [item.node.id for item in self.scene.selectedItems()])
+        self.assertEqual(self.window.undo_stack.count(), 1)
+        self.window.undo_stack.undo()
+        self.assertEqual([entry["name"] for entry in self.window.template["constraints"]], ["shoulderSpace_00_L_CON"])
+
+    def test_picking_the_target_in_the_form_moves_the_pill_onto_that_module(self):
+        from bmaya.maya_ui import filtercombo
+        self.window.add_constraint("Parent")
+        combos = self.window.inspector.widget().findChildren(filtercombo.FilterCombo)
+        target = next(combo for combo in combos if combo.lineEdit().placeholderText() == "module.childPlug")
+        self.assertIn("neck_00_M_MOD.start", target.items())
+        target.set_value("neck_00_M_MOD.start")
+        target.committed.emit("neck_00_M_MOD.start")
+        self.assertEqual(self.template_constraint("space_00_M_CON")["target"], "neck_00_M_MOD.start")
+        self.assertEqual([pill.node.id for pill in self.scene.nodes["neck_00_M_MOD"].pill_items], ["space_00_M_CON"])
+        self.assertEqual(self.window.inspector.shown_id, "space_00_M_CON")
+
+    def test_adding_a_driver_row_and_choosing_its_socket_writes_the_driver(self):
+        from bmaya.maya_ui import filtercombo, templatefields
+        self.window.add_constraint("Parent")
+        driver_list = self.window.inspector.widget().findChildren(templatefields.DriverList)[0]
+        driver_list.add_button.click()
+        self.assertEqual(self.template_constraint("space_00_M_CON")["drivers"], [])   # a blank row says nothing yet
+        row = driver_list.findChildren(templatefields.DriverRow)[0]
+        row.ref.set_value("spine_00_M_MOD.end")
+        row.ref.committed.emit("spine_00_M_MOD.end")
+        row.label.set_value("Spine")
+        row.label.changed.emit("Spine")
+        self.assertEqual(self.template_constraint("space_00_M_CON")["drivers"], [{"driver": "spine_00_M_MOD.end", "label": "Spine"}])
+        self.assertIn("spine_00_M_MOD.end", [combo.currentText() for combo in driver_list.findChildren(filtercombo.FilterCombo)])
+        edges = [edge for edge in self.scene.graph.edges if edge.target == "space_00_M_CON"]
+        self.assertEqual([(edge.source, edge.source_port) for edge in edges], [("spine_00_M_MOD", "end")])
+
+    def test_the_form_of_an_existing_constraint_shows_its_values(self):
+        from bmaya.maya_ui import templatefields
+        self.scene.clearSelection()
+        self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
+        inspector = self.window.inspector
+        self.assertEqual(inspector.shown_id, "shoulderSpace_00_L_CON")
+        rows = inspector.widget().findChildren(templatefields.DriverRow)
+        self.assertEqual([row.value()["label"] for row in rows], ["Layout", "Spine"])
+        self.assertEqual([row.value()["weight"] for row in rows], [None, None])
+
+    def test_driver_rows_keep_their_full_height_at_any_font_size_and_window_height(self):
+        """The drivers list fills its minimum size: a row is never squeezed below what its fields need, so a short window scrolls."""
+        from bmaya.maya_ui import templatefields, theme
+        original = theme.FONT_SIZE_PT
+        self.addCleanup(lambda: (setattr(theme, "FONT_SIZE_PT", original), theme.apply(self.window)))
+        for points in (9, 18):
+            theme.FONT_SIZE_PT = points
+            theme.apply(self.window)
+            for height in (900, 300):
+                self.window.resize(1100, height)
+                self.scene.clearSelection()
+                self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
+                self.window.inspector.widget().adjustSize()
+                for _ in range(3):
+                    QtWidgets.QApplication.processEvents()
+                rows = self.window.inspector.widget().findChildren(templatefields.DriverRow)
+                self.assertEqual(len(rows), 2)
+                for row in rows:
+                    for held in (row, row.parentWidget()):   # the row and its holder cannot be squeezed: a fixed height has the size hint as its minimum
+                        self.assertEqual(held.sizePolicy().verticalPolicy(), QtWidgets.QSizePolicy.Policy.Fixed)
+                    need = row.minimumSizeHint().height()
+                    self.assertGreaterEqual(row.height(), need, f"{points} pt, window {height}: row {row.height()} < {need}")
+                    for field in (row.ref, row.label, row.weight):
+                        self.assertGreaterEqual(field.height(), field.minimumSizeHint().height(), f"{points} pt, window {height}: {field}")
+
+    def test_changing_the_type_and_renaming_are_undoable_edits(self):
+        self.scene.clearSelection()
+        self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
+        combo = next(box for box in self.window.inspector.widget().findChildren(QtWidgets.QComboBox) if box.findText("Swing") >= 0)
+        combo.setCurrentText("Point")
+        combo.activated.emit(combo.currentIndex())
+        self.assertEqual(self.template_constraint("shoulderSpace_00_L_CON")["type"], "Point")
+        combo.setCurrentText("Parent")
+        combo.activated.emit(combo.currentIndex())
+        self.assertNotIn("type", self.template_constraint("shoulderSpace_00_L_CON"))
+        self.window.undo_stack.undo()
+        self.assertEqual(self.template_constraint("shoulderSpace_00_L_CON")["type"], "Point")
+
+    def test_a_constraint_can_be_deleted_with_the_delete_key_path(self):
+        self.window.add_constraint("Parent")
+        self.window.delete_selected()
+        self.assertEqual([entry["name"] for entry in self.window.template["constraints"]], ["shoulderSpace_00_L_CON"])
+
+
+if __name__ == "__main__":
+    unittest.main()

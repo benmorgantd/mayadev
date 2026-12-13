@@ -1,0 +1,48 @@
+# Rig Template Editor
+
+A floating window for reading and editing a RigModules rig template (`template.json`): a node graph of the rig's modules, constraints, pose solvers, push outs and remaps, with a properties sidebar. The template format is RigModules' ([`templates.md`](https://github.com/benmorgantd/cpp-rigmodules/blob/main/docs/templates.md)); this page is about the editor.
+
+Code: `bmaya.maya_ui.rigtemplateeditor` (the window), `templateinspector` (the sidebar), `graphview/` (the graph), and `bmaya.core.rigtemplate` (Maya-free: `graph`, `edit`, `layout`, `schema`, `ramp`, `jsonfmt`, `source`).
+
+## The plugin is the source of truth
+
+The editor keeps no list of module types, `moduleArgs`, child plugs, sockets, control shapes, constraint types, solver settings or the naming rule. `bmaya.core.rigtemplate.schema` reads them once from the RigModules plugin (`cmds.getRigTemplateSchema`) and asks it for a module's ports as the arguments change. A module or argument added to RigModules shows up with no change here.
+
+With no plugin loaded the editor still opens a template: the Add menus for modules and constraints are empty, every `moduleArgs` key is a JSON text field, a module shows only the ports the template names, and nothing is checked. There is no fallback copy of the tables.
+
+## The window
+
+| Part | What it does |
+|---|---|
+| Header | The asset and rig, Use Active Rig, and the module filter |
+| Graph | Modules are nodes, `parentStructure` entries are edges (a dashed edge is a `matrixParentStructure` one), and a constraint or pose solver is a pill on the module its target plug sits on. Plugs are hollow circles on a node's left edge and sockets filled circles on its right, coloured by role (chain, control, bind, ik, aim, matrix) |
+| Sidebar | The rig's fields, or the selected module's or entry's: name, side, mirror, shape, arguments, parents. Each edit is one undo step |
+| Status line | Modules, constraints and errors. The errors' list opens from the icon |
+
+A node's collapse mode is Minimal (title only), Partial (the plugs and sockets the template connects) or Full (every port the module has, with a word for what each is, and its arguments). Numbered ports (`index_<n>`, `bind_<n>`) fold under one row once a node has three or more. Dropping a wire on a node's body offers every port that fits, so a port that is not drawn can still be connected.
+
+### Keys
+
+| Key | Does |
+|---|---|
+| 1, 2, 3 | Collapse the selected nodes to Minimal, Partial or Full |
+| L | Auto Layout: columns by parent depth, left to right. A loop is cut at the module that has a parent from outside it, and a matrix parent counts as a parent |
+| F | Frame the selection, or everything |
+| Tab | The Add menu at the cursor. The new node lands there |
+| Delete | Remove the selected modules, entries or connections |
+| Ctrl+Z, Ctrl+Shift+Z | Undo and redo |
+| Ctrl+O, Ctrl+S, Ctrl+Shift+S | Open a template, save the layout, save the template |
+
+### Menus
+
+- **File.** Load Template, **Open Recent** (each entry shows the template's `rigTemplateName`; a file without one, or two with the same name, show the end of the path, widened until they differ; the full path is the tooltip), Save Layout, Save Template.
+- **Edit, Add, View.** Undo and redo, select all, group and ungroup, delete; one Add entry per module type and constraint type the plugin lists, plus Pose Solver, Push Out and Remap; collapse and layout commands, and what the graph draws.
+- **Validate.** *Check Template* checks what the template alone shows: names, references and parent loops. *Check With RigModules* sends the template's text to `cmds.validateRigTemplate` and lists its errors and warnings, each with its path. It does not resolve joints or run the constraint, collision or loop checks, so a clean result is not a build. `createRigFromTemplate` is the final word.
+
+## What is saved where
+
+The template is the model: a loaded dict, changed only by `core.rigtemplate.edit` functions applied to a copy, which the window pushes as one command on a `QUndoStack`. What the editor keeps for itself (node positions, collapse modes, named groups, which numbered-port rows are open) is written to `template.layout.json` beside the template, in the same undo stack, and never to the template. The recent list is in `QSettings` (`bmaya`, `RigTemplateEditor`).
+
+## Tests
+
+`tests/core/test_maya_rigtemplate_*.py` run in mayapy offscreen and need the RigModules plugin: `tests/core/rigmodules_plugin.py` loads it from `RIGMODULES_PLUGIN` (a path to `RigModules.mll`, [`setup.md`](setup.md)) or by name from `MAYA_PLUG_IN_PATH`, and skips the file when it cannot. Set `RIG_TEMPLATE_REFERENCE` to a large template (a `template.json`) to also check it for unknown arguments and for `validateRigTemplate` errors. The look is checked by hand in a GUI Maya at 100% and 200%.

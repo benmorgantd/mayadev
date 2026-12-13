@@ -1,0 +1,467 @@
+"""A rig template as a graph: modules are nodes, parentStructure and matrixParentStructure entries are edges, and a
+constraint or solver is a node whose drivers are edges and whose targets are the plugs it sits on (the editor draws it as
+a pill on the target module). Read only: nothing here writes a template.
+
+Ports come from RigModules' schema (`schema.ports`): every child plug and socket a module has with its arguments, connected or not.
+With no plugin loaded there is no schema, so a node shows only the ports the template names and nothing is checked against the rules.
+
+`check` gives the problems that can be found from the template alone (names, references, loops). `schema.validate` runs RigModules'
+own read-phase checks, and the build is the final word.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+import re
+
+from bmaya.core.rigtemplate import ramp, schema
+
+LAYOUT_ID = "layout_00_M_MOD"
+MODULE, CONSTRAINT, SOLVER, COLLISION, REMAP, LAYOUT = "module", "constraint", "solver", "collision", "remap", "layout"
+DAG, MATRIX, DRIVER = "dag", "matrix", "driver"
+SIDE_LETTERS = {"Left": "L", "Right": "R", "Center": "M"}
+_SIDE_TOKEN = re.compile(r"_([LR])_")
+MAX_SUMMARY_LINES = 12
+
+
+def swap_side(name: str) -> str:
+    """`arm_00_L_MOD` <-> `arm_00_R_MOD`. A name with no side token comes back as it is."""
+    return _SIDE_TOKEN.sub(lambda match: "_R_" if match.group(1) == "L" else "_L_", name, count=1)
+
+
+def parse_name(name: str) -> tuple[str, str, str, str] | None:
+    """`shoulderSpace_00_L_CON` -> (`shoulderSpace`, `00`, `L`, `CON`), or None when the name does not follow the convention (or there is
+    no schema to say what the convention is)."""
+    pattern = schema.name_pattern()
+    if pattern is None or not pattern.match(name):
+        return None
+    base, index, side, kind = name.rsplit("_", 3)
+    return base, index, side, kind
+
+
+def base_name(name: str) -> str:
+    """`shoulderSpace_00_L_CON` -> `shoulderSpace`; a name that does not follow the convention comes back whole."""
+    parsed = parse_name(name)
+    return parsed[0] if parsed else name
+
+
+@dataclasses.dataclass(frozen=True)
+class Driver:
+    ref: str
+    label: str = ""
+    weight: float | None = None
+    space: str = ""                              # a pose solver driver's frame (`module.name`); a constraint driver has none
+
+
+@dataclasses.dataclass
+class Node:
+    id: str
+    kind: str                                   # MODULE, CONSTRAINT, SOLVER, COLLISION, REMAP or LAYOUT
+    type: str                                   # the moduleType, constraint type, or the kind's own name
+    index: int = 0                              # place in the template, for stable ordering
+    side: str = "Center"
+    mirror: bool = False
+    plugs: list[str] = dataclasses.field(default_factory=list)      # child plugs the template connects
+    sockets: list[str] = dataclasses.field(default_factory=list)    # sockets other nodes read
+    plug_choices: list[str] = dataclasses.field(default_factory=list)     # every plug and socket the module can be connected through,
+    socket_choices: list[str] = dataclasses.field(default_factory=list)   # for the menu a drop on its body offers (bind_3 of a ribbon)
+    port_info: dict[tuple[bool, str], schema.Port] = dataclasses.field(default_factory=dict)   # (outgoing, name) -> the schema's port
+    summary: list[str] = dataclasses.field(default_factory=list)    # moduleArgs as short lines, for the full collapse mode
+    targets: list[str] = dataclasses.field(default_factory=list)    # constraint and solver: module.plug ids
+    drivers: list[Driver] = dataclasses.field(default_factory=list)
+    errors: list[str] = dataclasses.field(default_factory=list)
+
+    @property
+    def title(self) -> str:
+        return self.id
+
+
+@dataclasses.dataclass(frozen=True)
+class Edge:
+    kind: str
+    source: str
+    source_port: str
+    target: str
+    target_port: str
+    implicit: bool = False       # a default to layout_00_M_MOD.end, not written in the template
+    via_mirror: bool = False     # the template named the mirrored side (`arm_00_R_MOD.end`): drawn to the authored module
+
+
+@dataclasses.dataclass(frozen=True)
+class Problem:
+    node_id: str
+    message: str
+
+
+@dataclasses.dataclass
+class Graph:
+    rig_name: str = ""
+    template_name: str = ""
+    author: str = ""
+    nodes: dict[str, Node] = dataclasses.field(default_factory=dict)
+    edges: list[Edge] = dataclasses.field(default_factory=list)
+    problems: list[Problem] = dataclasses.field(default_factory=list)
+
+    def of_kind(self, *kinds: str) -> list[Node]:
+        return [node for node in self.nodes.values() if node.kind in kinds]
+
+    def placed_nodes(self) -> list[Node]:
+        """The nodes that are boxes in the graph: everything but the pills (constraints and solvers)."""
+        return self.of_kind(LAYOUT, MODULE, COLLISION, REMAP)
+
+    def pills_for(self, module_id: str) -> list[Node]:
+        """The constraints and solvers that sit on a plug of this module, in template order. The layout node also carries the ones whose
+        targets name no module (a new constraint before it has a target, or a mistyped one), so that none is ever out of sight."""
+        if module_id == LAYOUT_ID:
+            pills = [node for node in self.of_kind(CONSTRAINT, SOLVER)
+                     if not any(self.nodes.get(split_ref(t)[0]) is not None and self.nodes[split_ref(t)[0]].kind == MODULE for t in node.targets)]
+        else:
+            pills = [node for node in self.of_kind(CONSTRAINT, SOLVER) if any(split_ref(t)[0] == module_id for t in node.targets)]
+        return sorted(pills, key=lambda node: node.index)
+
+    def problem_count(self) -> int:
+        return len(self.problems)
+
+
+def is_controlless(entry: dict, plug: str) -> bool:
+    """True for a child plug that has no control, so it can only name where its matrix comes from (matrixParentStructure)."""
+    return schema.is_matrix_only(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {}, plug)
+
+
+def split_ref(ref: str) -> tuple[str, str]:
+    """`module.socket` -> (module, socket). A ref with no dot gives (ref, "")."""
+    module, _dot, socket = ref.partition(".")
+    return module, socket
+
+
+def ref_choices(template: dict) -> tuple[list[str], list[str]]:
+    """(`module.plug` of every child plug that has a control, `module.socket` of every socket) over the template's modules and the layout,
+    for the choosers of a constraint's target and drivers."""
+    plugs: list[str] = []
+    sockets: list[str] = [f"{LAYOUT_ID}.end"]
+    for entry in template.get("rigModules", []) or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        module_plugs, module_sockets = schema.port_names(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {})
+        plugs += [f"{entry['name']}.{plug}" for plug in module_plugs if not is_controlless(entry, plug)]
+        sockets += [f"{entry['name']}.{socket}" for socket in module_sockets]
+    return plugs, sockets
+
+
+def summarize_args(args: dict) -> list[str]:
+    """moduleArgs as short lines: a joint list as `first .. last (n)`, a scalar as `key: value`, a point list as a count."""
+    lines: list[str] = []
+    for key, value in args.items():
+        if isinstance(value, list) and value and all(isinstance(item, list) and len(item) == 2 and isinstance(item[0], str) for item in value):
+            names = [item[1] for item in value]
+            lines.append(f"{key}: {names[0]}" if len(names) == 1 else f"{key}: {names[0]} .. {names[-1]} ({len(names)})")
+        elif isinstance(value, list) and value and all(isinstance(item, list) for item in value):
+            lines.append(f"{key}: {len(value)} points")
+        elif isinstance(value, list):
+            lines.append(f"{key}: {', '.join(str(item) for item in value)}")
+        elif isinstance(value, dict):
+            lines.append(f"{key}: ...")
+        else:
+            lines.append(f"{key}: {value}")
+    return lines
+
+
+def build_graph(template: dict) -> Graph:
+    """The graph of a parsed template. Never raises for a malformed template: what is wrong becomes a Problem."""
+    graph = Graph(rig_name=str(template.get("rigName", "")), template_name=str(template.get("rigTemplateName", "")),
+                  author=str(template.get("rigAuthor", "")))
+    graph.nodes[LAYOUT_ID] = Node(LAYOUT_ID, LAYOUT, "Layout", index=-1, sockets=["end"], socket_choices=["end"])
+    modules = [entry for entry in template.get("rigModules", []) if isinstance(entry, dict)]
+    mirrored: dict[str, str] = {}
+    for index, entry in enumerate(modules):
+        name = str(entry.get("name", ""))
+        if name in graph.nodes:
+            _problem(graph, name, "Two modules have this name." if graph.nodes[name].kind == MODULE else "This name is reserved.")
+            continue
+        node = Node(name, MODULE, str(entry.get("moduleType", "")), index=index, side=str(entry.get("side", "Center")),
+                    mirror=bool(entry.get("mirror", False)), summary=summarize_args(entry.get("moduleArgs", {}) or {}))
+        listed = schema.ports(node.type, entry.get("moduleArgs") or {})
+        node.port_info = {(port.outgoing, port.name): port for port in listed}
+        node.plug_choices = [port.name for port in listed if not port.outgoing]
+        node.socket_choices = [port.name for port in listed if port.outgoing]
+        graph.nodes[name] = node
+        if node.mirror:
+            if node.side not in ("Left", "Right"):
+                _problem(graph, name, "Only a Left or Right module can mirror.")
+            else:
+                mirrored[swap_side(name)] = name
+        _check_name(graph, node, "MOD")
+
+    base = len(modules)
+    for index, entry in enumerate(modules):
+        node = graph.nodes.get(str(entry.get("name", "")))
+        if node is None or node.index != index:
+            continue
+        for key, kind in (("parentStructure", DAG), ("matrixParentStructure", MATRIX)):
+            for plug, ref in (entry.get(key) or {}).items():
+                # A plug with no control has nothing to reparent: its parentStructure entry only says where its matrix comes from.
+                _add_parent_edge(graph, mirrored, node, str(plug), ref, MATRIX if is_controlless(entry, plug) else kind)
+        if not any(edge.target == node.id and not edge.implicit for edge in graph.edges):
+            graph.edges.append(Edge(DAG, LAYOUT_ID, "end", node.id, "start", implicit=True))
+
+    for index, entry in enumerate(template.get("constraints", []) or []):
+        _add_pill(graph, mirrored, entry, CONSTRAINT, str(entry.get("type", "Parent")), base + index)
+    for index, entry in enumerate(template.get("poseSolvers", []) or []):
+        _add_pill(graph, mirrored, entry, SOLVER, "PoseSolver", base + 1000 + index)
+    for index, entry in enumerate(template.get("collisions", []) or []):
+        _add_standalone(graph, entry, COLLISION, str(entry.get("type", "PushOut")), base + 2000 + index)
+    for index, entry in enumerate(template.get("remaps", []) or []):
+        _add_standalone(graph, entry, REMAP, "Remap", base + 3000 + index)
+    _check_loops(graph)
+    return graph
+
+
+def check(graph: Graph) -> list[Problem]:
+    return list(graph.problems)
+
+
+def _problem(graph: Graph, node_id: str, message: str) -> None:
+    graph.problems.append(Problem(node_id, message))
+    node = graph.nodes.get(node_id)
+    if node is not None:
+        node.errors.append(message)
+
+
+def _check_name(graph: Graph, node: Node, kind: str) -> None:
+    if node.id == LAYOUT_ID:
+        _problem(graph, node.id, "This name is reserved for the layout module.")
+        return
+    if schema.name_pattern() is None:
+        return   # no schema, so no rule to check against
+    parsed = parse_name(node.id)
+    if parsed is None or parsed[3] != kind:
+        _problem(graph, node.id, f"The name must follow <camelCaseName>_##_<L|R|M>_{kind}.")
+    elif node.kind == MODULE and SIDE_LETTERS.get(node.side) != parsed[2]:
+        _problem(graph, node.id, f"The side letter {parsed[2]} does not match side {node.side}.")
+
+
+def _resolve(graph: Graph, mirrored: dict[str, str], ref: str) -> tuple[str | None, str, bool, bool]:
+    """(node id or None, socket, via a mirrored name, outside the rig). A `parent:` ref names another rig."""
+    if ref.startswith("parent:"):
+        return None, "", False, True
+    module, socket = split_ref(ref)
+    if module in graph.nodes:
+        return module, socket, False, False
+    if module in mirrored:
+        return mirrored[module], socket, True, False
+    return None, socket, False, False
+
+
+def _add_parent_edge(graph: Graph, mirrored: dict[str, str], node: Node, plug: str, ref: object, kind: str) -> None:
+    if not isinstance(ref, str) or "." not in ref:
+        _problem(graph, node.id, f"{plug}: write the socket as module.socket, not {ref!r}.")
+        return
+    if plug not in node.plugs:
+        node.plugs.append(plug)
+    source, socket, via_mirror, external = _resolve(graph, mirrored, ref)
+    if external:
+        return
+    if source is None:
+        _problem(graph, node.id, f"{plug}: there is no module {split_ref(ref)[0]!r}.")
+        return
+    if socket not in graph.nodes[source].sockets:
+        graph.nodes[source].sockets.append(socket)
+    graph.edges.append(Edge(kind, source, socket, node.id, plug, implicit=source == LAYOUT_ID and kind == DAG, via_mirror=via_mirror))
+
+
+def _drivers_of(entry: dict) -> list[Driver]:
+    drivers = []
+    for item in entry.get("drivers", []) or []:
+        if isinstance(item, str):
+            drivers.append(Driver(item))
+        elif isinstance(item, dict):
+            drivers.append(Driver(str(item.get("driver") or item.get("source") or ""), str(item.get("label", "")), item.get("weight"),
+                                  str(item.get("space") or "")))   # a constraint's driver is `driver`, a pose solver's is `source`
+    return drivers
+
+
+def _add_pill(graph: Graph, mirrored: dict[str, str], entry: object, kind: str, type_name: str, index: int) -> None:
+    if not isinstance(entry, dict):
+        return
+    name = str(entry.get("name", ""))
+    if name in graph.nodes:
+        _problem(graph, name, "Two nodes have this name.")
+        return
+    raw_targets = entry.get("targets") if kind == SOLVER else [entry.get("target") or entry.get("targetControl")]
+    targets = [str(target) for target in (raw_targets or []) if target]
+    node = Node(name, kind, type_name, index=index, targets=targets, drivers=_drivers_of(entry), mirror=bool(entry.get("mirror", False)))
+    graph.nodes[name] = node
+    _check_name(graph, node, "CON")
+    if not targets:
+        _problem(graph, name, "It has no target.")
+    for target in targets:
+        module, plug = split_ref(target)
+        if module not in graph.nodes or graph.nodes[module].kind != MODULE:
+            _problem(graph, name, f"The target {target!r} names no module.")
+    seen = {split_ref(t) for other in graph.of_kind(CONSTRAINT) if other.id != name for t in other.targets}
+    for target in targets:
+        if kind == CONSTRAINT and split_ref(target) in seen:
+            _problem(graph, name, f"Another constraint already targets {target}.")
+    if kind == CONSTRAINT:
+        _check_constraint(graph, node, entry)
+    if kind == SOLVER:
+        _check_solver(graph, node, entry)
+        if entry.get("mode") == "float":
+            return   # a float driver is `control.channel`, not a socket: no module to draw it from
+    for driver in node.drivers:
+        source, socket, via_mirror, external = _resolve(graph, mirrored, driver.ref)
+        if external:
+            continue
+        if source is None:
+            _problem(graph, name, f"The driver {driver.ref!r} names no module.")
+            continue
+        if socket and socket not in graph.nodes[source].sockets:
+            graph.nodes[source].sockets.append(socket)
+        graph.edges.append(Edge(DRIVER, source, socket, name, driver.label or driver.ref, via_mirror=via_mirror))
+
+
+def _check_constraint(graph: Graph, node: Node, entry: dict) -> None:
+    """What RigModules' docs/templates.md says about a constraint and the template alone can show."""
+    types = schema.constraint_types()
+    if types and node.type not in types:
+        _problem(graph, node.id, f"{node.type!r} is not a constraint type ({', '.join(types)}).")
+    if not node.drivers:
+        _problem(graph, node.id, "It has no drivers.")
+    labels = [driver.label or driver.ref for driver in node.drivers]
+    for label in sorted({label for label in labels if labels.count(label) > 1}):
+        _problem(graph, node.id, f"Two drivers are called {label!r}: a label is unique within the constraint.")
+    if entry.get("target"):   # a `target` plug takes drivers from other modules only; a `targetControl` may follow its own module's earlier control
+        own = split_ref(str(entry["target"]))[0]
+        for driver in node.drivers:
+            if split_ref(driver.ref)[0] == own:
+                _problem(graph, node.id, f"A module cannot drive its own child plug: {driver.ref} is on {own}.")
+
+
+def _check_solver(graph: Graph, node: Node, entry: dict) -> None:
+    """What RigModules' docs/templates.md says about a pose solver and the template alone can show."""
+    for key, allowed in (("mode", schema.solver_values("modes")), ("kernel", schema.solver_values("kernels")), ("metric", schema.solver_values("metrics"))):
+        if allowed and key in entry and entry[key] not in allowed:
+            _problem(graph, node.id, f"{key} must be one of {', '.join(allowed)}, not {entry[key]!r}.")
+    if "radius" in entry and entry["radius"] != "auto" and not (isinstance(entry["radius"], (int, float)) and entry["radius"] > 0):
+        _problem(graph, node.id, "radius must be a number above 0, or auto.")
+    if "translationScale" in entry and not (isinstance(entry["translationScale"], (int, float)) and entry["translationScale"] > 0):
+        _problem(graph, node.id, "translationScale must be a number above 0.")
+    if not node.drivers:
+        _problem(graph, node.id, "It has no drivers.")
+    if any(driver.weight is not None and not driver.weight > 0 for driver in node.drivers):
+        _problem(graph, node.id, "A driver's weight must be above 0.")
+    float_mode = entry.get("mode") == "float"
+    for driver in node.drivers:
+        if float_mode and "." not in driver.ref:
+            _problem(graph, node.id, f"A float driver is control.channel, not {driver.ref!r}.")
+        if driver.space and float_mode:
+            _problem(graph, node.id, f"{driver.ref}: a float driver has no space.")
+    if not float_mode:
+        owners = {split_ref(target)[0] for target in node.targets}
+        for driver in node.drivers:
+            if split_ref(driver.ref)[0] in owners:
+                _problem(graph, node.id, f"A module cannot drive its own child plug: {driver.ref} is on {split_ref(driver.ref)[0]}.")
+    for target in node.targets:
+        for other in graph.of_kind(SOLVER):
+            if other.id != node.id and other.index < node.index and target in other.targets:
+                _problem(graph, node.id, f"{other.id} already targets {target}: a plug is the target of one solver at most.")
+
+
+def _add_standalone(graph: Graph, entry: object, kind: str, type_name: str, index: int) -> None:
+    if isinstance(entry, dict) and str(entry.get("name", "")) not in graph.nodes:
+        name = str(entry.get("name", ""))
+        node = Node(name, kind, type_name, index=index, summary=summarize_args({k: v for k, v in entry.items() if k not in ("name", "type")}),
+                    targets=[str(entry["target"])] if kind == COLLISION and entry.get("target") else [])
+        graph.nodes[name] = node
+        if kind == COLLISION:
+            _check_name(graph, node, "CON")
+            _check_collision(graph, node, entry)
+        elif kind == REMAP:
+            _check_name(graph, node, "CON")
+            _check_remap(graph, node, entry)
+
+
+def _check_remap(graph: Graph, node: Node, entry: dict) -> None:
+    """What RigModules' docs/remap.md says about a remap and the template alone can show."""
+    channels = entry.get("channels")
+    if not isinstance(channels, list) or not channels:
+        _problem(graph, node.id, "It has no channels.")
+        return
+    seen: set[str] = set()
+    for position, channel in enumerate(channels):
+        if not isinstance(channel, dict):
+            _problem(graph, node.id, f"Channel {position} is not a set of keys.")
+            continue
+        label = str(channel.get("name", ""))
+        where = f"Channel {label!r}" if label else f"Channel {position}"
+        pattern = schema.channel_name_pattern()
+        if not label:
+            _problem(graph, node.id, f"{where} needs a name.")
+        elif pattern is not None and not pattern.match(label):
+            _problem(graph, node.id, f"{where} needs a name of letters, digits and _, starting with a letter.")
+        elif label in seen:
+            _problem(graph, node.id, f"{where}: two channels have this name.")
+        seen.add(label)
+        for key in ("inMin", "inMax", "outMin", "outMax"):
+            if key in channel and not (isinstance(channel[key], (int, float)) and not isinstance(channel[key], bool) and math.isfinite(channel[key])):
+                _problem(graph, node.id, f"{where}: {key} must be a finite number.")
+        if channel.get("inMin", 0) == channel.get("inMax", 1):
+            _problem(graph, node.id, f"{where}: inMin and inMax must differ.")
+        if "interp" in channel and channel["interp"] not in ramp.INTERPS:
+            _problem(graph, node.id, f"{where}: interp must be one of {', '.join(ramp.INTERPS)}.")
+        if "clamp" in channel and not isinstance(channel["clamp"], bool):
+            _problem(graph, node.id, f"{where}: clamp is true or false.")
+        if "curve" in channel and ramp.check(channel["curve"]):
+            _problem(graph, node.id, f"{where}: {ramp.check(channel['curve'])}")
+        for key in ("source", "connectTo"):
+            if key in channel and not (isinstance(channel[key], str) and "." in channel[key].strip(".")):
+                _problem(graph, node.id, f"{where}: {key} is written node.attribute.")
+
+
+def _check_collision(graph: Graph, node: Node, entry: dict) -> None:
+    """What RigModules' docs/push-out.md says about a push out and the template alone can show."""
+    target = str(entry.get("target") or "")
+    if not target:
+        _problem(graph, node.id, "It has no target.")
+    elif split_ref(target)[0] not in graph.nodes or graph.nodes[split_ref(target)[0]].kind != MODULE:
+        _problem(graph, node.id, f"The target {target!r} names no module.")
+    capsule = entry.get("capsule")
+    if not isinstance(capsule, dict):
+        _problem(graph, node.id, "It has no capsule.")
+        return
+    follow = capsule.get("follow")
+    if not (isinstance(follow, list) and len(follow) == 2 and all(isinstance(part, str) and part for part in follow)):
+        _problem(graph, node.id, "The capsule follows no joint: give a side and a usage.")
+    if not isinstance(capsule.get("radius"), (int, float)) or capsule["radius"] <= 0:
+        _problem(graph, node.id, "The capsule's radius must be above 0.")
+    if "halfLength" in capsule and (not isinstance(capsule["halfLength"], (int, float)) or capsule["halfLength"] < 0):
+        _problem(graph, node.id, "The capsule's halfLength must be 0 or more.")
+    if target:
+        for other in graph.of_kind(COLLISION):
+            if other.id != node.id and other.index < node.index and target in other.targets:
+                _problem(graph, node.id, f"Another push out already targets {target}.")
+
+
+def _check_loops(graph: Graph) -> None:
+    parents: dict[str, list[str]] = {}
+    for edge in graph.edges:
+        if edge.kind == DAG and not edge.implicit:
+            parents.setdefault(edge.target, []).append(edge.source)
+    done: set[str] = set()
+    reported: set[str] = set()
+
+    def visit(node_id: str, path: list[str]) -> None:
+        if node_id in path:
+            if node_id not in reported:
+                reported.add(node_id)
+                _problem(graph, node_id, "It is its own DAG parent through " + " > ".join(path[path.index(node_id):] + [node_id]) + ".")
+            return
+        if node_id in done:
+            return
+        for parent in parents.get(node_id, []):
+            visit(parent, path + [node_id])
+        done.add(node_id)
+
+    for node_id in list(parents):
+        visit(node_id, [])

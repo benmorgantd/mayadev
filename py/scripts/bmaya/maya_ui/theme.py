@@ -27,33 +27,76 @@ from PySide6 import QtCore, QtGui, QtWidgets
 class Palette:
     """Every colour of the theme, as a #rrggbb string. The sheet and the icons read nothing else."""
 
-    window: str = "#1f1f1f"        # the background of a window or panel
-    raised: str = "#252526"        # a section's body: a step above the window
-    header: str = "#2d2d30"        # a section's title bar
-    header_hover: str = "#37373d"
-    input: str = "#313131"         # the field of a line edit, spin box, drop-down or list
-    border: str = "#3c3c3c"
-    border_strong: str = "#5a5a5a"  # the edge of a check box or an unfocused control that must be seen
-    text: str = "#cccccc"
-    text_muted: str = "#8b8b8b"
-    text_disabled: str = "#5e5e5e"
-    button: str = "#3a3d41"
-    button_hover: str = "#45494e"
-    button_pressed: str = "#2a2d2e"
-    accent: str = "#0078d4"
-    accent_hover: str = "#1a8ae0"
-    accent_pressed: str = "#005a9e"
+    window: str = "#1e1f22"        # the background of a window or panel
+    raised: str = "#232529"        # a section's body: a step above the window
+    header: str = "#26282c"        # a section's title bar
+    header_hover: str = "#2f3237"
+    input: str = "#2b2d31"         # the field of a line edit, spin box, drop-down or list
+    border: str = "#3a3d42"
+    border_strong: str = "#43464c"  # the edge of a check box or an unfocused control that must be seen
+    text: str = "#d6d8dc"
+    text_muted: str = "#8b8f97"
+    text_disabled: str = "#5f636b"
+    button: str = "#2f3237"
+    button_hover: str = "#3a3d42"
+    button_pressed: str = "#26282c"
+    accent: str = "#4d8fe0"
+    accent_hover: str = "#6aa3e8"
+    accent_pressed: str = "#3a74c0"
     accent_text: str = "#ffffff"
-    selection: str = "#04395e"     # a selected row: the accent, darkened to sit behind text
-    row_hover: str = "#2a2d2e"
-    error: str = "#f48771"
-    warning: str = "#cca700"
+    selection: str = "#2a4468"     # a selected row: the accent, darkened to sit behind text
+    row_hover: str = "#2a2c30"
+    error: str = "#e5534b"
+    warning: str = "#d9a441"
+    warning_fill: str = "#3a2f17"  # a warning or error label is a pill: dark fill, coloured outline, light text (the graph's constraint pill)
+    warning_line: str = "#b8862a"
+    warning_text: str = "#f0c26a"
+    error_fill: str = "#3a1c1b"
+    error_line: str = "#a64540"
+    error_text: str = "#f0928c"
 
 
 DARK = Palette()
 
 FONT_SIZE_PT = 9
-RADIUS = 3
+RADIUS = 4
+
+# Node graph colours (the Rig Template Editor). One per module type, constraint, solver and the like, so a type reads at a glance;
+# the edge colours say what a connection means. The graph canvas is a step darker than a window.
+NODE_COLORS = {
+    "Layout": "#3d6fa5", "FkChain": "#1f8a70", "FkHierarchy": "#4f8f3a", "SingleJoint": "#5f6670", "Aim": "#2e9fc4",
+    "TwoBoneIk": "#c0613a", "Ribbon": "#6b5bc4", "ReverseFoot": "#b0507a",
+    "Constraint": "#b8862a", "PoseSolver": "#a0a838", "PushOut": "#cc5555", "Remap": "#4aa3a3", "Unknown": "#8a5a5a",
+}
+EDGE_DRIVER = "#d9a441"
+GRAPH_BACKGROUND = "#1b1c1f"
+GRAPH_GRID_MINOR = "#1e1f22"
+GRAPH_GRID_MAJOR = "#232428"
+GRAPH_NODE_BODY = "#2b2d31"
+GRAPH_NODE_BORDER = "#3f4248"
+GRAPH_TEXT = "#e8eaed"         # a node's title
+GRAPH_TEXT_MUTED = "#8b8f97"   # port names and the summary lines
+GRAPH_SELECT = "#4d8fe0"       # a selected node's outline, the navigator's view rectangle, a matrix edge
+GRAPH_EDGE = "#8b8f97"         # a DAG parent edge
+GRAPH_EDGE_MATRIX = "#4d8fe0"  # a matrix parent edge (dashed)
+GRAPH_MIRROR = "#3d6fa5"       # the bar under a node whose module is mirrored
+GRAPH_PORT_FILL = "#1b1c1f"    # a plug is a hollow circle on the left edge, a socket a filled one on the right
+GRAPH_PORT_LINE = "#aeb2ba"
+# A port's colour says what it is: chain (start, mid, end), control (index_<n>), bind (bind_<n>), ik, aim, matrix (a plug with no control).
+PORT_ROLE_COLORS = {"chain": "#aeb2ba", "control": "#4d8fe0", "bind": "#6fbf73", "ik": "#e0875a", "aim": "#2e9fc4", "matrix": "#b07ad9",
+                    "other": "#8b8f97"}
+GRAPH_PILL_FILL ="#3a2f17"    # a constraint or solver pill on its module
+GRAPH_PILL_LINE = "#b8862a"
+GRAPH_PILL_SELECT = "#f0b94d"
+GRAPH_PILL_TEXT = "#f0c26a"
+GRAPH_PANEL = "#232529"        # the navigator
+GRAPH_PANEL_LINE = "#43464c"
+GRAPH_MAP_NODE = "#6a6e76"
+GRAPH_ERROR = "#e5534b"
+GRAPH_OK = "#6fbf73"
+SIDEBAR_BACKGROUND = "#24262a"   # the template editor's properties sidebar: a little lighter than the window, with a fine grain over it
+SIDEBAR_GRAIN_LIGHT = "#ffffff"  # the grain is specks of these two, drawn at a few percent opacity
+SIDEBAR_GRAIN_DARK = "#000000"
 
 # Qt's QSS has no variables, so the palette is substituted into this with string.Template ($name).
 _SHEET = string.Template("""
@@ -91,12 +134,20 @@ QLabel[muted="true"]
 
 QLabel[error="true"]
 {
-    color: $error;
+    color: $error_text;
+    background: $error_fill;
+    border: 1px solid $error_line;
+    border-radius: 9px;
+    padding: 1px 9px;
 }
 
 QLabel[warning="true"]
 {
-    color: $warning;
+    color: $warning_text;
+    background: $warning_fill;
+    border: 1px solid $warning_line;
+    border-radius: 9px;
+    padding: 1px 9px;
 }
 
 QToolTip
@@ -177,7 +228,8 @@ QFrame#collapsibleSection
 {
     background: $raised;
     border: 1px solid $border;
-    border-radius: ${radius}px;
+    border-left: 3px solid $accent;
+    border-radius: 6px;
 }
 
 QFrame#collapsibleSection QWidget#collapsibleBody
@@ -190,7 +242,7 @@ QPushButton#sectionHeader
     background: $header;
     color: $text;
     border: none;
-    border-radius: ${radius}px;
+    border-radius: 5px;
     text-align: left;
     padding: 5px 8px;
     font-weight: bold;
@@ -222,6 +274,11 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox
     border-radius: ${radius}px;
     padding: 3px 6px;
     min-height: 18px;
+}
+
+QSpinBox[unset="true"], QDoubleSpinBox[unset="true"]
+{
+    color: $text_muted;
 }
 
 QLineEdit:hover, QPlainTextEdit:hover, QTextEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover
@@ -390,14 +447,20 @@ QListView, QTreeView, QTableView, QListWidget, QTreeWidget, QTableWidget
     background: $raised;
     alternate-background-color: $window;
     border: 1px solid $border;
-    border-radius: ${radius}px;
+    border-radius: 6px;
     outline: none;
 }
 
 QListView::item, QTreeView::item, QTableView::item
 {
-    padding: 2px 4px;
+    padding: 3px 4px;
     border: none;
+}
+
+/* the selected row's accent stripe: single-column lists only, because a table or tree would repeat it in every cell */
+QListView::item
+{
+    border-left: 3px solid transparent;
 }
 
 QListView::item:hover, QTreeView::item:hover, QTableView::item:hover
@@ -409,6 +472,11 @@ QListView::item:selected, QTreeView::item:selected, QTableView::item:selected
 {
     background: $selection;
     color: $accent_text;
+}
+
+QListView::item:selected
+{
+    border-left: 3px solid $accent;
 }
 
 QTreeView::branch:has-children:closed
@@ -436,7 +504,8 @@ QGroupBox
 {
     background: transparent;
     border: 1px solid $border;
-    border-radius: ${radius}px;
+    border-left: 3px solid $border_strong;
+    border-radius: 6px;
     margin-top: 10px;
     padding-top: 6px;
 }
@@ -457,6 +526,7 @@ QScrollArea#transparentScroll, QWidget#transparentScrollViewport, QWidget#transp
 QTabWidget::pane
 {
     border: 1px solid $border;
+    border-radius: 6px;
     background: $raised;
 }
 
@@ -467,6 +537,8 @@ QTabBar::tab
     padding: 5px 12px;
     border: none;
     border-top: 2px solid transparent;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
 }
 
 QTabBar::tab:hover
@@ -649,6 +721,7 @@ _ICONS = {
     "dot": ("accent_text", _dot),
     "plus": ("text", _strokes(((8, 3), (8, 13)), ((3, 8), (13, 8)))),
     "minus": ("text", _polyline((3, 8), (13, 8))),
+    "close": ("text", _strokes(((4, 4), (12, 12)), ((12, 4), (4, 12)))),
     # two triangles facing each other across the centre line
     "mirror": ("text", _strokes(((8, 2), (8, 14)), ((6, 4.5), (6, 11.5), (2, 8), (6, 4.5)),
                                 ((10, 4.5), (10, 11.5), (14, 8), (10, 4.5)))),
@@ -690,6 +763,82 @@ _ICONS = {
 }
 
 
+def _joints(painter: QtGui.QPainter, size: int, color: QtGui.QColor, *points: tuple[float, float], radius: float = 1.5) -> None:
+    """A solid dot at each point of the 16 grid."""
+    for x, y in points:
+        _filled_dot(painter, size, color, x, y, radius)
+
+
+def _fk_chain(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((3, 13), (8, 8), (13, 3)))(painter, size, color)
+    _joints(painter, size, color, (3, 13), (8, 8), (13, 3))
+
+
+def _fk_hierarchy(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((8, 3), (8, 7), (3.5, 7), (3.5, 12.5)), ((8, 7), (12.5, 7), (12.5, 12.5)), ((8, 7), (8, 12.5)))(painter, size, color)
+    _joints(painter, size, color, (8, 3), (3.5, 12.5), (8, 12.5), (12.5, 12.5))
+
+
+def _single_joint(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    k = size / 16
+    painter.drawEllipse(QtCore.QRectF(3.5 * k, 3.5 * k, 9 * k, 9 * k))
+    _joints(painter, size, color, (8, 8), radius=1.6)
+
+
+def _aim(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((2, 8), (13.5, 8)), ((10, 4.5), (13.5, 8), (10, 11.5)))(painter, size, color)
+    _joints(painter, size, color, (2.5, 8), radius=1.6)
+
+
+def _two_bone_ik(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    k = size / 16
+    _strokes(((3, 3), (7, 9), (11, 11)))(painter, size, color)
+    _joints(painter, size, color, (3, 3), (7, 9))
+    painter.drawRect(QtCore.QRectF(10.5 * k, 10 * k, 4 * k, 4 * k))   # the ik handle
+
+
+def _ribbon(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((1.5, 6), (5, 3.5), (8, 6), (11, 8.5), (14.5, 6)), ((1.5, 11), (5, 8.5), (8, 11), (11, 13.5), (14.5, 11)),
+             ((1.5, 6), (1.5, 11)), ((14.5, 6), (14.5, 11)))(painter, size, color)
+
+
+def _reverse_foot(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((4, 2.5), (4, 9), (2, 12.5), (14, 12.5), (14, 10.5), (8.5, 8.5), (7, 2.5), (4, 2.5)))(painter, size, color)
+
+
+def _layout_icon(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(*[((x, y), (x + 5, y), (x + 5, y + 5), (x, y + 5), (x, y)) for x in (2, 9) for y in (2, 9)])(painter, size, color)
+
+
+def _push_out(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    k = size / 16
+    painter.drawRoundedRect(QtCore.QRectF(4.5 * k, 1.5 * k, 7 * k, 13 * k), 3.5 * k, 3.5 * k)   # a capsule
+
+
+def _remap(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    _strokes(((2, 2), (2, 14), (14, 14)), ((3.5, 12.5), (7, 11.5), (9, 7), (11, 4), (14, 3.5)))(painter, size, color)
+
+
+_NODE_ICONS = {
+    "Layout": _layout_icon, "FkChain": _fk_chain, "FkHierarchy": _fk_hierarchy, "SingleJoint": _single_joint, "Aim": _aim,
+    "TwoBoneIk": _two_bone_ik, "Ribbon": _ribbon, "ReverseFoot": _reverse_foot, "PushOut": _push_out, "Remap": _remap,
+}
+
+
+def paint_node_icon(painter: QtGui.QPainter, type_name: str, rect: QtCore.QRectF, color: QtGui.QColor) -> None:
+    """The icon of a module (or collision, or remap) type, drawn in `rect` in `color`: a chain of joints for an FkChain, a tree for an
+    FkHierarchy, a limb ending in a handle for a TwoBoneIk, and so on. A type with no icon of its own gets the module's cube."""
+    painter.save()
+    painter.translate(rect.topLeft())
+    pen = QtGui.QPen(color, max(1.0, 1.3 * rect.width() / 16))
+    pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+    _NODE_ICONS.get(type_name, _ICONS["module"][1])(painter, rect.width(), color)
+    painter.restore()
+
+
 def icon_folder(palette: Palette = DARK) -> pathlib.Path:
     """The folder of the theme's icon files, drawn on first use and named after the palette, so a changed colour
     never meets a stale file. A style sheet can only name an image by its path, which is why they are files."""
@@ -707,7 +856,7 @@ def icon_folder(palette: Palette = DARK) -> pathlib.Path:
 def icon(name: str, palette: Palette = DARK) -> QtGui.QIcon:
     """A theme icon for widgets that set one in code (button.setIcon(theme.icon("key"))). The names are the keys of
     _ICONS: chevron_down, chevron_right, chevron_up, check, dot (the last two are white, for the accent colour), and,
-    in the text colour, plus, minus, mirror, rotate, scale, translate, key, pose, module, save, load, eye, target, pencil and folder,
+    in the text colour, plus, minus, close, mirror, rotate, scale, translate, key, pose, module, save, load, eye, target, pencil and folder,
     and two coloured ones for a note: info (the accent, a circle with an i) and warning (a triangle with an exclamation mark)."""
     return QtGui.QIcon(str(icon_folder(palette) / f"{name}.png"))
 
