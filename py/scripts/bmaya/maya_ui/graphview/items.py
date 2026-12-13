@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 import typing
+import zlib
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -46,6 +47,8 @@ def color_key(node: rig_graph.Node) -> str:
 
 
 def color_of(node: rig_graph.Node) -> QtGui.QColor:
+    if node.kind == rig_graph.MODULE and node.type and node.type not in theme.NODE_COLORS:
+        return QtGui.QColor(theme.MODULE_FALLBACK_COLORS[zlib.crc32(node.type.encode()) % len(theme.MODULE_FALLBACK_COLORS)])
     return QtGui.QColor(theme.NODE_COLORS[color_key(node)])
 
 

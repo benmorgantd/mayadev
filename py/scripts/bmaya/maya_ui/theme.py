@@ -68,6 +68,8 @@ NODE_COLORS = {
     "TwoBoneIk": "#c0613a", "Ribbon": "#6b5bc4", "ReverseFoot": "#b0507a",
     "Constraint": "#b8862a", "PoseSolver": "#a0a838", "PushOut": "#cc5555", "Remap": "#4aa3a3", "Unknown": "#8a5a5a",
 }
+# A module type RigModules adds later has no entry above: it takes one of these by a hash of its name, so it still reads as a module.
+MODULE_FALLBACK_COLORS = ("#a5703d", "#3da58f", "#8f3d6f", "#6fa53d", "#3d4fa5")
 EDGE_DRIVER = "#d9a441"
 GRAPH_BACKGROUND = "#1b1c1f"
 GRAPH_GRID_MINOR = "#1e1f22"
