@@ -397,6 +397,17 @@ class ThemeTest(MayaUiTest):
             self.assertTrue(pathlib.Path(path).is_file(), path)
             self.assertTrue(pathlib.Path(path.replace(".png", "@2x.png")).is_file(), path)
 
+    def test_an_error_or_warning_label_is_a_pill_in_the_palette_colours(self):
+        import bmaya.maya_ui.theme as theme
+        sheet = theme.stylesheet()
+        for kind, colours in (("error", theme.DARK.error_fill + theme.DARK.error_line + theme.DARK.error_text),
+                              ("warning", theme.DARK.warning_fill + theme.DARK.warning_line + theme.DARK.warning_text)):
+            block = sheet.split(f'QLabel[{kind}="true"]', 1)[1].split("}", 1)[0]
+            for colour in (getattr(theme.DARK, f"{kind}_{part}") for part in ("fill", "line", "text")):
+                self.assertIn(colour, block)
+            self.assertIn("border-radius", block)
+            self.assertTrue(colours)
+
     def test_every_icon_draws_something(self):
         import bmaya.maya_ui.theme as theme
         for name in ("chevron_down", "chevron_right", "chevron_up", "check", "dot", "plus", "minus", "mirror",

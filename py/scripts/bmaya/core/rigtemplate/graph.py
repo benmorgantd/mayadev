@@ -408,8 +408,8 @@ def _check_remap(graph: Graph, node: Node, entry: dict) -> None:
                 _problem(graph, node.id, f"{where}: {key} must be a finite number.")
         if channel.get("inMin", 0) == channel.get("inMax", 1):
             _problem(graph, node.id, f"{where}: inMin and inMax must differ.")
-        if "interp" in channel and channel["interp"] not in ramp.INTERPS:
-            _problem(graph, node.id, f"{where}: interp must be one of {', '.join(ramp.INTERPS)}.")
+        if "interp" in channel and channel["interp"] not in ramp.interps():
+            _problem(graph, node.id, f"{where}: interp must be one of {', '.join(ramp.interps())}.")
         if "clamp" in channel and not isinstance(channel["clamp"], bool):
             _problem(graph, node.id, f"{where}: clamp is true or false.")
         if "curve" in channel and ramp.check(channel["curve"]):

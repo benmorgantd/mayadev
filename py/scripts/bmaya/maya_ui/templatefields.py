@@ -18,9 +18,9 @@ from collections.abc import Iterable
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from bmaya.core.rigtemplate import schema
 from bmaya.maya_ui import filtercombo, theme
 
-SIDES = ("Left", "Center", "Right")
 ICON_BUTTON = 22
 
 
@@ -76,7 +76,7 @@ class SideRadio(QtWidgets.QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         self._buttons: dict[str, QtWidgets.QRadioButton] = {}
         self._group = QtWidgets.QButtonGroup(self)
-        for side in SIDES:
+        for side in schema.sides():
             button = QtWidgets.QRadioButton(side)
             self._group.addButton(button)
             self._buttons[side] = button
@@ -106,7 +106,7 @@ class JointSelector(QtWidgets.QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
         self.side = QtWidgets.QComboBox()
-        self.side.addItems(SIDES)
+        self.side.addItems(schema.sides())
         self.side.setCurrentText("Center")
         self.side.setToolTip("The side in the joint's name.")
         self.usage = QtWidgets.QLineEdit()
@@ -124,7 +124,7 @@ class JointSelector(QtWidgets.QWidget):
 
     def set_value(self, selector: list) -> None:
         side, usage = (list(selector) + ["", ""])[:2] if isinstance(selector, (list, tuple)) else ("Center", "")
-        self.side.setCurrentText(str(side) if str(side) in SIDES else "Center")
+        self.side.setCurrentText(str(side) if str(side) in schema.sides() else "Center")
         self.usage.setText(str(usage))
 
 

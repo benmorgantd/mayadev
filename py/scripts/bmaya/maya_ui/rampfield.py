@@ -216,7 +216,7 @@ class RampField(QtWidgets.QWidget):
         self.canvas.set_points(points if points else ramp.DEFAULT_CURVE)
 
     def set_interp(self, interp: str) -> None:
-        self.canvas.interp = interp if interp in ramp.INTERPS else "linear"
+        self.canvas.interp = interp if interp in ramp.interps() else ramp.default_interp()
         self.canvas.update()
 
     def _show_selected(self) -> None:
