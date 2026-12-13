@@ -37,6 +37,39 @@ RECENT_MAX = 10
 RESULT = object()   # apply_edit's `selection`: select the name the edit returned
 
 
+def template_name_of(path: str) -> str:
+    """The `rigTemplateName` of the template file at `path`, or "" when the file cannot be read or has none."""
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError):
+        return ""
+    name = data.get("rigTemplateName") if isinstance(data, dict) else ""
+    return name.strip() if isinstance(name, str) else ""
+
+
+def recent_labels(paths: list[str]) -> list[str]:
+    """What the Open Recent menu shows for each path: the template's own name. A template without one, or whose name another entry
+    shares, shows the end of its path instead, with as many folders as it takes to tell it from the others (`default/template.json`,
+    then `rigs/default/template.json`, then `viking/rigs/default/template.json`)."""
+    names = [template_name_of(path) for path in paths]
+    parts = [os.path.normpath(path).replace("\\", "/").split("/") for path in paths]
+    depth = [min(2, len(p)) for p in parts]   # the folder and the file
+    tail = lambda index: "/".join(parts[index][-depth[index]:])   # noqa: E731
+    labels = [name or tail(index) for index, name in enumerate(names)]
+    for _ in range(max((len(p) for p in parts), default=0)):
+        clashing = [index for index, label in enumerate(labels) if labels.count(label) > 1]
+        if not clashing:
+            break
+        for index in clashing:
+            if names[index]:
+                names[index] = ""   # a shared name does not tell the entries apart: use the path
+            elif depth[index] < len(parts[index]):
+                depth[index] += 1
+            labels[index] = tail(index)
+    return labels
+
+
 class StateCommand(QtGui.QUndoCommand):
     """One change of the editor's own state (positions, modes, groups). The scene applies it, forward and back."""
 
@@ -319,13 +352,12 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.settings.setValue("recent", paths[:RECENT_MAX])
 
     def _fill_recent_menu(self) -> None:
-        """Lists the recent files that still exist, newest first, with the folder as the tip. Called as the menu opens."""
+        """Lists the recent files that still exist, newest first, by template name, with the full path as the tip. Called as the menu opens."""
         menu = self.recent_menu
         menu.clear()
         paths = [path for path in self.recent_paths() if os.path.isfile(path)]
-        for path in paths:
-            name = os.path.basename(os.path.dirname(path)) + "/" + os.path.basename(path)
-            helpmenu.add_action(menu, name, functools.partial(self.load_path, path), path)
+        for path, label in zip(paths, recent_labels(paths)):
+            helpmenu.add_action(menu, label.replace("&", "&&"), functools.partial(self.load_path, path), path)
         if not paths:
             helpmenu.add_action(menu, "(none)", lambda: None, "No template has been opened yet.").setEnabled(False)
             return

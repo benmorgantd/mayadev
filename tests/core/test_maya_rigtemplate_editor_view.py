@@ -125,6 +125,32 @@ class EditorTest(unittest.TestCase):
         self.window._fill_recent_menu()
         self.assertEqual(self.window.recent_menu.actions()[0].text(), "(none)")
 
+    def test_open_recent_names_a_template_by_its_own_name_and_widens_the_path_when_it_cannot(self):
+        def make(*folders, name=None):
+            folder = os.path.join(self.folder.name, *folders)
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, "template.json")
+            data = dict(TEMPLATE)
+            data.pop("rigTemplateName") if name is None else data.update(rigTemplateName=name)
+            with open(path, "w", encoding="utf-8") as stream:
+                json.dump(data, stream)
+            return path
+        named = make("viking", "rigs", "default", name="Viking & Co")
+        twin_a, twin_b = make("a", "rigs", "default", name="same"), make("b", "rigs", "default", name="same")
+        unnamed = make("c", "rigs", "solo")
+        same_tail = [make("x", "rigs", "default"), make("y", "rigs", "default")]
+        labels = self.editor.recent_labels([named, twin_a, twin_b, unnamed, *same_tail])
+        self.assertEqual(labels[0], "Viking & Co")
+        self.assertEqual(labels[1:3], ["a/rigs/default/template.json", "b/rigs/default/template.json"])   # a shared name is no help
+        self.assertEqual(labels[3], "solo/template.json")   # no name: the end of the path
+        self.assertEqual(labels[4:], ["x/rigs/default/template.json", "y/rigs/default/template.json"])
+        for path in (named, twin_a):
+            self.window.load_path(path)
+        self.window._fill_recent_menu()
+        actions = [a for a in self.window.recent_menu.actions() if not a.isSeparator()]
+        self.assertEqual(actions[1].text(), "Viking && Co")   # & is escaped, so it is not a mnemonic
+        self.assertEqual(os.path.normcase(actions[1].toolTip()), os.path.normcase(os.path.normpath(named)))   # the full path is the tip
+
     # ---- the graph -------------------------------------------------------------------------
 
     def test_status_line_counts_modules_constraints_and_errors(self):
