@@ -15,7 +15,7 @@ One row per action a person starts: a button, a menu item, a shortcut. Never a h
 | `duration_ms` | How long the handler ran. A handler that asks a question includes the answer time |
 | `ok`, `error_type`, `error_message` | A failure's exception type and first line, with paths replaced by `<path>` |
 
-Asset names, paths and arguments are never stored. The file stays on the machine: `%LOCALAPPDATA%\bmaya\usage\usage.sqlite`, or `BMAYA_USAGE_DIR`. `BMAYA_USAGE_OFF=1` turns recording off.
+Asset names, paths and arguments are never stored. The file stays on the machine: `%LOCALAPPDATA%\bmaya\usage\usage.sqlite`, or `BMAYA_USAGE_DIR`. Recording is on by default in a GUI Maya. `BMAYA_USAGE_TRACKING=0` (also `false`, `no`, `off`) turns it off, and unset or any other value leaves it on. The test runners set it to 0, and a `cmd` window that ran one keeps that value for any Maya started from it: set `BMAYA_USAGE_TRACKING=1` in `Maya.env` to record there anyway.
 
 Nothing is recorded until the GUI startup (`bmaya.maya_ui.startup.register()`) calls `bmaya.core.usage.enable()`. mayapy, batch jobs and the tests never write the file.
 

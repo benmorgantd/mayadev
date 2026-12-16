@@ -7,7 +7,8 @@ renaming a function does not split its history. Menu and hotkey runs go through 
 recorded there as "tool.<tool id>" with the kind "menu".
 
 Nothing is recorded until enable() is called, which only the UI layer's startup.register() does. Tests, mayapy and
-batch jobs therefore never write to the real file. BMAYA_USAGE_OFF=1 turns it off in a GUI session too.
+batch jobs therefore never write to the real file. BMAYA_USAGE_TRACKING=0 turns it off in a GUI session too (unset
+or anything else leaves it on).
 
 The file is %LOCALAPPDATA%\\bmaya\\usage\\usage.sqlite, or BMAYA_USAGE_DIR\\usage.sqlite. Rows hold the action id,
 the kind, a timestamp, the session and the order in it, the time the handler took, and on a failure the exception
@@ -35,7 +36,8 @@ from collections.abc import Callable
 from typing import TypeVar
 
 USAGE_DIR_ENV = "BMAYA_USAGE_DIR"
-USAGE_OFF_ENV = "BMAYA_USAGE_OFF"
+USAGE_TRACKING_ENV = "BMAYA_USAGE_TRACKING"
+TRACKING_OFF_VALUES = ("0", "false", "no", "off")
 DB_NAME = "usage.sqlite"
 SCHEMA_VERSION = 1
 FLUSH_COUNT = 20
@@ -122,8 +124,8 @@ _STATE = _Recorder()
 
 
 def enable() -> None:
-    """Starts recording, unless BMAYA_USAGE_OFF is set. Called by the UI layer's startup.register()."""
-    _STATE.enabled = os.environ.get(USAGE_OFF_ENV, "") not in ("1", "true", "yes")
+    """Starts recording, unless BMAYA_USAGE_TRACKING is 0. Called by the UI layer's startup.register()."""
+    _STATE.enabled = os.environ.get(USAGE_TRACKING_ENV, "").strip().lower() not in TRACKING_OFF_VALUES
 
 
 def disable() -> None:

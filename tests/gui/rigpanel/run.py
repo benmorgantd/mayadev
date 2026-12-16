@@ -56,6 +56,7 @@ def main() -> int:
         shutil.copy(plugin, plugin_copy)
         log = os.path.join(work, "check.log")
         env = mayalaunch.process.child_environment(extra={
+            "BMAYA_USAGE_TRACKING": "0",   # a test run is not usage (bmaya.core.usage)
             "PANEL_LOG": log,
             "PANEL_PLUGIN": plugin_copy.replace("\\", "/"),
             "PANEL_TEMPLATE": template.replace("\\", "/"),
