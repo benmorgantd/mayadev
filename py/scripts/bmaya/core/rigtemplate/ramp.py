@@ -10,10 +10,22 @@ from __future__ import annotations
 
 import math
 
-INTERPS = ("linear", "step", "smooth", "spline")   # linear is the default
+from bmaya.core.rigtemplate import schema
+
 DEFAULT_CURVE = [[0.0, 0.0], [1.0, 1.0]]
 MIN_POINTS, MAX_POINTS = 2, 32
 GAP = 1e-3   # the least distance between two positions
+
+
+def interps() -> tuple[str, ...]:
+    """The interpolation names RigModules takes, the default (left out of a template) first. Empty without the plugin."""
+    return schema.remap_interps()
+
+
+def default_interp() -> str:
+    """The interpolation a template leaves out: the first one RigModules lists. Empty without the plugin."""
+    names = interps()
+    return names[0] if names else ""
 
 
 def check(points: object) -> str | None:

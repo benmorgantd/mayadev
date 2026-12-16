@@ -41,8 +41,8 @@ class ChannelEditor(QtWidgets.QFrame):
         self.clamp.setChecked(True)
         self.clamp.setToolTip("On (the default), an input outside inMin to inMax holds the output at its end.")
         self.interp = QtWidgets.QComboBox()
-        self.interp.addItems(ramp.INTERPS)
-        self.interp.setToolTip(f"How the curve runs between its points. {ramp.INTERPS[0]} is the default and is left out of the template.")
+        self.interp.addItems(ramp.interps())
+        self.interp.setToolTip(f"How the curve runs between its points. {ramp.default_interp()} is the default and is left out of the template.")
         self.curve = rampfield.RampField()
         form.addRow("name", self.name)
         form.addRow("source", self.source)
@@ -90,7 +90,7 @@ class ChannelEditor(QtWidgets.QFrame):
                 result[key] = field.value()
         if not self.clamp.isChecked():
             result["clamp"] = False
-        if self.interp.currentText() != ramp.INTERPS[0]:
+        if self.interp.currentText() != ramp.default_interp():
             result["interp"] = self.interp.currentText()
         if self.curve.value() != ramp.DEFAULT_CURVE:
             result["curve"] = self.curve.value()
@@ -106,7 +106,7 @@ class ChannelEditor(QtWidgets.QFrame):
         for key, field in (("inMin", self.in_min), ("inMax", self.in_max), ("outMin", self.out_min), ("outMax", self.out_max)):
             field.set_value(data.get(key) if isinstance(data.get(key), (int, float)) and not isinstance(data.get(key), bool) else None)
         self.clamp.setChecked(data.get("clamp") is not False)
-        interp = str(data.get("interp") or ramp.INTERPS[0])
+        interp = str(data.get("interp") or ramp.default_interp())
         if self.interp.findText(interp) < 0:
             self.interp.addItem(interp)
         self.interp.setCurrentText(interp)

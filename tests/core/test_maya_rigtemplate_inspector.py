@@ -321,10 +321,10 @@ class InspectorTest(unittest.TestCase):
         combo = next(c for c in fields(self.window.inspector, QtWidgets.QComboBox) if c.findText("Sphere") >= 0)
         self.assertEqual(combo.currentText(), "Box")
         combo.setCurrentText("Sphere")
-        combo.activated.emit(combo.currentIndex())
+        combo.committed.emit(combo.currentText())
         self.assertEqual(self.module_template("arm_00_L_MOD")["shapeType"], "Sphere")
         combo.setCurrentText("Box")
-        combo.activated.emit(combo.currentIndex())
+        combo.committed.emit(combo.currentText())
         self.assertNotIn("shapeType", self.module_template("arm_00_L_MOD"))
 
     def test_save_template_writes_the_edit_and_the_layout(self):

@@ -124,14 +124,14 @@ class Inspector(QtWidgets.QScrollArea):
         mirror.toggled.connect(lambda checked, old=node.id: self._emit(f"Set mirror of {old}", functools.partial(
             edit.set_field, module=old, key="mirror", value=True if checked else None)))
         form.addRow("", mirror)
-        shape = QtWidgets.QComboBox()
+        shape = filtercombo.FilterCombo(allow_free_text=False)   # the shape library is long: filter as you type
         current = str(entry.get("shapeType") or schema.SHAPE_DEFAULT)
         shapes = schema.control_shapes()
-        shape.addItems(shapes if current in shapes else (current,) + shapes)   # a shape the plugin lacks stays
+        shape.set_items(shapes if current in shapes else (current,) + shapes)   # a shape the plugin lacks stays
         shape.setCurrentText(current)
         shape.setToolTip(f"The shape of the module's controls. {schema.SHAPE_DEFAULT} is the default and is left out of the template.")
-        shape.activated.connect(lambda _index, old=node.id, combo=shape: self._emit(f"Set shape of {old}", functools.partial(
-            edit.set_field, module=old, key="shapeType", value=None if combo.currentText() == schema.SHAPE_DEFAULT else combo.currentText())))
+        shape.committed.connect(lambda text, old=node.id: self._emit(f"Set shape of {old}", functools.partial(
+            edit.set_field, module=old, key="shapeType", value=None if text == schema.SHAPE_DEFAULT else text)))
         form.addRow("Shape", shape)
 
         arguments = widgets.CollapsibleSection("Arguments")
