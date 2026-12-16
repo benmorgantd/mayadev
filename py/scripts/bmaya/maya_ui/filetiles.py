@@ -25,7 +25,7 @@ STRIPE_WIDTH = 4
 RADIUS = 4
 BIG_ICON = 32   # a tile's icon
 TILE_PAD = 8
-ASPECT = 0.8    # a tile is this tall for its width, when its text needs less: tiles read as squares, not strips
+ASPECT = 0.7    # a tile's width over its height, when its text needs less height: taller than wide
 TILE_SPACING = 8
 WIDEST_TITLE = "Skin weights"   # the longest file type's name: a tile is at least as wide as this, in bold, and its icon and dot
 INFO_LINES = 7    # the info pane is this many lines tall, and scrolls
@@ -78,7 +78,7 @@ class FileTileWidget(QtWidgets.QWidget):
         self.line = metrics.height() + 2
         # Wide enough for the longest file type's title, and tall enough for the large icon over three lines of this font, with
         # the padding and the bar under them. The grid makes a tile taller still, to ASPECT of its width.
-        self.cell = QtCore.QSize(max(theme.TILE_MIN_WIDTH, title_width + STRIPE_WIDTH + 30),
+        self.cell = QtCore.QSize(max(theme.TILE_MIN_WIDTH, title_width + STRIPE_WIDTH + 66),   # as wide as before the large icon: the title, a 16 px icon's room and the dot's
                                  TILE_PAD + BIG_ICON + 4 + 3 * self.line + TILE_PAD + 8)
         self.setMinimumSize(self.cell)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
@@ -199,7 +199,7 @@ class TileFlow(QtWidgets.QWidget):
             return
         columns = self.columns()
         width = (self.width() - (columns - 1) * self.spacing) // columns
-        height = max(self.tiles[0].cell.height(), int(width * ASPECT))
+        height = max(self.tiles[0].cell.height(), int(width / ASPECT))
         for number, tile in enumerate(self.tiles):
             row, column = divmod(number, columns)
             tile.setGeometry(column * (width + self.spacing), row * (height + self.spacing), width, height)
