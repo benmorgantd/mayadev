@@ -10,6 +10,7 @@ checked. There is no copy to fall back on, because a copy is what goes out of da
 
 from __future__ import annotations
 
+import collections.abc
 import dataclasses
 import functools
 import json
@@ -54,6 +55,17 @@ class Problem:
 
 
 _schema: dict | None = None
+_schema_command: collections.abc.Callable[..., str] | None = None
+_validate_command: collections.abc.Callable[[str], str] | None = None
+
+
+def set_commands(schema_command: collections.abc.Callable[..., str] | None, validate_command: collections.abc.Callable[[str], str] | None) -> None:
+    """Gives the schema the two plugin commands, as functions that return the command's JSON text: `schema_command(module_type=None,
+    module_args=None)` (getRigTemplateSchema) and `validate_command(template_text)` (validateRigTemplate). `bmaya.maya.rigtemplate` does it,
+    because core imports no Maya. With none set, the schema is unavailable."""
+    global _schema_command, _validate_command
+    _schema_command, _validate_command = schema_command, validate_command
+    use(None)
 
 
 def use(schema: dict | None) -> None:
@@ -70,10 +82,11 @@ def reset() -> None:
 def _read() -> dict:
     global _schema
     if _schema is None:
+        if _schema_command is None:
+            return {}
         try:
-            import maya.cmds as cmds
-            loaded = json.loads(cmds.getRigTemplateSchema())
-        except (ImportError, AttributeError, RuntimeError, ValueError):
+            loaded = json.loads(_schema_command())
+        except (AttributeError, RuntimeError, ValueError):
             return {}
         _schema = loaded if isinstance(loaded, dict) else {}
     return _schema
@@ -171,10 +184,11 @@ def missing_required(module_type: str, args: dict) -> list[str]:
 def _ports(module_type: str, args_text: str) -> tuple[Port, ...]:
     if module_type not in _read().get("modules", {}):
         return ()
+    if _schema_command is None:
+        return ()
     try:
-        import maya.cmds as cmds
-        listed = json.loads(cmds.getRigTemplateSchema(moduleType=module_type, moduleArgs=args_text)).get("ports", [])
-    except (ImportError, AttributeError, RuntimeError, ValueError):
+        listed = json.loads(_schema_command(module_type, args_text)).get("ports", [])
+    except (AttributeError, RuntimeError, ValueError):
         return ()
     return tuple(Port(str(port["name"]), port.get("side") == "socket", str(port.get("role", "other")), str(port.get("tag", "")),
                       bool(port.get("matrixOnly", False))) for port in listed)
@@ -204,12 +218,11 @@ def is_matrix_only(module_type: str, module_args: dict | None, plug: str) -> boo
 def validate(template_text: str) -> list[Problem] | None:
     """RigModules' read-phase checks on a template's text, errors then warnings (a warning's message starts `warning: `). None when
     the plugin is not loaded. It does not resolve joints or check constraints, collisions or loops, so a clean result is not a build."""
-    if not available():
+    if not available() or _validate_command is None:
         return None
     try:
-        import maya.cmds as cmds
-        report = json.loads(cmds.validateRigTemplate(template=template_text))
-    except (ImportError, AttributeError, RuntimeError, ValueError):
+        report = json.loads(_validate_command(template_text))
+    except (AttributeError, RuntimeError, ValueError):
         return None
     problems = [Problem(str(item.get("where", "")), str(item.get("message", ""))) for item in report.get("errors", [])]
     problems += [Problem(str(item.get("where", "")), "warning: " + str(item.get("message", ""))) for item in report.get("warnings", [])]
