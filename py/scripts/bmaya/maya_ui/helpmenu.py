@@ -17,6 +17,8 @@ from collections.abc import Callable, Sequence
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+import bmaya.core.usage
+
 MAYADEV_ROOT = pathlib.Path(__file__).resolve().parents[4]   # py/scripts/bmaya/maya_ui/helpmenu.py -> the repo
 
 
@@ -60,15 +62,17 @@ def add_menu(menu_bar: QtWidgets.QMenuBar, title: str) -> QtWidgets.QMenu:
 
 
 def add_action(menu: QtWidgets.QMenu, text: str, callback: Callable[[], object] | None = None, tip: str = "",
-               checkable: bool = False) -> QtGui.QAction:
-    """A QAction made with the menu as its parent and added to it. callback takes no argument."""
+               checkable: bool = False, usage_id: str = "") -> QtGui.QAction:
+    """A QAction made with the menu as its parent and added to it. callback takes no argument. usage_id is its usage id
+    (bmaya.core.usage, "<editor>.<action>"): a menu item or shortcut that has one is counted and timed, one without
+    is not."""
     action = QtGui.QAction(text, menu)
     action.setCheckable(checkable)
     if tip:
         action.setToolTip(tip)
         action.setStatusTip(tip)
     if callback is not None:
-        action.triggered.connect(lambda checked=False: callback())
+        action.triggered.connect(lambda checked=False: bmaya.core.usage.call(usage_id, callback, bmaya.core.usage.KIND_MENU))
     menu.addAction(action)
     return action
 

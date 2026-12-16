@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "note": "Maps an action id that was renamed or merged to its current id. Queries follow it when they read; the rows are never rewritten. Add a line when a tracked id changes.",
+  "aliases": {}
+}
