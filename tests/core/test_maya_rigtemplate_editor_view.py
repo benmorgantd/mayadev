@@ -415,7 +415,7 @@ class EditorTest(unittest.TestCase):
         self.window.undo_stack.undo()
         self.assertEqual((item.width(), item._body), (fit_w, fit_h))
         self.window.undo_stack.redo()
-        self.window.save_layout()
+        self.window.save_template()
         self.window.load_path(self.path)
         again = self.scene.nodes["arm_00_L_MOD"]
         self.assertEqual((again.width(), again._body), (fit_w + 60, fit_h + 40))
@@ -694,23 +694,23 @@ class EditorTest(unittest.TestCase):
 
     # ---- files -----------------------------------------------------------------------------
 
-    def test_saved_layout_comes_back_and_the_template_is_not_touched(self):
-        with open(self.path, "rb") as stream:
-            template_bytes = stream.read()
+    def test_saved_layout_comes_back_and_the_template_keeps_its_content(self):
+        with open(self.path, encoding="utf-8") as stream:
+            template = json.load(stream)
         item = self.scene.nodes["arm_00_L_MOD"]
         item.setPos(item.x() + 33, item.y() + 7)
         self.scene.drag_finished()
         self.scene.set_mode(["arm_00_L_MOD"], "full")
         position = (item.x(), item.y())
-        self.window.save_layout()
+        self.window.save_template()
         self.assertTrue(self.window.undo_stack.isClean())
         self.assertTrue(os.path.isfile(self.layout.sidecar_path(self.path)))
         self.window.load_path(self.path)
         again = self.scene.nodes["arm_00_L_MOD"]
         self.assertEqual((again.x(), again.y()), position)
         self.assertEqual(again.mode, "full")
-        with open(self.path, "rb") as stream:
-            self.assertEqual(stream.read(), template_bytes)
+        with open(self.path, encoding="utf-8") as stream:
+            self.assertEqual(json.load(stream), template)   # the save reformats the file, not what it says
 
     # ---- comments --------------------------------------------------------------------------
 
@@ -746,7 +746,7 @@ class EditorTest(unittest.TestCase):
         item = self.scene.comments[comment_id]
         item.set_size((333.0, 150.0))
         self.scene.drag_finished()
-        self.window.save_layout()
+        self.window.save_template()
         self.window.load_path(self.path)
         again = self.scene.state.comment(comment_id)
         self.assertEqual((again.text, again.size, again.framed), ("Keep", (333.0, 150.0), True))

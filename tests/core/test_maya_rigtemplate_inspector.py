@@ -211,7 +211,7 @@ class InspectorTest(unittest.TestCase):
         self.select("neck_00_M_MOD")
         before = self.scene.current_state().positions
         self.window.delete_selected()
-        self.window.save_layout()
+        self.window.save_template()
         with open(self.layout.sidecar_path(self.path), encoding="utf-8") as stream:
             saved = json.load(stream)["positions"]
         self.assertNotIn("neck_00_M_MOD", saved)

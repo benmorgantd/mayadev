@@ -219,16 +219,13 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.reload_action = helpmenu.add_action(file_menu, "Reload", self.reload, "Read the template file again. The layout stays as it is.",
                                                 usage_id="rig_template_editor.reload")
         file_menu.addSeparator()
-        self.save_layout_action = helpmenu.add_action(file_menu, "Save Layout", self.save_layout,
-                                                      "Save node positions, collapse modes, groups and comments beside the template (template.layout.json).",
-                                                      usage_id="rig_template_editor.save_layout")
-        self.save_layout_action.setShortcut(QtGui.QKeySequence("Ctrl+S"))
         self.save_template_action = helpmenu.add_action(file_menu, "Save Template", self.save_template,
-                                                        "Write the template to its file, and the layout beside it. The first save of a hand-written file reformats it once.",
+                                                        "Write the template to its file, and the layout (node positions, groups, comments) beside it. The first save of a hand-written file reformats it once.",
                                                         usage_id="rig_template_editor.save_template")
-        self.save_template_action.setShortcut(QtGui.QKeySequence("Ctrl+Shift+S"))
-        helpmenu.add_action(file_menu, "Save Template As...", self.save_template_as, "Write the template and its layout to another file.",
-                            usage_id="rig_template_editor.save_template_as")
+        self.save_template_action.setShortcut(QtGui.QKeySequence("Ctrl+S"))
+        save_as = helpmenu.add_action(file_menu, "Save Template As...", self.save_template_as, "Write the template and its layout to another file.",
+                                      usage_id="rig_template_editor.save_template_as")
+        save_as.setShortcut(QtGui.QKeySequence("Ctrl+Shift+S"))
 
         edit_menu = helpmenu.add_menu(bar, "Edit")
         self.undo_action = self.undo_stack.createUndoAction(edit_menu, "Undo")
@@ -435,6 +432,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             self._say(f"{path} is not a rig template.")
             return False
         self._newline = "\r\n" if "\r\n" in raw else "\n"
+        migrated = edit.migrate_legacy_keys(template)
         if keep_layout and self.path == path:
             state, warning = self.scene.current_state(), ""
         else:
@@ -448,6 +446,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             self._showing = False
         self.undo_stack.clear()
         self.undo_stack.setClean()
+        if migrated:
+            self.undo_stack.resetClean()   # the file still has the old key: the title shows the template as unsaved until it is written
+            warning = f"Renamed the old `socket` key to `driver` on {migrated} constraint drivers. Save Template writes it to the file."
         self.filter_edit.clear()
         self._say(warning)
         self._refresh_status()
@@ -481,17 +482,6 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         path = self.prompter().ask_file("Save Rig Template As", TEMPLATE_FILTER, True, os.path.dirname(self.path))
         if path:
             self.save_template(path)
-
-    def save_layout(self) -> None:
-        if not self.path:
-            self._say("Load a template first.")
-            return
-        saved = layout.save_state(self.path, self.scene.current_state())
-        if not saved:
-            self._say(f"Not saved: {os.path.basename(layout.sidecar_path(self.path))} was written by a newer version and is left alone.")
-            return
-        self.undo_stack.setClean()
-        self._say(f"Saved {os.path.basename(saved)}")
 
     # ---- editing the template --------------------------------------------------------------
 
