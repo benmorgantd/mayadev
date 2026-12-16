@@ -12,6 +12,7 @@ import math
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.log
+import bmaya.core.usage
 import bmaya.maya.skinbrush
 from bmaya.maya_ui import host
 from bmaya.maya_ui.widgets import CollapsibleSection
@@ -167,11 +168,12 @@ class SkinBrushPanel(QtWidgets.QWidget):
         elif self.status_label.text() == NO_CONTEXT_TEXT:
             self.status_label.setText("")   # an error shown by run() stays
 
-    def run(self, **changes: object) -> None:
+    def run(self, _action: str = "", **changes: object) -> None:
         """Writes settings to the session. An error goes to the log and the status line, never to Qt, and the widgets
-        go back to what the context holds."""
+        go back to what the context holds. _action is the usage id (bmaya.core.usage) of a discrete choice; the
+        sliders and boxes fire on every tick and pass none, so they are not recorded."""
         try:
-            self.session.apply(**changes)
+            bmaya.core.usage.call(_action, lambda: self.session.apply(**changes))
             self.status_label.setText("")
         except (ValueError, RuntimeError) as error:
             bmaya.core.log.error(str(error))
@@ -179,10 +181,10 @@ class SkinBrushPanel(QtWidgets.QWidget):
             self.reload()
 
     def _on_operation(self, index: int) -> None:
-        self.run(operation=self.operation_combo.itemData(index))
+        self.run("skin_brush.operation", operation=self.operation_combo.itemData(index))
 
     def _on_falloff(self, index: int) -> None:
-        self.run(falloff=self.falloff_combo.itemText(index))
+        self.run("skin_brush.falloff", falloff=self.falloff_combo.itemText(index))
 
     def _on_radius_box(self) -> None:
         self.run(radius=self.radius_box.value())
@@ -203,11 +205,11 @@ class SkinBrushPanel(QtWidgets.QWidget):
         self.run(smoothness=position / STRENGTH_SLIDER_STEPS)
 
     def _on_through(self, checked: bool) -> None:
-        self.run(through_mesh=checked)
+        self.run("skin_brush.through_mesh", through_mesh=checked)
 
     def _on_activate(self) -> None:
         try:
-            self.session.activate()
+            bmaya.core.usage.call("skin_brush.activate", self.session.activate)
             self.status_label.setText("")
         except RuntimeError as error:
             bmaya.core.log.error(str(error))

@@ -13,6 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.log
 import bmaya.core.nodenames
+import bmaya.core.usage
 import bmaya.maya.rigpanel
 import bmaya.maya_ui.driver_picker
 import bmaya.maya_ui.publishedload
@@ -128,7 +129,8 @@ class RigPanel(QtWidgets.QWidget):
         self.add_driver_button.clicked.connect(self._on_add_driver_clicked)
         self.remove_driver_button = QtWidgets.QPushButton("Remove Last")
         self.remove_driver_button.setToolTip("Remove the last driver. Only the last can go, and the first stays.")
-        self.remove_driver_button.clicked.connect(lambda checked=False: self.run(self.session.remove_driver))
+        self.remove_driver_button.clicked.connect(
+            lambda checked=False: self.run(self.session.remove_driver, "rig_panel.remove_driver"))
         driver_row = QtWidgets.QHBoxLayout()
         driver_row.addWidget(self.add_driver_button)
         driver_row.addWidget(self.remove_driver_button)
@@ -179,15 +181,15 @@ class RigPanel(QtWidgets.QWidget):
         if icon:
             button.setIcon(theme.icon(icon))
         button.setToolTip(tip)
-        button.clicked.connect(lambda checked=False: self.run(command))
+        button.clicked.connect(lambda checked=False: self.run(command, f"rig_panel.{name}"))
         self.buttons[name] = button
         return button
 
-    def run(self, command: Callable[[], None]) -> None:
-        """Runs a session command. An error from Maya goes to the log, where every tool's errors go, and never
-        reaches Qt."""
+    def run(self, command: Callable[[], None], action: str = "") -> None:
+        """Runs a session command, recorded as the usage action (bmaya.core.usage; none for a run that is not a
+        person's). An error from Maya goes to the log, where every tool's errors go, and never reaches Qt."""
         try:
-            command()
+            bmaya.core.usage.call(action, command)
         except RuntimeError as error:
             bmaya.core.log.error(str(error))
 
@@ -279,16 +281,16 @@ class RigPanel(QtWidgets.QWidget):
             button.setChecked(limb.mode == mode)
 
     def _on_limb_clicked(self, mode: str) -> None:
-        self.run(lambda: self.session.set_ik_fk(mode, key=self.limb_key.isChecked()))
+        self.run(lambda: self.session.set_ik_fk(mode, key=self.limb_key.isChecked()), f"rig_panel.ik_fk.{mode.lower()}")
         self.reload_limb()   # a refused switch puts the checked button back on the current mode
 
     def _on_space_clicked(self, label: str) -> None:
-        self.run(lambda: self.session.set_space(label, key=self.space_key.isChecked()))
+        self.run(lambda: self.session.set_space(label, key=self.space_key.isChecked()), "rig_panel.set_space")
         self.queue_reload_space()   # a refused switch puts the checked button back on the current space
 
     def _on_weights_changed(self) -> None:
         weights = [slider.value() / SLIDER_STEPS for slider in self.weight_sliders]
-        self.run(lambda: self.session.set_weights(weights, key=self.space_key.isChecked()))
+        self.run(lambda: self.session.set_weights(weights, key=self.space_key.isChecked()), "rig_panel.set_weights")
         self.queue_reload_space()   # a refused change puts the sliders back on the current weights
 
     def open_driver_picker(self, settings: QtCore.QSettings | None = None) -> bmaya.maya_ui.driver_picker.DriverPicker | None:
@@ -313,7 +315,7 @@ class RigPanel(QtWidgets.QWidget):
         self.queue_reload_space()   # the picker added drivers: the sliders show them
 
     def _on_add_driver_clicked(self) -> None:
-        self.open_driver_picker()
+        self.run(self.open_driver_picker, "rig_panel.add_driver")
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         """The session reads the selected control's space only while the panel is showing."""
@@ -327,12 +329,12 @@ class RigPanel(QtWidgets.QWidget):
     def _on_group_clicked(self, group: bmaya.maya.rigpanel.ControlGroup) -> None:
         """Selects the group's controls in Maya. Ctrl or Shift adds them to the selection."""
         add = bool(QtWidgets.QApplication.keyboardModifiers() & ADD_MODIFIERS)
-        self.run(lambda: self.session.select_group(group, add))
+        self.run(lambda: self.session.select_group(group, add), "rig_panel.select_group")
 
     def _on_rig_picked(self, index: int) -> None:
         rig_root = self.rig_combo.itemData(index)
         if rig_root:
-            self.run(lambda: self.session.set_active(rig_root))
+            self.run(lambda: self.session.set_active(rig_root), "rig_panel.pick_rig")
 
 
 def show_window() -> QtWidgets.QWidget:

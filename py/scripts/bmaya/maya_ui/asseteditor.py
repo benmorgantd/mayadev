@@ -14,6 +14,7 @@ from collections.abc import Callable
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.log
+import bmaya.core.usage
 import bmaya.maya.asseteditor
 import bmaya.maya.markupmodel
 import bmaya.maya.shapemodel
@@ -60,7 +61,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.mismatch_label.setWordWrap(True)
         self.switch_button = QtWidgets.QPushButton("Switch")
         self.switch_button.setToolTip("Work on the active rig's asset")
-        self.switch_button.clicked.connect(lambda: self.run(self.session.use_active_rig))
+        self.switch_button.clicked.connect(lambda: self.run(self.session.use_active_rig, "asset_editor.use_active_rig"))
         mismatch_layout.addWidget(self.mismatch_label, 1)
         mismatch_layout.addWidget(self.switch_button)
         layout.addWidget(self.mismatch_bar)
@@ -97,12 +98,13 @@ class AssetEditor(QtWidgets.QWidget):
     def _build_header(self) -> QtWidgets.QLayout:
         header = QtWidgets.QVBoxLayout()
         self.picker = AssetPicker()
-        self.picker.asset_picked.connect(lambda asset_id: self.run(lambda: self.session.set_asset(asset_id)))
+        self.picker.asset_picked.connect(
+            lambda asset_id: self.run(lambda: self.session.set_asset(asset_id), "asset_editor.pick_asset"))
         header.addWidget(self.picker)
         top = FlowBox()
         self.use_rig_button = QtWidgets.QPushButton("Use Active Rig")
         self.use_rig_button.setToolTip("Work on the asset of the active rig")
-        self.use_rig_button.clicked.connect(lambda: self.run(self.session.use_active_rig))
+        self.use_rig_button.clicked.connect(lambda: self.run(self.session.use_active_rig, "asset_editor.use_active_rig"))
         top.addWidget(self.use_rig_button)
         self.new_button = QtWidgets.QToolButton()
         self.new_button.setText("New")
@@ -113,13 +115,14 @@ class AssetEditor(QtWidgets.QWidget):
                                    ("rig", "Rig...", self.session.create_rig),
                                    ("look", "Look...", self.session.create_look)):
             action = menu_action(self.new_menu, text)
-            action.triggered.connect(lambda checked=False, command=command: self.run(command))
+            action.triggered.connect(
+                lambda checked=False, command=command, key=key: self.run(command, f"asset_editor.new.{key}"))
             self.new_actions[key] = action
         self.new_button.setMenu(self.new_menu)
         top.addWidget(self.new_button)
         self.refresh_button = QtWidgets.QPushButton("Refresh")
         self.refresh_button.setToolTip("Read the asset list, the files and the scene again")
-        self.refresh_button.clicked.connect(lambda: self.run(self.session.refresh))
+        self.refresh_button.clicked.connect(lambda: self.run(self.session.refresh, "asset_editor.refresh"))
         top.addWidget(self.refresh_button)
         header.addWidget(top)
 
@@ -135,7 +138,8 @@ class AssetEditor(QtWidgets.QWidget):
             pair_layout.addWidget(QtWidgets.QLabel(label))
             pair_layout.addWidget(combo)
             owners.addWidget(pair)
-            combo.owner_picked.connect(lambda name, set_owner=set_owner: self.run(lambda: set_owner(name)))
+            combo.owner_picked.connect(lambda name, set_owner=set_owner, label=label: self.run(
+                lambda: set_owner(name), f"asset_editor.pick_owner.{label.lower()}"))
         header.addWidget(owners)
         return header
 
@@ -148,14 +152,20 @@ class AssetEditor(QtWidgets.QWidget):
         self.files_splitter.setChildrenCollapsible(False)
         tab_layout.addWidget(self.files_splitter)
         self.files_table = FileStatusTable()
-        self.files_table.save_requested.connect(lambda key: self.run(lambda: self._save(key)))
-        self.files_table.load_requested.connect(lambda key: self.run(lambda: self.session.files.load(key)))
-        self.files_table.import_requested.connect(lambda key: self.run(lambda: self._import(key)))
-        self.files_table.open_requested.connect(lambda key: self.run(lambda: self.session.files.open_folder(key)))
-        self.files_table.restore_requested.connect(lambda key: self.run(lambda: self._restore(key)))
-        self.files_table.load_by_name_requested.connect(lambda key: self.run(lambda: self.session.files.load_by_name(key)))
+        self.files_table.save_requested.connect(
+            lambda key: self.run(lambda: self._save(key), f"asset_editor.save.{key}"))
+        self.files_table.load_requested.connect(
+            lambda key: self.run(lambda: self.session.files.load(key), f"asset_editor.load.{key}"))
+        self.files_table.import_requested.connect(
+            lambda key: self.run(lambda: self._import(key), f"asset_editor.import.{key}"))
+        self.files_table.open_requested.connect(
+            lambda key: self.run(lambda: self.session.files.open_folder(key), f"asset_editor.open_folder.{key}"))
+        self.files_table.restore_requested.connect(
+            lambda key: self.run(lambda: self._restore(key), f"asset_editor.restore.{key}"))
+        self.files_table.load_by_name_requested.connect(
+            lambda key: self.run(lambda: self.session.files.load_by_name(key), f"asset_editor.load_by_name.{key}"))
         self.files_table.tool_requested.connect(
-            lambda key, name: self.run(lambda: self.session.files.run_tool(key, name)))
+            lambda key, name: self.run(lambda: self.session.files.run_tool(key, name), f"asset_editor.file_tool.{key}"))
         self.files_splitter.addWidget(self.files_table)
         lower = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(lower)
@@ -175,16 +185,16 @@ class AssetEditor(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout()
         self.build_button = QtWidgets.QPushButton("Build Rig")
         self.build_button.setToolTip("Build the chosen rig in the scene, wearing the chosen look")
-        self.build_button.clicked.connect(lambda: self.run(self.session.files.build_rig))
+        self.build_button.clicked.connect(lambda: self.run(self.session.files.build_rig, "asset_editor.build_rig"))
         row.addWidget(self.build_button)
         row.addStretch(1)
         self.publish_rig_button = QtWidgets.QPushButton("Publish Rig")
         self.publish_rig_button.setToolTip("Publish the chosen rig. A skeleton that breaks the last publish asks first.")
-        self.publish_rig_button.clicked.connect(lambda: self.run(self._publish_rig))
+        self.publish_rig_button.clicked.connect(lambda: self.run(self._publish_rig, "asset_editor.publish_rig"))
         self.publish_look_button = QtWidgets.QPushButton("Publish Look")
         self.publish_look_button.setToolTip("Publish the chosen look from the rig in the scene. A mesh that was folded, "
                                             "bound rigid or is stale blocks it.")
-        self.publish_look_button.clicked.connect(lambda: self.run(self._publish_look))
+        self.publish_look_button.clicked.connect(lambda: self.run(self._publish_look, "asset_editor.publish_look"))
         row.addWidget(self.publish_rig_button)
         row.addWidget(self.publish_look_button)
         layout.addLayout(row)
@@ -218,7 +228,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.resave_button = QtWidgets.QPushButton("Save Weights As They Are")
         self.resave_button.setToolTip("Write the skin weights of the meshes in the rig as they are now: the files get the rig's "
                                       "skeleton hash and structure, and the meshes read as loaded")
-        self.resave_button.clicked.connect(lambda: self.run(lambda: self._save("weights")))
+        self.resave_button.clicked.connect(lambda: self.run(lambda: self._save("weights"), "asset_editor.save.weights"))
         layout.addWidget(self.resave_button)
         box.setVisible(False)
         self.look_box = box
@@ -234,7 +244,8 @@ class AssetEditor(QtWidgets.QWidget):
 
         self.markup_form = MixedFieldForm(markup.JOINT_FIELDS)
         self.markup_form.field_edited.connect(
-            lambda name, value: self.run(lambda: self.session.markup.set_field(name, value)))
+            lambda name, value: self.run(lambda: self.session.markup.set_field(name, value),
+                                         f"asset_editor.markup_set.{name}"))
         layout.addWidget(self.markup_form)
 
         v_expander = QtWidgets.QSpacerItem(0, 1, QtWidgets.QSizePolicy.Minimum, QtWidgets.QSizePolicy.Expanding)
@@ -243,13 +254,15 @@ class AssetEditor(QtWidgets.QWidget):
         row = FlowBox()
         self.remove_markup_button = QtWidgets.QPushButton("Remove Markup")
         self.remove_markup_button.setToolTip("Remove the markup of the selected joints")
-        self.remove_markup_button.clicked.connect(lambda: self.run(self.session.markup.remove))
+        self.remove_markup_button.clicked.connect(lambda: self.run(self.session.markup.remove, "asset_editor.remove_markup"))
         self.mirror_joints_button = QtWidgets.QPushButton("Mirror Joints")
         self.mirror_joints_button.setToolTip("Mirror the selected _L_JNT joints onto _R_JNT joints")
-        self.mirror_joints_button.clicked.connect(lambda: self.run(self.session.markup.mirror_joints))
+        self.mirror_joints_button.clicked.connect(
+            lambda: self.run(self.session.markup.mirror_joints, "asset_editor.mirror_joints"))
         self.twist_button = QtWidgets.QPushButton("Add Twist Joints...")
         self.twist_button.setToolTip("Select the start joint, then the end joint")
-        self.twist_button.clicked.connect(lambda: self.run(self.session.markup.add_twist_joints))
+        self.twist_button.clicked.connect(
+            lambda: self.run(self.session.markup.add_twist_joints, "asset_editor.add_twist_joints"))
         for button in (self.remove_markup_button, self.mirror_joints_button, self.twist_button):
             row.addWidget(button)
         layout.addWidget(row)
@@ -266,7 +279,7 @@ class AssetEditor(QtWidgets.QWidget):
                                      "Two joints may not share a side and usage.")
         add_layout.addWidget(self.number_check)
         self.add_markup_button = QtWidgets.QPushButton("Add Markup")
-        self.add_markup_button.clicked.connect(lambda: self.run(self._add_markup))
+        self.add_markup_button.clicked.connect(lambda: self.run(self._add_markup, "asset_editor.add_markup"))
         add_layout.addWidget(self.add_markup_button)
         layout.addWidget(self.add_box)
 
@@ -319,8 +332,9 @@ class AssetEditor(QtWidgets.QWidget):
             button = QtWidgets.QPushButton(text)
             button.setIcon(theme.icon("mirror"))
             button.setToolTip("Copy the shapes of one side of the rig onto the other, in world space")
-            button.clicked.connect(lambda checked=False, left_to_right=left_to_right:
-                                   self.run(lambda: self.session.shapes.mirror(left_to_right, self.session.files.rig_root)))
+            button.clicked.connect(lambda checked=False, left_to_right=left_to_right, key=key: self.run(
+                lambda: self.session.shapes.mirror(left_to_right, self.session.files.rig_root),
+                f"asset_editor.mirror_shapes.{key}"))
             row.addWidget(button)
             self.mirror_buttons[key] = button
         self.save_shapes_button = QtWidgets.QPushButton()
@@ -328,17 +342,19 @@ class AssetEditor(QtWidgets.QWidget):
         self.save_shapes_button.setIconSize(QtCore.QSize(ICON_SIZE, ICON_SIZE))
         self.save_shapes_button.setAccessibleName("Save Shapes")
         self.save_shapes_button.setToolTip("Save the rig's control shapes to the asset")
-        self.save_shapes_button.clicked.connect(lambda: self.run(lambda: self._save("shapes")))
+        self.save_shapes_button.clicked.connect(lambda: self.run(lambda: self._save("shapes"), "asset_editor.save.shapes"))
         self.load_shapes_button = QtWidgets.QPushButton()
         self.load_shapes_button.setIcon(theme.sized_icon("load", ICON_SIZE))
         self.load_shapes_button.setIconSize(QtCore.QSize(ICON_SIZE, ICON_SIZE))
         self.load_shapes_button.setAccessibleName("Load Shapes")
         self.load_shapes_button.setToolTip("Load the rig's control shapes from the asset")
-        self.load_shapes_button.clicked.connect(lambda: self.run(lambda: self.session.files.load("shapes")))
+        self.load_shapes_button.clicked.connect(
+            lambda: self.run(lambda: self.session.files.load("shapes"), "asset_editor.load.shapes"))
         self.select_module_button = QtWidgets.QPushButton("Select Module Controls")
         self.select_module_button.setIcon(theme.icon("module"))
         self.select_module_button.setToolTip("Select every control of the modules of the selected controls")
-        self.select_module_button.clicked.connect(lambda: self.run(self.session.shapes.select_module_controls))
+        self.select_module_button.clicked.connect(
+            lambda: self.run(self.session.shapes.select_module_controls, "asset_editor.select_module_controls"))
         row.addWidget(self.select_module_button)
         row.addWidget(self.save_shapes_button)
         row.addWidget(self.load_shapes_button)
@@ -374,11 +390,11 @@ class AssetEditor(QtWidgets.QWidget):
         row = FlowBox()
         self.rename_button = QtWidgets.QPushButton("Rename")
         self.rename_button.setToolTip("Rename the selected joints, controls, modules, constraints and meshes, in selection order")
-        self.rename_button.clicked.connect(lambda: self.run(self._rename))
+        self.rename_button.clicked.connect(lambda: self.run(self._rename, "asset_editor.rename_nodes"))
         self.naming_mirror_button = QtWidgets.QPushButton("Mirror Names")
         self.naming_mirror_button.setIcon(theme.icon("mirror"))
         self.naming_mirror_button.setToolTip("Swap Left and Right in each selected name, keeping its root and number")
-        self.naming_mirror_button.clicked.connect(lambda: self.run(self.session.naming.mirror))
+        self.naming_mirror_button.clicked.connect(lambda: self.run(self.session.naming.mirror, "asset_editor.mirror_names"))
         row.addWidget(self.rename_button)
         row.addWidget(self.naming_mirror_button)
         layout.addWidget(row)
@@ -392,7 +408,7 @@ class AssetEditor(QtWidgets.QWidget):
 
     def _edit_shape(self, name: str, value: object) -> None:
         mode = self.shape_mode_combo.currentData()
-        self.run(lambda: self.session.shapes.set_field(name, value, mode))
+        self.run(lambda: self.session.shapes.set_field(name, value, mode), f"asset_editor.shape_set.{name}")
 
     def _add_markup(self) -> None:
         values = self.add_form.values()
@@ -405,11 +421,12 @@ class AssetEditor(QtWidgets.QWidget):
         """Says a line on the status label, for a tab that is built apart from this window."""
         self.status_label.setText(text)
 
-    def run(self, command: Callable[[], object]) -> None:
-        """Runs a session command. An error goes to the log and the status line, and never reaches Qt."""
+    def run(self, command: Callable[[], object], action: str = "") -> None:
+        """Runs a session command, recorded as the usage action (bmaya.core.usage; none for a run that is not a
+        person's). An error goes to the log and the status line, and never reaches Qt."""
         self.status_label.setText("")
         try:
-            command()
+            bmaya.core.usage.call(action, command)
         except (RuntimeError, ValueError, OSError) as error:   # AssetError, PromptError and AssetIdError are among them
             bmaya.core.log.error(str(error))
             self.status_label.setText(str(error))

@@ -18,6 +18,8 @@ import types
 import typing
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 
+from bmaya.core import usage
+
 JsonValue = typing.Union[None, bool, int, float, str, list, dict]
 
 REGISTRY_VERSION = 2
@@ -438,8 +440,11 @@ def resolve_call(call: ToolCall, tool_id: str = "") -> Callable[..., object]:
 
 
 def run_tool(tool: Tool) -> object:
-    """resolve_call(tool.call)(**tool.call.kwargs). An exception from the function itself is raised unchanged."""
-    return resolve_call(tool.call, tool.id)(**tool.call.kwargs)
+    """resolve_call(tool.call)(**tool.call.kwargs). An exception from the function itself is raised unchanged.
+    The run is recorded as "tool.<id>" (bmaya.core.usage): every menu item and hotkey passes here, so this is the
+    one place that counts them."""
+    return usage.call(usage.TOOL_PREFIX + tool.id, lambda: resolve_call(tool.call, tool.id)(**tool.call.kwargs),
+                      usage.KIND_MENU)
 
 
 # ----------------------------------------------------------------------------------------------------------------
