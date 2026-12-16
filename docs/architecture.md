@@ -154,6 +154,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya_ui/asseteditor.py` | `AssetEditor`, the Asset Editor's window over an `AssetEditorSession`, and `show_window` (docked) |
 | `maya_ui/posesolvers.py` | The Pose Solvers editor's window over a `PoseSolverSession`, its New and Edit solver dialog, and `show_window` (docked) |
 | `maya_ui/filtercombo.py` | `FilterCombo`, the one searchable combo: type words in any order to filter, Tab takes the first match |
+| `maya_ui/addsearch.py` | `AddSearch`, the Rig Template Editor's Tab popup: a search field over the Add menu's entries, filtered with `bmaya.core.textfilter` |
 | `maya_ui/helpmenu.py` | `add_menu`, `add_action`, `add_help_menu` and the `mayadev_doc` and `rigmodules_doc` links: the menus and the Help menu every editor shares |
 | `maya_ui/assetwidgets.py` | `AssetPicker`, `OwnerCombo`, `FileStatusTable` and `MixedFieldForm`: the Asset Editor's reusable widgets, over plain lists and `FieldSpec`s |
 | `maya_ui/librarybrowser.py` | `LibraryBrowser`, the library browser's window over a `LibrarySession` (one `QTableView` as List or Details, search, filter menu, scope and apply, save, context menu), `EditMetaDialog`, and `show_window` (docked) |
