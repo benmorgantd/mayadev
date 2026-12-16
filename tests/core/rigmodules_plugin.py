@@ -27,5 +27,7 @@ def load() -> None:
         except RuntimeError as error:
             raise unittest.SkipTest(f"needs the RigModules plugin (set RIGMODULES_PLUGIN to a RigModules.mll): {error}")
         _STATE["loaded"] = True
+    import bmaya.maya.rigtemplate   # hands the plugin's commands to the schema
     from bmaya.core.rigtemplate import schema
+    bmaya.maya.rigtemplate.connect_schema()
     schema.reset()

@@ -2,12 +2,12 @@
 copies the template before an edit (that copy is the undo step) and rebuilds the graph after it.
 
 A name is referenced all over a template (parent structures, drivers, targets, solver entries, a foot's `ikFkDriver`), so `rename_module`
-rewrites every reference with the module, and a rename can never leave one dangling.
+rewrites every reference with the module, and a rename can never leave one dangling. A removal is the opposite: it removes the one thing
+and leaves what named it as it was, for the graph to report, so a module can be swapped out.
 """
 
 from __future__ import annotations
 
-import copy
 import re
 
 from bmaya.core.rigtemplate import graph as rig_graph, schema
@@ -92,6 +92,11 @@ def add_module(template: dict, module_type: str) -> str:
     entry.update({"name": name, "side": "Center", "moduleArgs": {}})
     template.setdefault("rigModules", []).append(entry)
     return name
+
+
+def entry_names(template: dict) -> set[str]:
+    """The name of every module, constraint, solver, collision and remap of the template."""
+    return {entry["name"] for key in ENTRY_LISTS for entry in template.get(key, []) or [] if isinstance(entry, dict) and entry.get("name")}
 
 
 def find_entry(template: dict, key: str, name: str) -> dict:
@@ -306,95 +311,41 @@ def disconnect(template: dict, target: str, plug: str) -> None:
         set_parent(template, target, structure, plug, None)
 
 
-def remove_entry(template: dict, name: str) -> list[str]:
+def remove_entry(template: dict, name: str) -> None:
     """Removes a constraint, pose solver, collision or remap. Nothing depends on one, so nothing else changes."""
     for key in ENTRY_LISTS[1:]:
         entries = template.get(key) or []
         for entry in entries:
             if isinstance(entry, dict) and entry.get("name") == name:
                 entries.remove(entry)
-                return []
+                return
     raise EditError(f"There is nothing named {name!r} to remove.")
 
 
-def removal_plan(template: dict, name: str) -> list[str]:
-    """What removing the module would take with it, as lines for the user to confirm. The template is not changed."""
-    return remove_module(copy.deepcopy(template), name)
+def remove_module(template: dict, name: str) -> None:
+    """Removes the module's entry and nothing else. What named it (parent entries, constraint targets and drivers, pose solver targets,
+    push outs, remaps, a foot's `ikFkDriver`) stays as written and now points at nothing: the graph marks each as a problem, so a swap-out
+    can reconnect them. A mirrored module's other side is not an entry of its own, so it goes with the entry."""
+    template["rigModules"].remove(find_module(template, name))
 
 
-def remove_module(template: dict, name: str) -> list[str]:
-    """Removes a module and everything that names it, so no reference is left: its constraints and solver targets, the parent entries and
-    drivers of other nodes that point at it (the plug then attaches to the layout), a foot's `ikFkDriver`, and a collision or remap that
-    mentions it. A mirrored module's other side goes with it. Returns a line for each thing removed besides the module."""
+def references_to(template: dict, name: str) -> int:
+    """How many strings of the template still name the module (`name`, or `name.socket`), outside its own entry: what a removal leaves
+    dangling. The template is not changed."""
     entry = find_module(template, name)
     names = {name}
     if entry.get("mirror") and rig_graph.swap_side(name) != name:
         names.add(rig_graph.swap_side(name))
-    template["rigModules"].remove(entry)
-    lines: list[str] = []
-
-    def names_it(ref: object) -> bool:
-        return isinstance(ref, str) and ref.partition(".")[0] in names
-
-    for other in template.get("rigModules", []):
-        for structure in PARENT_KEYS:
-            for plug, ref in list((other.get(structure) or {}).items()):
-                if names_it(ref):
-                    set_parent(template, other["name"], structure, plug, None)
-                    lines.append(f"{other['name']}.{plug} loses its parent {ref} and attaches to the layout.")
-        args = other.get("moduleArgs") or {}
-        for key, value in list(args.items()):
-            if names_it(value):
-                del args[key]
-                lines.append(f"{other['name']} loses its {key}.")
-    for constraint in list(template.get("constraints") or []):
-        target = constraint.get("target") or constraint.get("targetControl")
-        if names_it(target):
-            template["constraints"].remove(constraint)
-            lines.append(f"The constraint {constraint.get('name')} is removed: its target was on this module.")
-            continue
-        lines += _drop_drivers(constraint, names_it)
-    for solver in list(template.get("poseSolvers") or []):
-        targets = [target for target in solver.get("targets") or [] if not names_it(target)]
-        if len(targets) != len(solver.get("targets") or []):
-            if targets:
-                solver["targets"] = targets
-                lines.append(f"The pose solver {solver.get('name')} loses a target.")
-            else:
-                template["poseSolvers"].remove(solver)
-                lines.append(f"The pose solver {solver.get('name')} is removed: all its targets were on this module.")
-                continue
-        dropped = _drop_drivers(solver, names_it)
-        lines += dropped
-        if dropped and not solver.get("drivers"):   # a solver reads its drivers to find its poses: with none it cannot build
-            template["poseSolvers"].remove(solver)
-            lines.append(f"The pose solver {solver.get('name')} is removed: it has no drivers left.")
-    for key, label in (("collisions", "collision"), ("remaps", "remap")):
-        for other in list(template.get(key) or []):
-            if _mentions(other, names_it):
-                template[key].remove(other)
-                lines.append(f"The {label} {other.get('name')} is removed: it names this module.")
-    return lines
+    return sum(_count_refs(value, names) for key, value in template.items() if key != "rigModules") \
+        + sum(_count_refs(other, names) for other in template.get("rigModules", []) if other is not entry)
 
 
-def _drop_drivers(entry: dict, names_it) -> list[str]:
-    drivers = entry.get("drivers") or []
-    # A constraint's driver is `driver`, a pose solver's `source`; its `space` is a module too, so a driver measured in a removed frame goes.
-    kept = [driver for driver in drivers
-            if not names_it(driver.get("driver") or driver.get("source") if isinstance(driver, dict) else driver)
-            and not (isinstance(driver, dict) and names_it(driver.get("space")))]
-    if len(kept) == len(drivers):
-        return []
-    entry["drivers"] = kept
-    return [f"{entry.get('name')} loses {len(drivers) - len(kept)} driver(s)."]
-
-
-def _mentions(node: object, names_it) -> bool:
+def _count_refs(node: object, names: set[str]) -> int:
     if isinstance(node, dict):
-        return any(_mentions(value, names_it) for value in node.values())
+        return sum(_count_refs(value, names) for value in node.values())
     if isinstance(node, list):
-        return any(_mentions(value, names_it) for value in node)
-    return names_it(node)
+        return sum(_count_refs(value, names) for value in node)
+    return int(isinstance(node, str) and node.partition(".")[0] in names)
 
 
 def rename_module(template: dict, old: str, new: str) -> int:
@@ -432,9 +383,12 @@ def set_side(template: dict, module: str, side: str) -> str:
 
 def name_changes(before: dict, after: dict) -> dict[str, str]:
     """{old name: new name} for every entry whose name differs between two versions of a template that have the same entries in the
-    same order (an edit that does not add or remove any)."""
+    same order. A list that gained or lost an entry is skipped: its entries no longer line up, and pairing them would hand a deleted
+    node's place to its neighbour."""
     changes: dict[str, str] = {}
     for key in ("rigModules", "constraints", "poseSolvers", "collisions", "remaps"):
+        if len(before.get(key, []) or []) != len(after.get(key, []) or []):
+            continue
         for old, new in zip(before.get(key, []) or [], after.get(key, []) or []):
             if isinstance(old, dict) and isinstance(new, dict) and old.get("name") != new.get("name") and old.get("name") and new.get("name"):
                 changes[old["name"]] = new["name"]

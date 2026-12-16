@@ -68,13 +68,26 @@ class SolverEditTest(unittest.TestCase):
         edit.set_entry_field(template, "poseSolvers", name, "kernel", None)
         self.assertNotIn("kernel", solver(template, name))
 
-    def test_removing_the_only_driver_s_module_removes_the_solver_and_says_so(self):
+    def test_removing_a_driver_s_module_leaves_the_solver_and_marks_it(self):
         template = self.template()
         name = edit.add_solver(template)
         complete(template, name)
-        lines = edit.remove_module(template, "arm_00_L_MOD")
-        self.assertEqual(template["poseSolvers"], [])
-        self.assertIn(f"The pose solver {name} is removed: it has no drivers left.", lines)
+        before = copy.deepcopy(solver(template, name))
+        edit.remove_module(template, "arm_00_L_MOD")
+        self.assertEqual(solver(template, name), before)   # the solver is not touched
+        graph = rig_graph.build_graph(template)
+        self.assertIn(name, graph.nodes)
+        self.assertTrue(any(problem.node_id == name and "names no module" in problem.message for problem in graph.problems))
+
+    def test_a_solver_whose_target_is_gone_sits_on_the_layout(self):
+        template = self.template()
+        name = edit.add_solver(template)
+        complete(template, name)
+        edit.set_solver_targets(template, name, ["arm_00_L_MOD.start"])
+        edit.remove_module(template, "arm_00_L_MOD")
+        graph = rig_graph.build_graph(template)
+        self.assertIn(name, [pill.id for pill in graph.pills_for(rig_graph.LAYOUT_ID)])
+        self.assertTrue(any(problem.node_id == name and "names no module" in problem.message for problem in graph.problems))
 
     def test_a_solver_is_renamed(self):
         template = self.template()

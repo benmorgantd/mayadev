@@ -29,7 +29,7 @@ A node's collapse mode is Minimal (title only), Partial (the plugs and sockets t
 | L | Auto Layout: columns by parent depth, left to right. A loop is cut at the module that has a parent from outside it, and a matrix parent counts as a parent |
 | F | Frame the selection, or everything |
 | Tab | The Add menu at the cursor. The new node lands there |
-| Delete | Remove the selected modules, entries or connections |
+| Delete | Remove only the selected modules, entries or connections ([Delete](#delete)) |
 | Ctrl+Z, Ctrl+Shift+Z | Undo and redo |
 | Ctrl+O, Ctrl+S, Ctrl+Shift+S | Open a template, save the layout, save the template |
 
@@ -38,6 +38,15 @@ A node's collapse mode is Minimal (title only), Partial (the plugs and sockets t
 - **File.** Load Template, **Open Recent** (each entry shows the template's `rigTemplateName`; a file without one, or two with the same name, show the end of the path, widened until they differ; the full path is the tooltip), Save Layout, Save Template.
 - **Edit, Add, View.** Undo and redo, select all, group and ungroup, delete; one Add entry per module type and constraint type the plugin lists, plus Pose Solver, Push Out and Remap; collapse and layout commands, and what the graph draws.
 - **Validate.** *Check Template* checks what the template alone shows: names, references and parent loops. *Check With RigModules* sends the template's text to `cmds.validateRigTemplate` and lists its errors and warnings, each with its path. It does not resolve joints or run the constraint, collision or loop checks, so a clean result is not a build. `createRigFromTemplate` is the final word.
+
+## Delete
+
+Delete is light, so a module can be swapped out: it removes the selected thing and nothing else.
+
+- **No cascade.** Deleting a module removes its entry only. The parent entries, constraint targets and drivers, pose solver targets, push outs, remaps and arguments such as a foot's `ikFkDriver` that named it stay in the template as written, and no confirmation is asked. Deleting a constraint, solver, push out or remap, or a connection, never touched anything else.
+- **Dangling references are errors.** Each shows as a problem on the node that holds it (`there is no module '...'`, `The target '...' names no module`, `The driver '...' names no module`), in the status line count and its list, and in Check Template. A constraint or solver whose target is gone sits on the layout node until it is given a new target. An edge to a missing module is not drawn. The status line says how many references the delete left pointing at nothing. A module name written in an argument (`ikFkDriver`) is plain text to the editor, so only *Check With RigModules* can report that one.
+- **No node moves.** The remaining nodes keep their positions, modes, sizes and groups; only the deleted node's entries are dropped from the layout (a group left with one member goes). Auto layout still places a node that has no saved position when a template loads, and runs on L and on a collapse-all, but never on delete. (The cause was `edit.name_changes`, which paired old and new entries by position: after a delete it read every later node as renamed and moved its saved position onto its neighbour.)
+- **Undo restores exactly** the template and the layout as they were, and redo repeats the delete.
 
 ## What is saved where
 

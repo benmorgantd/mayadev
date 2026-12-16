@@ -175,31 +175,116 @@ class InspectorTest(unittest.TestCase):
         self.window.undo_stack.undo()
         self.assertNotIn("aim_00_M_MOD", self.scene.nodes)
 
-    def test_deleting_a_module_lists_what_goes_with_it_and_undo_brings_it_back(self):
-        self.prompter._answers.append(True)
-        self.select("arm_00_L_MOD")
-        self.window.delete_selected()
-        question = self.prompter.asked[-1]
-        self.assertEqual(question.kind, "confirm")
-        self.assertIn("shoulderSpace_00_L_CON", question.message)
-        self.assertNotIn("arm_00_L_MOD", self.scene.nodes)
-        self.assertEqual(self.window.template["constraints"], [])
-        self.assertEqual(self.window.inspector.shown_id, "")
-        self.window.undo_stack.undo()
-        self.assertIn("arm_00_L_MOD", self.scene.nodes)
-        self.assertEqual(len(self.window.template["constraints"]), 1)
-
-    def test_declining_the_confirmation_deletes_nothing(self):
-        self.prompter._answers.append(False)
-        self.select("arm_00_L_MOD")
-        self.window.delete_selected()
-        self.assertIn("arm_00_L_MOD", self.scene.nodes)
-        self.assertEqual(self.window.undo_stack.count(), 0)
-
-    def test_a_module_nothing_names_is_deleted_without_asking(self):
-        self.select("neck_00_M_MOD")
+    def test_deleting_a_module_removes_only_it_and_undo_brings_it_back_exactly(self):
+        self.select("spine_00_M_MOD")
+        before = copy.deepcopy(self.window.template)
+        positions = self.scene.current_state().positions
         self.window.delete_selected()   # no scripted answer: asking would raise
-        self.assertNotIn("neck_00_M_MOD", self.scene.nodes)
+        self.assertEqual(self.prompter.asked, [])
+        self.assertNotIn("spine_00_M_MOD", self.scene.nodes)
+        expected = copy.deepcopy(before)
+        del expected["rigModules"][1]
+        self.assertEqual(self.window.template, expected)   # the constraint, and the parents that named the spine, are as they were
+        self.assertEqual(self.window.inspector.shown_id, "")
+        self.assertIn("point at nothing", self.window.message_label.text())
+        self.window.undo_stack.undo()
+        self.assertEqual(self.window.template, before)
+        self.assertEqual(self.scene.current_state().positions, positions)
+        self.window.undo_stack.redo()
+        self.assertEqual(self.window.template, expected)
+
+    def test_deleting_a_node_moves_no_other_node(self):
+        for doomed in ("root_00_M_MOD", "clavicle_00_L_MOD", "arm_00_L_MOD", "neck_00_M_MOD"):   # the first, a middle one, and the last
+            self.window.load_path(self.path)
+            for name in ("spine_00_M_MOD", "neck_00_M_MOD"):   # positions the author chose, not the auto layout's
+                item = self.scene.nodes[name]
+                item.setPos(item.x() + 123, item.y() + 45)
+            self.scene.drag_finished()
+            before = self.scene.current_state().positions
+            self.select(doomed)
+            self.window.delete_selected()
+            after = self.scene.current_state().positions
+            self.assertNotIn(doomed, after)
+            self.assertEqual(after, {key: value for key, value in before.items() if key != doomed}, doomed)
+
+    def test_deleting_forgets_only_the_deleted_node_in_the_saved_layout(self):
+        self.select("neck_00_M_MOD")
+        before = self.scene.current_state().positions
+        self.window.delete_selected()
+        self.window.save_layout()
+        with open(self.layout.sidecar_path(self.path), encoding="utf-8") as stream:
+            saved = json.load(stream)["positions"]
+        self.assertNotIn("neck_00_M_MOD", saved)
+        self.assertEqual({key: tuple(value) for key, value in saved.items()},
+                         {key: (round(x, 1), round(y, 1)) for key, (x, y) in before.items() if key != "neck_00_M_MOD"})
+
+    def test_adding_a_node_after_a_delete_still_lays_out_the_new_node_only(self):
+        self.select("neck_00_M_MOD")
+        self.window.delete_selected()
+        before = self.scene.current_state().positions
+        self.add_action("Aim").trigger()
+        after = self.scene.current_state().positions
+        self.assertEqual({key: value for key, value in after.items() if key != "aim_00_M_MOD"}, before)
+
+    def test_a_missing_position_is_still_laid_out_on_load(self):
+        state = self.scene.current_state()
+        del state.positions["neck_00_M_MOD"]
+        self.scene.load(self.scene.graph, state)
+        self.assertIn("neck_00_M_MOD", self.scene.current_state().positions)
+
+    def test_a_constraint_whose_target_module_is_deleted_stays_on_the_layout_marked(self):
+        self.select("arm_00_L_MOD")
+        self.window.delete_selected()
+        self.assertEqual(len(self.window.template["constraints"]), 1)
+        graph = self.scene.graph
+        self.assertIn("shoulderSpace_00_L_CON", self.scene.pill_for)
+        self.assertTrue(any(p.node_id == "shoulderSpace_00_L_CON" and "names no module" in p.message for p in graph.problems))
+        self.assertEqual(self.scene.pill_for["shoulderSpace_00_L_CON"].parentItem().node.id, "layout_00_M_MOD")
+        self.assertIn("errors", self.window.counts_label.text())
+        self.scene.clearSelection()
+        self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)   # its sidebar page builds with a target that is not a choice
+        self.assertEqual(self.window.inspector.shown_id, "shoulderSpace_00_L_CON")
+
+    def test_every_view_and_check_copes_with_references_to_a_deleted_module(self):
+        extra = copy.deepcopy(self.window.template)
+        extra["poseSolvers"] = [{"name": "pose_00_L_CON", "targets": ["arm_00_L_MOD.start"], "drivers": [{"source": "spine_00_M_MOD.end"}]}]
+        extra["collisions"] = [{"name": "push_00_L_CON", "type": "PushOut", "target": "arm_00_L_MOD.start",
+                                "capsule": {"follow": ["Left", "arm"], "radius": 1.0}}]
+        extra["remaps"] = [{"name": "remap_00_L_CON", "channels": [{"name": "bend", "source": "arm_00_L_MOD.start.rotateX"}]}]
+        extra["rigModules"][4]["matrixParentStructure"] = {"start": "arm_00_L_MOD.end"}
+        self.write(extra)
+        self.assertTrue(self.window.load_path(self.path))
+        self.scene.clearSelection()
+        for name in ("clavicle_00_L_MOD", "arm_00_L_MOD"):
+            self.scene.nodes[name].setSelected(True)
+        self.assertTrue(self.scene.group_selected("limb"))   # a group with a member that is about to go
+        grouped = self.window.undo_stack.index()
+        self.select("arm_00_L_MOD")
+        self.window.delete_selected()
+        self.select("spine_00_M_MOD")
+        self.window.delete_selected()
+        self.assertNotIn("limb", self.scene.groups)   # one member left: no group
+        for mode in self.layout.MODES:
+            self.scene.set_default_mode(mode)
+        self.scene.auto_layout()
+        self.window.check_template()
+        self.assertIn("problems found", self.window.message_label.text())
+        self.window.check_with_rigmodules()
+        self.assertIn("RigModules found", self.window.message_label.text())
+        for node_id in list(self.scene.graph.nodes):
+            self.scene.clearSelection()
+            item = self.scene.nodes.get(node_id) or self.scene.pill_for.get(node_id)
+            item.setSelected(True)
+            self.assertEqual(self.window.inspector.shown_id, "" if node_id == "layout_00_M_MOD" else node_id)
+        for node_id in ("neck_00_M_MOD", "clavicle_00_L_MOD"):   # their parents are gone: the edge is not drawn, the node is marked
+            self.assertTrue(self.scene.graph.nodes[node_id].errors)
+        self.scene.set_edge_options(show_implicit=True, show_constraint_edges=True)
+        self.scene.update_edges()
+        self.window.undo_stack.setIndex(grouped)   # every step back, the layout and mode changes too
+        self.assertEqual(self.window.template, extra)
+        self.assertIn("arm_00_L_MOD", self.scene.nodes)
+        self.assertIn("spine_00_M_MOD", self.scene.nodes)
+        self.assertIn("limb", self.scene.groups)
 
     def test_a_constraint_pill_is_deleted_alone(self):
         self.scene.clearSelection()

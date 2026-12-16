@@ -228,8 +228,8 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         helpmenu.add_action(edit_menu, "Ungroup", self.ungroup, "Dissolve the selected group, or the group of the selected nodes.").setShortcut(QtGui.QKeySequence("Ctrl+Shift+G"))
         helpmenu.add_action(edit_menu, "Rename Group...", self.rename_group, "Give the selected group another name.")
         edit_menu.addSeparator()
-        delete_action = helpmenu.add_action(edit_menu, "Delete", self.delete_selected, "Remove the selected modules, constraints or connections. A module "
-                                            "also takes what names it: its constraints, its drivers and the parents that point at it.")
+        delete_action = helpmenu.add_action(edit_menu, "Delete", self.delete_selected, "Remove only the selected modules, constraints or connections. What named a "
+                                            "deleted module stays and is marked as a problem; no node moves. Undo brings it all back.")
         delete_action.setShortcut(QtGui.QKeySequence("Delete"))
         self.delete_action = delete_action
 
@@ -461,6 +461,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         renames = edit.name_changes(self.template, new)
         new_state = state.copy()
         new_state.rename(renames)
+        gone = edit.entry_names(self.template) - edit.entry_names(new)
+        if gone:
+            new_state.forget(gone)   # a delete: only its node's entries go, no other node moves
         shown = self.inspector.shown_id
         chosen = result if selection is RESULT else (renames.get(shown, shown) if selection is None else selection)
         if place and isinstance(chosen, str):
@@ -504,24 +507,17 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._say("Added a push out. Pick its target plug and the joint its capsule follows in the sidebar.")
 
     def delete_selected(self) -> None:
-        """Removes the selected modules (with every constraint, driver and parent that names them), constraints, solvers, collisions and
-        remaps, and disconnects the selected edges. What a module takes with it is listed for the user to confirm."""
+        """Removes the selected modules, constraints, solvers, collisions and remaps, and disconnects the selected edges. Only the selected
+        items go: what referred to a deleted module stays as written and the graph marks it as a problem, and no node moves. Undo
+        brings back the template and the positions as they were."""
         edges = self.scene.selected_edges()
         ids = [node_id for node_id in self.scene.selected_node_ids() + self.scene.selected_pill_ids()
                if node_id in self.scene.graph.nodes and node_id != rig_graph.LAYOUT_ID]
         if not ids and not edges:
             self._say("Select a module, constraint or connection to delete.")
             return
-        scratch = copy.deepcopy(self.template)
-        lines: list[str] = []
-        for node_id in ids:
-            if self.scene.graph.nodes[node_id].kind == rig_graph.MODULE:
-                if any(entry.get("name") == node_id for entry in scratch.get("rigModules", [])):
-                    lines += edit.remove_module(scratch, node_id)
-        if lines:
-            names = ", ".join(ids)
-            if not self.prompter().confirm("Delete", f"Delete {names}?\n\nThis also changes:\n- " + "\n- ".join(lines), "Delete"):
-                return
+        dangling = sum(edit.references_to(self.template, node_id) for node_id in ids
+                       if self.scene.graph.nodes[node_id].kind == rig_graph.MODULE and any(entry.get("name") == node_id for entry in self.template.get("rigModules", [])))
 
         def apply(template: dict) -> None:
             for edge in edges:
@@ -532,13 +528,11 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                     if any(entry.get("name") == node_id for entry in template.get("rigModules", [])):
                         edit.remove_module(template, node_id)
                 else:
-                    try:
-                        edit.remove_entry(template, node_id)
-                    except edit.EditError:
-                        pass   # already gone with a module removed above
+                    edit.remove_entry(template, node_id)
 
         self.apply_edit("Delete " + (", ".join(ids) if ids else "connection"), apply, selection="")
-        self._say(f"Deleted {', '.join(ids) if ids else 'the connection'}." + (f" {len(lines)} other changes." if lines else ""))
+        self._say(f"Deleted {', '.join(ids) if ids else 'the connection'}."
+                  + (f" {dangling} reference(s) to it now point at nothing: they are marked as problems." if dangling else ""))
 
     def _on_connect(self, source: str, socket: str, target: str, plug: str, matrix: bool) -> None:
         """A drag from a socket to a child plug: parents the plug under the socket, unless that would make a module its own ancestor."""

@@ -139,36 +139,64 @@ class AddRemoveTest(unittest.TestCase):
         with self.assertRaises(edit.EditError):
             edit.add_module(template(), "Limb")
 
-    def test_removing_a_module_leaves_no_reference_to_it(self):
+    def test_removing_a_module_removes_only_its_entry(self):
         data = template()
-        plan = edit.removal_plan(data, "leg_00_L_MOD")
-        self.assertEqual(data, template())   # a plan changes nothing
-        lines = edit.remove_module(data, "leg_00_L_MOD")
-        self.assertEqual(lines, plan)
-        self.assertEqual([entry["name"] for entry in data["rigModules"]], ["pelvis_00_M_MOD", "foot_00_L_MOD"])
-        foot = data["rigModules"][1]
-        self.assertNotIn("parentStructure", foot)
-        self.assertNotIn("ikFkDriver", foot["moduleArgs"])
-        self.assertEqual(data["constraints"], [])           # its target was on the leg
-        self.assertEqual(data["poseSolvers"], [])           # all its targets were on the leg
-        self.assertNotIn("leg_00_L_MOD", json.dumps(data))
-        self.assertNotIn("leg_00_R_MOD", json.dumps(data))
+        edit.remove_module(data, "leg_00_L_MOD")
+        expected = template()
+        del expected["rigModules"][1]
+        self.assertEqual(data, expected)   # every reference to the leg is still written as it was
+        self.assertIn("leg_00_L_MOD", json.dumps(data))
 
-    def test_removing_a_driver_keeps_the_constraint(self):
+    def test_removing_a_module_leaves_dangling_references_the_graph_reports(self):
+        data = template()
+        edit.remove_module(data, "leg_00_L_MOD")
+        built = graph.build_graph(data)   # builds without raising
+        messages = {(problem.node_id, problem.message) for problem in built.problems}
+        self.assertIn(("foot_00_L_MOD", "ik: there is no module 'leg_00_L_MOD'."), messages)
+        self.assertIn(("kneeSpace_00_L_CON", "The target 'leg_00_L_MOD.start' names no module."), messages)
+        self.assertIn(("legPose_00_L_CON", "The target 'leg_00_L_MOD.start' names no module."), messages)
+        self.assertIn(("kneeSpace_00_L_CON", "The driver 'leg_00_R_MOD.end' names no module."), messages)
+
+    def test_references_to_counts_what_a_removal_leaves_dangling(self):
+        data = template()
+        before = copy.deepcopy(data)
+        # two parents and the foot's ikFkDriver, the constraint's target and mirrored driver, the solver's target
+        self.assertEqual(edit.references_to(data, "leg_00_L_MOD"), 6)
+        self.assertEqual(edit.references_to(data, "foot_00_L_MOD"), 0)
+        self.assertEqual(data, before)
+
+    def test_a_dangling_driver_is_reported_and_the_constraint_is_kept(self):
         data = template()
         data["rigModules"].append({"moduleType": "SingleJoint", "name": "head_00_M_MOD", "side": "Center", "moduleArgs": {"joint": ["Center", "head"]}})
         data["constraints"].append({"name": "headSpace_00_M_CON", "type": "Orient", "target": "head_00_M_MOD.start",
                                     "drivers": [{"driver": "pelvis_00_M_MOD.end"}, "layout_00_M_MOD.end"]})
-        lines = edit.remove_module(data, "pelvis_00_M_MOD")
-        self.assertIn("headSpace_00_M_CON loses 1 driver(s).", lines)
-        self.assertEqual(data["constraints"][-1]["drivers"], ["layout_00_M_MOD.end"])
-        self.assertEqual(graph.build_graph(data).problems, [])
+        edit.remove_module(data, "pelvis_00_M_MOD")
+        self.assertEqual(data["constraints"][-1]["drivers"], [{"driver": "pelvis_00_M_MOD.end"}, "layout_00_M_MOD.end"])
+        built = graph.build_graph(data)
+        self.assertIn(("headSpace_00_M_CON", "The driver 'pelvis_00_M_MOD.end' names no module."), {(p.node_id, p.message) for p in built.problems})
 
-    def test_a_collision_that_names_the_module_goes_with_it(self):
+    def test_a_collision_and_a_remap_that_name_the_module_are_kept(self):
         data = template()
-        data["collisions"] = [{"name": "kneePush_00_L_COL", "type": "PushOut", "module": "leg_00_L_MOD", "capsule": [0, 1]}]
-        self.assertTrue(any("kneePush_00_L_COL" in line for line in edit.remove_module(data, "leg_00_L_MOD")))
-        self.assertEqual(data["collisions"], [])
+        data["collisions"] = [{"name": "kneePush_00_L_CON", "type": "PushOut", "target": "leg_00_L_MOD.start",
+                               "capsule": {"follow": ["Left", "calf"], "radius": 1.0}}]
+        data["remaps"] = [{"name": "kneeRemap_00_L_CON", "channels": [{"name": "bend", "source": "leg_00_L_MOD.start.rotateX"}]}]
+        edit.remove_module(data, "leg_00_L_MOD")
+        self.assertEqual((len(data["collisions"]), len(data["remaps"])), (1, 1))
+        built = graph.build_graph(data)
+        self.assertIn(("kneePush_00_L_CON", "The target 'leg_00_L_MOD.start' names no module."), {(p.node_id, p.message) for p in built.problems})
+        self.assertIn("kneeRemap_00_L_CON", built.nodes)
+
+    def test_ref_choices_skips_a_missing_module(self):
+        data = template()
+        edit.remove_module(data, "leg_00_L_MOD")
+        plugs, sockets = graph.ref_choices(data)
+        self.assertFalse([ref for ref in plugs + sockets if ref.startswith("leg_00_L_MOD")])
+        self.assertIn("pelvis_00_M_MOD.end", sockets)
+
+    def test_name_changes_skips_a_list_that_lost_an_entry(self):
+        before, after = template(), template()
+        edit.remove_module(after, "pelvis_00_M_MOD")
+        self.assertEqual(edit.name_changes(before, after), {})   # pairing the shifted entries would rename every module after the deleted one
 
     def test_removing_a_constraint_touches_nothing_else(self):
         data = template()
