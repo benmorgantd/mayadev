@@ -23,7 +23,9 @@ from bmaya.maya_ui.widgets import scroll_page
 
 STRIPE_WIDTH = 4
 RADIUS = 4
-TILE_ICON = 16
+BIG_ICON = 32   # a tile's icon
+TILE_PAD = 8
+ASPECT = 0.8    # a tile is this tall for its width, when its text needs less: tiles read as squares, not strips
 TILE_SPACING = 8
 WIDEST_TITLE = "Skin weights"   # the longest file type's name: a tile is at least as wide as this, in bold, and its icon and dot
 INFO_LINES = 7    # the info pane is this many lines tall, and scrolls
@@ -73,10 +75,11 @@ class FileTileWidget(QtWidgets.QWidget):
         bold = QtGui.QFont(self.font())
         bold.setBold(True)
         title_width = QtGui.QFontMetrics(bold).horizontalAdvance(WIDEST_TITLE)
-        self.line = max(metrics.height() + 2, TILE_ICON + 2)
-        # Wide enough for the longest file type's title beside its icon and the problem dot, and tall enough for three lines of
-        # this font and the padding and bar under them.
-        self.cell = QtCore.QSize(max(theme.TILE_MIN_WIDTH, title_width + STRIPE_WIDTH + TILE_ICON + 50), 3 * self.line + 20)
+        self.line = metrics.height() + 2
+        # Wide enough for the longest file type's title, and tall enough for the large icon over three lines of this font, with
+        # the padding and the bar under them. The grid makes a tile taller still, to ASPECT of its width.
+        self.cell = QtCore.QSize(max(theme.TILE_MIN_WIDTH, title_width + STRIPE_WIDTH + 30),
+                                 TILE_PAD + BIG_ICON + 4 + 3 * self.line + TILE_PAD + 8)
         self.setMinimumSize(self.cell)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tile.path or tile.label)
@@ -125,30 +128,31 @@ class FileTileWidget(QtWidgets.QWidget):
             painter.drawRect(QtCore.QRectF(STRIPE_WIDTH + 3, self.height() - 7, self.width() - STRIPE_WIDTH - 8, 3))
         text = QtGui.QColor(theme.GRAPH_TEXT_MUTED if empty else theme.GRAPH_TEXT)
         muted = QtGui.QColor(theme.GRAPH_TEXT_MUTED)
+
         left = STRIPE_WIDTH + 10
-        top = 6
-        icon = theme.icon(theme.FILE_TYPE_ICONS.get(tile.key, "dot")).pixmap(TILE_ICON, TILE_ICON)
-        painter.drawPixmap(left, top + (self.line - TILE_ICON) // 2, icon)
+        top = TILE_PAD
+        icon = theme.sized_icon(theme.FILE_TYPE_ICONS.get(tile.key, "dot"), BIG_ICON).pixmap(BIG_ICON, BIG_ICON)
+        painter.drawPixmap(left, top, icon)   # the file type's icon, large, so a tile reads at a glance
+        if problem:
+            painter.setBrush(QtGui.QColor(theme.GRAPH_ERROR))
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.drawEllipse(QtCore.QPointF(self.width() - 16, top + 8), 8, 8)
+            painter.setPen(QtGui.QColor(theme.Palette.accent_text))
+            painter.drawText(QtCore.QRectF(self.width() - 24, top, 16, 16), QtCore.Qt.AlignmentFlag.AlignCenter, "!")
+        width = self.width() - left - 8
         title_font = QtGui.QFont(self.font())
         title_font.setBold(True)
         painter.setFont(title_font)
         painter.setPen(text)
-        title_width = self.width() - left - TILE_ICON - 14 - (16 if problem else 0)
-        painter.drawText(QtCore.QRectF(left + TILE_ICON + 5, top, title_width, self.line), QtCore.Qt.AlignmentFlag.AlignVCenter,
-                         painter.fontMetrics().elidedText(self.title(), QtCore.Qt.TextElideMode.ElideRight, int(title_width)))
+        y = top + BIG_ICON + 4
+        painter.drawText(QtCore.QRectF(left, y, width, self.line), QtCore.Qt.AlignmentFlag.AlignVCenter,
+                         painter.fontMetrics().elidedText(self.title(), QtCore.Qt.TextElideMode.ElideRight, int(width)))
         painter.setFont(self.font())
-        width = self.width() - left - 8
         first, second = self.lines()
         for number, line in enumerate((first, second)):
             painter.setPen(text if number == 0 and tile.owner else muted)   # the owner reads as text, the rest is quiet
-            painter.drawText(QtCore.QRectF(left, top + self.line * (number + 1), width, self.line), QtCore.Qt.AlignmentFlag.AlignVCenter,
+            painter.drawText(QtCore.QRectF(left, y + self.line * (number + 1), width, self.line), QtCore.Qt.AlignmentFlag.AlignVCenter,
                              painter.fontMetrics().elidedText(line, QtCore.Qt.TextElideMode.ElideRight, int(width)))
-        if problem:
-            painter.setBrush(QtGui.QColor(theme.GRAPH_ERROR))
-            painter.setPen(QtCore.Qt.PenStyle.NoPen)
-            painter.drawEllipse(QtCore.QPointF(self.width() - 14, top + self.line / 2), 6, 6)
-            painter.setPen(QtGui.QColor(theme.Palette.accent_text))
-            painter.drawText(QtCore.QRectF(self.width() - 20, top, 12, self.line), QtCore.Qt.AlignmentFlag.AlignCenter, "!")
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
@@ -194,8 +198,8 @@ class TileFlow(QtWidgets.QWidget):
             self.setFixedHeight(0)
             return
         columns = self.columns()
-        height = self.tiles[0].cell.height()
         width = (self.width() - (columns - 1) * self.spacing) // columns
+        height = max(self.tiles[0].cell.height(), int(width * ASPECT))
         for number, tile in enumerate(self.tiles):
             row, column = divmod(number, columns)
             tile.setGeometry(column * (width + self.spacing), row * (height + self.spacing), width, height)
@@ -324,8 +328,11 @@ class InfoPane(QtWidgets.QScrollArea):
         """Shows a tile's facts, or the hint for None."""
         while self.grid.count():
             item = self.grid.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()   # gone at once; deleteLater alone leaves it painted over the new facts until the event loop runs
+                widget.setParent(None)
+                widget.deleteLater()
         self.values = {}
         self.facts.setVisible(tile is not None)
         self.hint.setVisible(tile is None)
