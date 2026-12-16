@@ -31,11 +31,11 @@ A node's collapse mode is Minimal (title only), Partial (the plugs and sockets t
 | Tab | A search popup at the cursor, the search field focused: type words (any order, ignoring case, over the name and its category: `fk` lists FkChain and FkHierarchy) to filter every Add entry across Modules, Constraints, Solvers, Collisions, Remaps and Comments. Up and Down move the highlight (the top match is highlighted), Enter or a click adds it, Escape closes. The new node lands at the cursor. The Add menu of the menu bar is unchanged |
 | Delete | Remove only the selected modules, entries or connections ([Delete](#delete)) |
 | Ctrl+Z, Ctrl+Shift+Z | Undo and redo |
-| Ctrl+O, Ctrl+S, Ctrl+Shift+S | Open a template, save the layout, save the template |
+| Ctrl+O, Ctrl+S, Ctrl+Shift+S | Open a template, save the template and its layout together, save both as another file |
 
 ### Menus
 
-- **File.** Load Template, **Open Recent** (each entry shows the template's `rigTemplateName`; a file without one, or two with the same name, show the end of the path, widened until they differ; the full path is the tooltip), Save Layout, Save Template.
+- **File.** Load Template, **Open Recent** (each entry shows the template's `rigTemplateName`; a file without one, or two with the same name, show the end of the path, widened until they differ; the full path is the tooltip), Save Template (the template and its layout, one command), Save Template As.
 - **Edit, Add, View.** Undo and redo, select all, group and ungroup, delete; one Add entry per module type and constraint type the plugin lists, plus Pose Solver, Push Out and Remap; collapse and layout commands, and what the graph draws.
 - **Validate.** *Check Template* checks what the template alone shows: names, references and parent loops. *Check With RigModules* sends the template's text to `cmds.validateRigTemplate` and lists its errors and warnings, each with its path. It does not resolve joints or run the constraint, collision or loop checks, so a clean result is not a build. `createRigFromTemplate` is the final word.
 

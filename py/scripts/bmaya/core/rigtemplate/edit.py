@@ -21,6 +21,20 @@ class EditError(ValueError):
     """An edit that cannot be made; the message says why, in words for the status line."""
 
 
+def migrate_legacy_keys(template: dict) -> int:
+    """Renames the old `socket` key of a constraint's driver to `driver` (RigModules D90 amendment, 2026-12-02), in place and keeping the
+    key order. Returns the number of drivers renamed. A row that has both keeps `driver`, and `socket` is dropped."""
+    renamed = 0
+    for entry in template.get("constraints", []) or []:
+        rows = entry.get("drivers") if isinstance(entry, dict) else None
+        for index, row in enumerate(rows or []):
+            if isinstance(row, dict) and "socket" in row:
+                fixed = {("driver" if key == "socket" else key): value for key, value in row.items() if not (key == "socket" and "driver" in row)}
+                rows[index] = fixed
+                renamed += 1
+    return renamed
+
+
 def find_module(template: dict, name: str) -> dict:
     for entry in template.get("rigModules", []):
         if isinstance(entry, dict) and entry.get("name") == name:
