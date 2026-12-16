@@ -26,7 +26,7 @@ import bmaya.core.prompts
 from bmaya.core import usage
 from bmaya.core.rigtemplate import edit, jsonfmt, layout, schema
 from bmaya.core.rigtemplate import graph as rig_graph
-from bmaya.maya_ui import filtercombo, helpmenu, host, templateinspector, theme, widgets
+from bmaya.maya_ui import addsearch, filtercombo, helpmenu, host, templateinspector, theme, widgets
 from bmaya.maya_ui.graphview import items as graph_items, minimap, scene as graph_scene, view as graph_view
 
 OBJECT_NAME = "bmayaRigTemplateEditor"
@@ -530,15 +530,20 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             self._keep_fields = False
 
     def show_add_menu(self, scene_point: QtCore.QPointF, global_point: QtCore.QPoint) -> None:
-        """Tab in the graph: the Add menu of the menu bar at the cursor. What is added there lands at `scene_point`."""
+        """Tab in the graph: the search popup over the entries of the Add menu, at the cursor. What is added there lands at `scene_point`."""
         self._place_at = scene_point
         try:
-            self._run_menu(self.add_menu, global_point)
+            action = self._run_search(global_point)
+            if action is not None:
+                action.trigger()
         finally:
             self._place_at = None
 
-    def _run_menu(self, menu: QtWidgets.QMenu, global_point: QtCore.QPoint) -> None:
-        menu.exec(global_point)
+    def _run_search(self, global_point: QtCore.QPoint) -> QtGui.QAction | None:
+        """Blocks on the search popup (tests replace this) and returns the Add action the user took, or None."""
+        popup = addsearch.AddSearch(addsearch.entries_of(self.add_menu), self)
+        popup.show_at(global_point)
+        return popup.chosen
 
     def add_module(self, module_type: str) -> None:
         self.apply_edit(f"Add {module_type}", functools.partial(edit.add_module, module_type=module_type), selection=RESULT, place=True)

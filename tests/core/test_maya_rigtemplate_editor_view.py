@@ -588,14 +588,13 @@ class EditorTest(unittest.TestCase):
         from PySide6 import QtCore, QtGui, QtTest
         opened = []
         remap = next(a for a in self.window.add_menu.findChildren(QtGui.QAction) if a.text() == "Remap")
-        self.window._run_menu = lambda menu, point: (opened.append((menu, point)), remap.trigger() if len(opened) > 1 else None)   # no real, blocking menu
+        self.window._run_search = lambda point: (opened.append(point), remap if len(opened) > 1 else None)[1]   # no real, blocking popup
         self.view.setFocus()
         QtTest.QTest.keyClick(self.view, QtCore.Qt.Key.Key_Tab)
         self.assertEqual(len(opened), 1)   # Tab is the view's, not the focus chain's
-        self.assertIs(opened[0][0], self.window.add_menu)   # the menu bar's own Add menu
         spot = QtCore.QPointF(1234.0, -567.0)
         self.view.addMenuRequested.emit(spot, QtCore.QPoint(10, 20))
-        self.assertEqual(opened[1][1], QtCore.QPoint(10, 20))   # at the cursor
+        self.assertEqual(opened[1], QtCore.QPoint(10, 20))   # at the cursor
         name = self.window.inspector.shown_id
         self.assertIn(name, self.scene.graph.nodes)
         self.assertEqual(self.window.scene.current_state().positions[name], (1234.0, -567.0))
@@ -605,6 +604,78 @@ class EditorTest(unittest.TestCase):
         other = self.window.inspector.shown_id
         self.assertNotEqual(other, name)
         self.assertEqual(self.window.scene.current_state().positions[other], (centre.x(), centre.y()))
+
+    def _search_popup(self):
+        from bmaya.maya_ui import addsearch
+        popup = addsearch.AddSearch(addsearch.entries_of(self.window.add_menu), self.window)
+        self.addCleanup(popup.deleteLater)
+        return popup
+
+    def test_add_search_lists_every_add_entry_with_its_category_from_the_schema(self):
+        from bmaya.core.rigtemplate import schema
+        popup = self._search_popup()
+        shown = popup.shown_names()
+        for name in schema.module_types():
+            self.assertIn(f"{name}  (Modules)", shown)
+        for name in schema.constraint_types():
+            self.assertIn(f"{name}  (Constraints)", shown)
+        for name, category in (("Pose Solver", "Solvers"), ("Push Out", "Collisions"), ("Remap", "Remaps")):
+            self.assertIn(f"{name}  ({category})", shown)
+        self.assertEqual(popup.results.currentRow(), 0)   # the top match is highlighted from the start
+
+    def test_add_search_filters_by_typed_words_in_any_order_ignoring_case(self):
+        popup = self._search_popup()
+        popup.field.setText("fk")
+        shown = popup.shown_names()
+        self.assertIn("FkChain  (Modules)", shown)
+        self.assertIn("FkHierarchy  (Modules)", shown)
+        self.assertTrue(all("fk" in text.lower() for text in shown))
+        popup.field.setText("MODULES chain")   # a word of the category, any order
+        self.assertIn("FkChain  (Modules)", popup.shown_names())
+        self.assertNotIn("FkHierarchy  (Modules)", popup.shown_names())
+        popup.field.setText("zzzz")
+        self.assertEqual(popup.shown_names(), [])
+        popup.take_current()   # nothing listed: nothing taken
+        self.assertIsNone(popup.chosen)
+
+    def test_add_search_arrows_move_the_highlight_and_enter_takes_it(self):
+        from PySide6 import QtCore, QtTest
+        popup = self._search_popup()
+        popup.show()
+        popup.field.setFocus()
+        popup.field.setText("fk")
+        QtTest.QTest.keyClick(popup.field, QtCore.Qt.Key.Key_Down)
+        self.assertEqual(popup.results.currentRow(), 1)
+        QtTest.QTest.keyClick(popup.field, QtCore.Qt.Key.Key_Up)
+        QtTest.QTest.keyClick(popup.field, QtCore.Qt.Key.Key_Up)
+        self.assertEqual(popup.results.currentRow(), 0)   # stops at the top
+        QtTest.QTest.keyClick(popup.field, QtCore.Qt.Key.Key_Down)
+        wanted = popup.results.currentItem().text()
+        QtTest.QTest.keyClick(popup.field, QtCore.Qt.Key.Key_Return)
+        self.assertEqual(popup.result(), popup.DialogCode.Accepted)
+        self.assertEqual(f"{popup.chosen.text()}  (Modules)", wanted)
+
+    def test_add_search_escape_closes_with_nothing_and_a_click_takes_the_entry(self):
+        from PySide6 import QtCore, QtTest
+        popup = self._search_popup()
+        popup.show()
+        QtTest.QTest.keyClick(popup.field, QtCore.Qt.Key.Key_Escape)
+        self.assertEqual(popup.result(), popup.DialogCode.Rejected)
+        self.assertIsNone(popup.chosen)
+        other = self._search_popup()
+        other.field.setText("remap")
+        other.results.itemClicked.emit(other.results.item(0))
+        self.assertEqual(other.chosen.text(), "Remap")
+
+    def test_add_search_choice_adds_at_the_asked_for_point(self):
+        from PySide6 import QtCore
+        from bmaya.maya_ui import addsearch
+        popup = self._search_popup()
+        popup.field.setText("remap")
+        self.window._run_search = lambda point: popup.results.currentItem().data(addsearch.ENTRY_ROLE)
+        self.view.addMenuRequested.emit(QtCore.QPointF(50.0, 60.0), QtCore.QPoint(1, 2))
+        name = self.window.inspector.shown_id
+        self.assertEqual(self.window.scene.current_state().positions[name], (50.0, 60.0))
 
     def test_delete_is_in_the_edit_menu_on_the_delete_key(self):
         edit = next(a for a in self.window.menu_bar.actions() if a.text() == "Edit").menu()

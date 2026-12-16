@@ -28,7 +28,7 @@ A node's collapse mode is Minimal (title only), Partial (the plugs and sockets t
 | 1, 2, 3 | Collapse the selected nodes to Minimal, Partial or Full |
 | L | Auto Layout: columns by parent depth, left to right. A loop is cut at the module that has a parent from outside it, and a matrix parent counts as a parent |
 | F | Frame the selection, or everything |
-| Tab | The Add menu at the cursor. The new node lands there |
+| Tab | A search popup at the cursor, the search field focused: type words (any order, ignoring case, over the name and its category: `fk` lists FkChain and FkHierarchy) to filter every Add entry across Modules, Constraints, Solvers, Collisions, Remaps and Comments. Up and Down move the highlight (the top match is highlighted), Enter or a click adds it, Escape closes. The new node lands at the cursor. The Add menu of the menu bar is unchanged |
 | Delete | Remove only the selected modules, entries or connections ([Delete](#delete)) |
 | Ctrl+Z, Ctrl+Shift+Z | Undo and redo |
 | Ctrl+O, Ctrl+S, Ctrl+Shift+S | Open a template, save the layout, save the template |
