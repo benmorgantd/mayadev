@@ -50,7 +50,11 @@ Delete is light, so a module can be swapped out: it removes the selected thing a
 
 ## What is saved where
 
-The template is the model: a loaded dict, changed only by `core.rigtemplate.edit` functions applied to a copy, which the window pushes as one command on a `QUndoStack`. What the editor keeps for itself (node positions, collapse modes, named groups, which numbered-port rows are open) is written to `template.layout.json` beside the template, in the same undo stack, and never to the template. The recent list is in `QSettings` (`bmaya`, `RigTemplateEditor`).
+The template is the model: a loaded dict, changed only by `core.rigtemplate.edit` functions applied to a copy, which the window pushes as one command on a `QUndoStack`. What the editor keeps for itself (node positions, collapse modes, named groups, comments, which numbered-port rows are open) is written to `template.layout.json` beside the template, in the same undo stack, and never to the template: RigModules rejects a template key it does not know, so none of it can live there.
+
+The sidecar (`core/rigtemplate/layout.py`) is one file per template, with a `formatVersion` (now 2). A file with none is version 1, and `MIGRATIONS` takes an older file forward one version at a time on load. A file newer than the editor reads is shown as far as it is understood, with a warning in the status line, and a save leaves it alone. A file that cannot be read is said so, and the next save replaces it. Keys are sorted and a position is one line, so a moved node is a one-line diff. A node the template no longer has loses its entries on the next save.
+
+**Comments** are notes on the graph: Add > Comment (a sticky note) or Comment Frame (a tinted rectangle behind the nodes it covers, which only its top strip and corner take the mouse in). Double-click edits the text, Edit > Comment sets the tint or switches note and frame, and the corner resizes. A comment is `{"id": "#1", "text", "pos", "size", "color", "framed"}` in the sidecar's `comments` list, by id, and a frame holds nothing: Group Selected with a frame and nodes puts them in one group (`members` may hold a comment id), which then moves and collapses them together. Delete removes the selected comments with no template edit, and with nodes it is one undo step. Auto layout leaves comments where they are. There is no copy and paste yet. The recent list is in `QSettings` (`bmaya`, `RigTemplateEditor`).
 
 ## Tests
 

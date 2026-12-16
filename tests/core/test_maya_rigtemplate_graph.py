@@ -218,6 +218,42 @@ class LayoutTest(unittest.TestCase):
             with open(layout.sidecar_path(path), "w") as stream:
                 stream.write("{not json")
             self.assertIsNone(layout.load_state(path))
+            state, warning = layout.read_state(path)
+            self.assertIsNone(state)
+            self.assertIn("Could not read", warning)   # said, so the next save does not replace it unnoticed
+            self.assertEqual(layout.read_state(os.path.join(folder, "none.json")), (None, ""))   # no sidecar is not a problem
+
+    def test_comments_round_trip_and_a_group_can_hold_one(self):
+        comment = layout.Comment("#2", "Leg [IK] \"x\"\nline two", (10.04, -3.0), (200.0, 80.0), "blue", True)
+        state = layout.LayoutState({"a": (1.0, 2.0)}, groups=[layout.Group("G", ["a", "#2"])], comments=[comment, layout.Comment("#1")])
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "template.json")
+            layout.save_state(path, state)
+            loaded = layout.load_state(path)
+            with open(layout.sidecar_path(path), encoding="utf-8") as stream:
+                text = stream.read()
+        self.assertEqual([c.id for c in loaded.comments], ["#1", "#2"])   # by id, whatever the order they were made in
+        self.assertEqual(loaded.comment("#2"), layout.Comment("#2", "Leg [IK] \"x\"\nline two", (10.0, -3.0), (200.0, 80.0), "blue", True))
+        self.assertEqual(loaded.groups[0].members, ["a", "#2"])
+        self.assertIn('"a": [1.0, 2.0]', text)   # a position is one line: a moved node is a one-line diff
+        loaded.remove_comments({"#2"})
+        self.assertEqual(loaded.groups, [])   # the group had two members, one of them the comment
+
+    def test_a_version_1_file_is_taken_forward_and_a_newer_one_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "template.json")
+            with open(layout.sidecar_path(path), "w", encoding="utf-8") as stream:
+                json.dump({"formatVersion": 1, "positions": {"a": [1, 2]}, "groups": []}, stream)
+            state, warning = layout.read_state(path)
+            self.assertEqual((state.positions, state.comments, warning), ({"a": (1.0, 2.0)}, [], ""))
+            with open(layout.sidecar_path(path), "w", encoding="utf-8") as stream:
+                json.dump({"formatVersion": layout.FORMAT_VERSION + 1, "positions": {"a": [5, 6]}, "future": [1]}, stream)
+            state, warning = layout.read_state(path)
+            self.assertEqual(state.positions, {"a": (5.0, 6.0)})
+            self.assertIn("newer", warning)
+            self.assertEqual(layout.save_state(path, state), "")
+            with open(layout.sidecar_path(path), encoding="utf-8") as stream:
+                self.assertIn("future", json.load(stream))   # not overwritten
 
 
 if __name__ == "__main__":

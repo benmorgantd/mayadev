@@ -641,6 +641,100 @@ class EditorTest(unittest.TestCase):
         with open(self.path, "rb") as stream:
             self.assertEqual(stream.read(), template_bytes)
 
+    # ---- comments --------------------------------------------------------------------------
+
+    def new_comment(self, text="Note", framed=False):
+        self.window._prompter = self.prompts.ScriptedPrompter([text])
+        self.window.add_comment(framed)
+        return self.scene.state.comments[-1].id
+
+    def test_a_comment_is_added_edited_moved_and_undone_without_touching_the_template(self):
+        comment_id = self.new_comment("First")
+        self.assertEqual(self.scene.state.comment(comment_id).text, "First")
+        self.assertIn(comment_id, self.scene.comments)
+        item = self.scene.comments[comment_id]
+        item.setPos(item.x() + 50, item.y() + 5)
+        self.scene.drag_finished()
+        self.assertEqual(self.scene.state.comment(comment_id).pos[0], item.x())
+        self.window._prompter = self.prompts.ScriptedPrompter(["Second"])
+        self.window.edit_comment_text(comment_id)
+        self.assertEqual(self.scene.state.comment(comment_id).text, "Second")
+        self.assertEqual(self.scene.selected_comment_ids(), [comment_id])   # a new comment is the selection
+        self.window.set_comment_color("blue")
+        self.assertEqual(self.scene.state.comment(comment_id).color, "blue")
+        self.assertEqual(self.window.template, TEMPLATE)
+        for _ in range(5):   # add, its text, the move, the new text, the colour
+            self.window.undo_stack.undo()
+        self.assertEqual(self.scene.state.comments, [])
+        self.assertEqual(self.scene.comments, {})
+        self.window.undo_stack.redo()
+        self.assertIn(comment_id, self.scene.comments)
+
+    def test_a_comment_resizes_and_comes_back_from_the_sidecar(self):
+        comment_id = self.new_comment("Keep", framed=True)
+        item = self.scene.comments[comment_id]
+        item.set_size((333.0, 150.0))
+        self.scene.drag_finished()
+        self.window.save_layout()
+        self.window.load_path(self.path)
+        again = self.scene.state.comment(comment_id)
+        self.assertEqual((again.text, again.size, again.framed), ("Keep", (333.0, 150.0), True))
+        self.assertEqual(self.scene.comments[comment_id].comment.size, (333.0, 150.0))
+
+    def test_deleting_a_comment_leaves_the_template_clean_and_undoes(self):
+        comment_id = self.new_comment()
+        self.window.undo_stack.setClean()
+        self.scene.clearSelection()
+        self.scene.comments[comment_id].setSelected(True)
+        self.window.delete_selected()
+        self.assertEqual(self.scene.state.comments, [])
+        self.assertEqual(self.window.template, TEMPLATE)
+        self.window.undo_stack.undo()
+        self.assertIn(comment_id, self.scene.comments)
+
+    def test_a_comment_and_a_node_delete_in_one_undo_step(self):
+        comment_id = self.new_comment()
+        self.scene.clearSelection()
+        self.scene.comments[comment_id].setSelected(True)
+        self.scene.nodes["neck_00_M_MOD"].setSelected(True)
+        count = self.window.undo_stack.count()
+        self.window.delete_selected()
+        self.assertEqual(self.scene.state.comments, [])
+        self.assertNotIn("neck_00_M_MOD", self.scene.nodes)
+        self.window.undo_stack.undo()
+        self.assertIn(comment_id, self.scene.comments)
+        self.assertIn("neck_00_M_MOD", self.scene.nodes)
+        self.assertEqual(self.window.undo_stack.index(), count)
+
+    def test_a_framed_comment_joins_a_group_and_moves_with_it_but_holds_nothing_itself(self):
+        comment_id = self.new_comment("Arm", framed=True)
+        self.assertEqual(self.scene.state.group_of(comment_id), None)   # a frame over nodes groups nothing
+        self.scene.clearSelection()
+        self.scene.comments[comment_id].setSelected(True)
+        self.scene.nodes["arm_00_L_MOD"].setSelected(True)
+        self.assertTrue(self.scene.group_selected("Arm group"))
+        self.assertEqual(sorted(self.scene.state.groups[0].members), sorted([comment_id, "arm_00_L_MOD"]))
+        self.assertEqual(self.scene.selected_node_ids(), ["arm_00_L_MOD"])   # a comment is never taken for a node
+        self.scene.toggle_group("Arm group")
+        self.assertFalse(self.scene.comments[comment_id].isVisible())
+        group = self.scene.groups["Arm group"]
+        node, note = self.scene.nodes["arm_00_L_MOD"], self.scene.comments[comment_id]
+        before = (node.x(), note.x())
+        group.setPos(group.pos().x() + 30, group.pos().y())
+        self.assertEqual((node.x() - before[0], note.x() - before[1]), (30, 30))
+        self.assertIn(comment_id, self.scene.current_state().groups[0].members)
+
+    def test_a_node_delete_does_not_touch_comments_and_a_comment_is_not_a_node(self):
+        comment_id = self.new_comment()
+        self.scene.clearSelection()
+        self.scene.comments[comment_id].setSelected(True)
+        self.assertEqual(self.scene.selected_node_ids(), [])
+        self.assertEqual(self.scene.selected_comment_ids(), [comment_id])
+        self.scene.clearSelection()
+        self.scene.nodes["neck_00_M_MOD"].setSelected(True)
+        self.window.delete_selected()
+        self.assertEqual([c.id for c in self.scene.state.comments], [comment_id])
+
     def test_use_active_rig_loads_the_template_through_the_source(self):
         self.window.use_active_rig()
         self.assertEqual(self.window.asset_combo.value(), "game\\proj\\character\\hero")
@@ -668,7 +762,7 @@ class EditorTest(unittest.TestCase):
         titles = [action.text() for action in self.window.menu_bar.actions()]
         self.assertEqual(titles, ["File", "Edit", "Add", "View", "Validate", "Help"])
         add = next(a for a in self.window.menu_bar.actions() if a.text() == "Add").menu()
-        self.assertEqual([a.text() for a in add.actions()], ["Modules", "Constraints", "Solvers", "Collisions", "Remaps"])
+        self.assertEqual([a.text() for a in add.actions()], ["Modules", "Constraints", "Solvers", "Collisions", "Remaps", "", "Comment", "Comment Frame"])
         modules = add.actions()[0].menu()
         from bmaya.core.rigtemplate import schema
         self.assertEqual([a.text() for a in modules.actions()], list(schema.module_types()))   # the plugin's own list

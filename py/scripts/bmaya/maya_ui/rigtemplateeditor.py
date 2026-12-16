@@ -125,6 +125,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.scene.userChanged.connect(self._on_user_changed)
         self.scene.connectRequested.connect(self._on_connect)
         self.scene.connectRefused.connect(lambda reason: self._say(reason))
+        self.scene.commentEditRequested.connect(self.edit_comment_text)
         self.scene.selectionChanged.connect(self._update_selection_label)
         self.scene.selectionChanged.connect(self._on_selection)
         self.view.viewChanged.connect(self._update_zoom_label)
@@ -208,7 +209,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.reload_action = helpmenu.add_action(file_menu, "Reload", self.reload, "Read the template file again. The layout stays as it is.")
         file_menu.addSeparator()
         self.save_layout_action = helpmenu.add_action(file_menu, "Save Layout", self.save_layout,
-                                                      "Save node positions, collapse modes and groups beside the template (template.layout.json).")
+                                                      "Save node positions, collapse modes, groups and comments beside the template (template.layout.json).")
         self.save_layout_action.setShortcut(QtGui.QKeySequence("Ctrl+S"))
         self.save_template_action = helpmenu.add_action(file_menu, "Save Template", self.save_template,
                                                         "Write the template to its file, and the layout beside it. The first save of a hand-written file reformats it once.")
@@ -255,6 +256,19 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                 else:
                     helpmenu.add_action(sub, name, lambda: self.add_remap(),
                                         "Add a remap at the centre of the view (Tab in the graph: at the cursor), with one channel. Set its source, ranges and curve in the sidebar.")
+
+        add_menu.addSeparator()
+        helpmenu.add_action(add_menu, "Comment", lambda: self.add_comment(False),
+                            "Add a note at the centre of the view (Tab in the graph: at the cursor). Double-click it to edit the text. It is kept beside the template, never in it.")
+        helpmenu.add_action(add_menu, "Comment Frame", lambda: self.add_comment(True),
+                            "Add a tinted frame behind the nodes it covers, with a title. It holds nothing: select it with nodes and Group to hold them.")
+        comment_menu = QtWidgets.QMenu("Comment", edit_menu)
+        edit_menu.insertMenu(delete_action, comment_menu)
+        helpmenu.add_action(comment_menu, "Edit Text...", lambda: [self.edit_comment_text(comment_id) for comment_id in self.scene.selected_comment_ids()[:1]],
+                            "Change the text of the selected comment.")
+        helpmenu.add_action(comment_menu, "Frame or Note", self.toggle_comment_frame, "Switch the selected comments between a note and a frame behind the nodes.")
+        for color in layout.COMMENT_COLORS:
+            helpmenu.add_action(comment_menu, color.capitalize(), lambda color=color: self.set_comment_color(color), f"Tint the selected comments {color}.")
 
         view_menu = helpmenu.add_menu(bar, "View")
         helpmenu.add_action(view_menu, "Frame Selected or All (F)", lambda: self.view.frame(True), "Frame the selection, or everything when nothing is selected.")
@@ -387,7 +401,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             self._say(f"{path} is not a rig template.")
             return False
         self._newline = "\r\n" if "\r\n" in raw else "\n"
-        state = self.scene.current_state() if keep_layout and self.path == path else layout.load_state(path)
+        if keep_layout and self.path == path:
+            state, warning = self.scene.current_state(), ""
+        else:
+            state, warning = layout.read_state(path)
         self.path, self.template = path, template
         self._remember(path)
         self._showing = True
@@ -398,7 +415,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.undo_stack.clear()
         self.undo_stack.setClean()
         self.filter_edit.clear()
-        self._say("")
+        self._say(warning)
         self._refresh_status()
         self._show_selection()
         self.view.frame(False)
@@ -418,12 +435,12 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         except OSError as error:
             self._say(f"Could not write {path}: {error}")
             return False
-        layout.save_state(path, self.scene.current_state())
+        kept = not layout.save_state(path, self.scene.current_state())
         self.path = path
         self._remember(path)
         self.undo_stack.setClean()
         self._update_title()
-        self._say(f"Saved {os.path.basename(path)}")
+        self._say(f"Saved {os.path.basename(path)}" + (f", but {os.path.basename(layout.sidecar_path(path))} was written by a newer version and was left alone." if kept else ""))
         return True
 
     def save_template_as(self) -> None:
@@ -436,6 +453,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             self._say("Load a template first.")
             return
         saved = layout.save_state(self.path, self.scene.current_state())
+        if not saved:
+            self._say(f"Not saved: {os.path.basename(layout.sidecar_path(self.path))} was written by a newer version and is left alone.")
+            return
         self.undo_stack.setClean()
         self._say(f"Saved {os.path.basename(saved)}")
 
@@ -513,9 +533,24 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         edges = self.scene.selected_edges()
         ids = [node_id for node_id in self.scene.selected_node_ids() + self.scene.selected_pill_ids()
                if node_id in self.scene.graph.nodes and node_id != rig_graph.LAYOUT_ID]
-        if not ids and not edges:
-            self._say("Select a module, constraint or connection to delete.")
+        notes = self.scene.selected_comment_ids()
+        if notes and not ids and not edges:   # comments are the editor's own: no template edit, no dirty template
+            self.scene.delete_comments(notes)
             return
+        if notes:
+            self.undo_stack.beginMacro("Delete")
+            self.scene.delete_comments(notes)
+            try:
+                self._delete_template_items(edges, ids)
+            finally:
+                self.undo_stack.endMacro()
+            return
+        if not ids and not edges:
+            self._say("Select a module, constraint, comment or connection to delete.")
+            return
+        self._delete_template_items(edges, ids)
+
+    def _delete_template_items(self, edges: list, ids: list[str]) -> None:
         dangling = sum(edit.references_to(self.template, node_id) for node_id in ids
                        if self.scene.graph.nodes[node_id].kind == rig_graph.MODULE and any(entry.get("name") == node_id for entry in self.template.get("rigModules", [])))
 
@@ -609,9 +644,38 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         else:
             self.scene.set_default_mode(mode)
 
+    def add_comment(self, framed: bool) -> None:
+        """A comment at the centre of the view, or where Tab asked for the Add menu. It is the editor's own state, so the template is not
+        touched. A new one is asked for its text straight away."""
+        at = self._place_at or self.view.mapToScene(self.view.viewport().rect().center())
+        comment_id = self.scene.add_comment(at, framed)
+        self.scene.clearSelection()
+        item = self.scene.comments.get(comment_id)
+        if item is not None:
+            item.setSelected(True)
+        self.edit_comment_text(comment_id)
+
+    def edit_comment_text(self, comment_id: str) -> None:
+        comment = self.scene.state.comment(comment_id)
+        if comment is None:
+            return
+        text = self.prompter().ask_text("Comment", "Text", comment.text)
+        if text is not None and text != comment.text:
+            self.scene.edit_comment(comment_id, text=text)
+
+    def set_comment_color(self, color: str) -> None:
+        for comment_id in self.scene.selected_comment_ids():
+            self.scene.edit_comment(comment_id, color=color)
+
+    def toggle_comment_frame(self) -> None:
+        for comment_id in self.scene.selected_comment_ids():
+            comment = self.scene.state.comment(comment_id)
+            if comment is not None:
+                self.scene.edit_comment(comment_id, framed=not comment.framed)
+
     def group_selected(self) -> None:
-        if len(self.scene.selected_node_ids()) < 2:
-            self._say("Select two or more nodes to group.")
+        if len(self.scene.selected_member_ids()) < 2:
+            self._say("Select two or more nodes or comments to group.")
             return
         taken = {group.name for group in self.scene.state.groups}
         number = 1
@@ -624,7 +688,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
     def ungroup(self) -> None:
         names = self.scene.selected_group_names()
         if not names:
-            names = [group.name for group in self.scene.state.groups if set(group.members) & set(self.scene.selected_node_ids())]
+            names = [group.name for group in self.scene.state.groups if set(group.members) & set(self.scene.selected_member_ids())]
         for name in names:
             self.scene.ungroup(name)
 

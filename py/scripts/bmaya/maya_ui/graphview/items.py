@@ -780,3 +780,119 @@ class GroupItem(QtWidgets.QGraphicsObject):
     def mouseDoubleClickEvent(self, event: QtWidgets.QGraphicsSceneMouseEvent) -> None:
         if self.scene() is not None:
             self.scene().toggle_group(self.group.name)
+
+
+COMMENT_MIN = (80.0, 40.0)
+COMMENT_HEAD = 20.0   # the strip of a framed comment that selects and moves it: the rest is left to the nodes behind it
+
+
+class CommentItem(QtWidgets.QGraphicsObject):
+    """A free note. Unframed it is a sticky note over the graph; framed it is a tinted rectangle behind the nodes, which only its top
+    strip and its corner grip take the mouse in, so the nodes and the empty graph inside it still work. It holds nothing: a group does."""
+
+    def __init__(self, comment: layout.Comment) -> None:
+        super().__init__()
+        self.comment = comment
+        self._resize: tuple[QtCore.QPointF, QtCore.QSizeF] | None = None
+        self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
+        self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable, True)
+        self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, True)
+        self.setToolTip("Double-click to edit the text. Drag the corner to resize.")
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Takes the look from `comment`: size, tint, framed or not, and its text."""
+        self.prepareGeometryChange()
+        self.setZValue(Z_FRAME - 1 if self.comment.framed else Z_NODE + 0.5)
+        self.update()
+
+    def width(self) -> float:
+        return self.comment.size[0]
+
+    def size(self) -> tuple[float, float]:
+        return self.comment.size
+
+    def set_size(self, size: tuple[float, float]) -> None:
+        self.prepareGeometryChange()
+        self.comment.size = (max(size[0], COMMENT_MIN[0]), max(size[1], COMMENT_MIN[1]))
+        self.update()
+
+    def scene_rect(self) -> QtCore.QRectF:
+        return self.mapRectToScene(QtCore.QRectF(0, 0, *self.comment.size))
+
+    def grip_rect(self) -> QtCore.QRectF:
+        width, height = self.comment.size
+        return QtCore.QRectF(width - GRIP, height - GRIP, GRIP, GRIP)
+
+    def boundingRect(self) -> QtCore.QRectF:
+        return QtCore.QRectF(-2, -2, self.comment.size[0] + 4, self.comment.size[1] + 4)
+
+    def shape(self) -> QtGui.QPainterPath:
+        path = QtGui.QPainterPath()
+        width, height = self.comment.size
+        if self.comment.framed:
+            path.addRect(QtCore.QRectF(0, 0, width, min(COMMENT_HEAD, height)))
+            path.addRect(self.grip_rect())
+        else:
+            path.addRect(QtCore.QRectF(0, 0, width, height))
+        return path
+
+    def paint(self, painter: QtGui.QPainter, option, widget=None) -> None:
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.setFont(node_font())
+        tint = QtGui.QColor(theme.GRAPH_COMMENT_COLORS.get(self.comment.color, theme.GRAPH_COMMENT_COLORS["yellow"]))
+        selected = self.isSelected()
+        width, height = self.comment.size
+        body = QtCore.QRectF(0, 0, width, height)
+        fill = QtGui.QColor(tint)
+        fill.setAlpha(34 if self.comment.framed else 70)
+        pen = QtGui.QPen(QtGui.QColor(theme.GRAPH_SELECT) if selected else tint, 2 if selected else 1)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        painter.setBrush(fill)
+        painter.drawRoundedRect(body, RADIUS, RADIUS)
+        if self.comment.framed:
+            strip = QtGui.QColor(tint)
+            strip.setAlpha(90)
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(strip)
+            painter.drawRoundedRect(QtCore.QRectF(0, 0, width, min(COMMENT_HEAD, height)), RADIUS, RADIUS)
+        painter.setPen(QtGui.QColor(theme.GRAPH_TEXT))
+        flags = QtCore.Qt.TextFlag.TextWordWrap | QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft
+        top = 2.0 if self.comment.framed else PAD
+        painter.drawText(body.adjusted(PAD, top, -PAD, -PAD), int(flags), self.comment.text)
+        painter.setPen(QtGui.QPen(tint, 1.2))
+        for step in (4.0, 8.0):   # the grip: two short diagonals in the corner
+            painter.drawLine(QtCore.QPointF(width - step, height - 2), QtCore.QPointF(width - 2, height - step))
+
+    def itemChange(self, change, value):
+        if change == QtWidgets.QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged and self.scene() is not None:
+            self.scene().comment_moved(self)
+        return super().itemChange(change, value)
+
+    def mousePressEvent(self, event: QtWidgets.QGraphicsSceneMouseEvent) -> None:
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and self.grip_rect().contains(event.pos()):
+            self._resize = (event.pos(), QtCore.QSizeF(*self.comment.size))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QtWidgets.QGraphicsSceneMouseEvent) -> None:
+        if self._resize is not None:
+            start, size = self._resize
+            delta = event.pos() - start
+            self.set_size((size.width() + delta.x(), size.height() + delta.y()))
+            self.scene().comment_moved(self)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QtWidgets.QGraphicsSceneMouseEvent) -> None:
+        self._resize = None
+        super().mouseReleaseEvent(event)
+        if self.scene() is not None:
+            self.scene().drag_finished()
+
+    def mouseDoubleClickEvent(self, event: QtWidgets.QGraphicsSceneMouseEvent) -> None:
+        if self.scene() is not None:
+            self.scene().commentEditRequested.emit(self.comment.id)

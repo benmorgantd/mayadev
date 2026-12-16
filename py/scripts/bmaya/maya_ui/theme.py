@@ -96,6 +96,7 @@ GRAPH_PANEL_LINE = "#43464c"
 GRAPH_MAP_NODE = "#6a6e76"
 GRAPH_ERROR = "#e5534b"
 GRAPH_OK = "#6fbf73"
+GRAPH_COMMENT_COLORS = {"yellow": "#d6b84a", "blue": "#4d8fe0", "green": "#6fbf73", "red": "#e5534b", "grey": "#8b8f97"}   # a comment's tint, by the name the sidecar keeps
 SIDEBAR_BACKGROUND = "#24262a"   # the template editor's properties sidebar: a little lighter than the window, with a fine grain over it
 SIDEBAR_GRAIN_LIGHT = "#ffffff"  # the grain is specks of these two, drawn at a few percent opacity
 SIDEBAR_GRAIN_DARK = "#000000"

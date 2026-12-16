@@ -4,6 +4,8 @@ undo and redo reach it."""
 
 from __future__ import annotations
 
+import dataclasses
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core.rigtemplate import graph as rig_graph
@@ -19,6 +21,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
     userChanged = QtCore.Signal(str, object, object)   # text, old LayoutState, new LayoutState
     connectRequested = QtCore.Signal(str, str, str, str, bool)   # source module, its socket, target module, its plug, matrix (Shift held)
     connectRefused = QtCore.Signal(str)                          # why a drop made no connection
+    commentEditRequested = QtCore.Signal(str)                    # a comment's id, double-clicked: the window asks for its new text
 
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
         super().__init__(parent)
@@ -28,6 +31,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
         self.pill_for: dict[str, items.PillItem] = {}
         self.edges: list[items.EdgeItem] = []
         self.groups: dict[str, items.GroupItem] = {}
+        self.comments: dict[str, items.CommentItem] = {}
         self.show_implicit = False
         self.show_constraint_edges = False
         self._applying = False
@@ -47,7 +51,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
         finally:
             self.blockSignals(False)
         self.graph = graph
-        self.nodes, self.pill_for, self.edges, self.groups = {}, {}, [], {}
+        self.nodes, self.pill_for, self.edges, self.groups, self.comments = {}, {}, [], {}, {}
         state = state.copy() if state else layout.LayoutState()
         for node in graph.placed_nodes():
             pills = graph.pills_for(node.id) if node.kind in (rig_graph.MODULE, rig_graph.LAYOUT) else []
@@ -64,9 +68,10 @@ class GraphScene(QtWidgets.QGraphicsScene):
             fresh = self.auto_positions(state)
             for node_id, position in fresh.items():
                 state.positions.setdefault(node_id, position)
-        state.groups = [group for group in state.groups if len([m for m in group.members if m in self.nodes]) > 1]
+        known = set(self.nodes) | {comment.id for comment in state.comments}
+        state.groups = [group for group in state.groups if len([m for m in group.members if m in known]) > 1]
         for group in state.groups:
-            group.members = [member for member in group.members if member in self.nodes]
+            group.members = [member for member in group.members if member in known]
         self.apply_state(state)
         return self.state
 
@@ -91,6 +96,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
                 item.set_mode(self.state.mode_of(node_id))
                 if node_id in self.state.positions:
                     item.setPos(*self.state.positions[node_id])
+            self._sync_comments()
             wanted = {group.name for group in self.state.groups}
             for name in [name for name in self.groups if name not in wanted]:
                 self.removeItem(self.groups.pop(name))
@@ -107,16 +113,41 @@ class GraphScene(QtWidgets.QGraphicsScene):
         self.update_edges()
         self.setSceneRect(self.itemsBoundingRect().adjusted(-4000, -4000, 4000, 4000))
 
+    def _sync_comments(self) -> None:
+        """Makes the comment items the state's: the missing ones are made, the others change their text, tint, place and size."""
+        wanted = {comment.id: comment for comment in self.state.comments}
+        for comment_id in [comment_id for comment_id in self.comments if comment_id not in wanted]:
+            self.removeItem(self.comments.pop(comment_id))
+        for comment_id, comment in wanted.items():
+            item = self.comments.get(comment_id)
+            if item is None:
+                item = self.comments[comment_id] = items.CommentItem(dataclasses.replace(comment))   # its own copy: a drag changes it before the state does
+                self.addItem(item)
+            else:
+                item.comment = dataclasses.replace(comment)
+            item.setPos(*comment.pos)
+            item.refresh()
+
     def current_state(self) -> layout.LayoutState:
         state = self.state.copy()
         state.positions = {node_id: (item.x(), item.y()) for node_id, item in self.nodes.items()}
         state.sizes = {node_id: item.override for node_id, item in self.nodes.items() if item.override}
+        state.modes = {node_id: mode for node_id, mode in state.modes.items() if node_id in self.nodes}   # what a vanished node left behind is dropped
+        state.port_groups = {key: value for key, value in state.port_groups.items() if key.partition("/")[0] in self.nodes}
+        for comment in state.comments:
+            item = self.comments.get(comment.id)
+            if item is not None:
+                comment.pos, comment.size = (item.x(), item.y()), tuple(item.comment.size)
         return state
+
+    def _item(self, member: str) -> items.NodeItem | items.CommentItem | None:
+        """The item of a group's member: a node, or a comment."""
+        return self.nodes.get(member) or self.comments.get(member)
 
     def _members_rect(self, group: layout.Group) -> QtCore.QRectF:
         rect = QtCore.QRectF()
         for member in group.members:
-            item = self.nodes.get(member)
+            item = self._item(member)
             if item is not None:
                 rect = rect.united(item.scene_rect())
         return rect
@@ -126,14 +157,14 @@ class GraphScene(QtWidgets.QGraphicsScene):
             item = self.groups[group.name]
             rect = self._members_rect(group)
             for member in group.members:
-                self.nodes[member].setVisible(not group.collapsed)
+                self._item(member).setVisible(not group.collapsed)
             if group.collapsed:
                 item.setPos(rect.topLeft())
             else:
                 item.set_frame(rect)
             item.last_pos = item.pos()
-        for node_id, item in self.nodes.items():
-            if self.state.group_of(node_id) is None:
+        for member_id, item in list(self.nodes.items()) + list(self.comments.items()):
+            if self.state.group_of(member_id) is None:
                 item.setVisible(True)
 
     # ---- changes the user makes ------------------------------------------------------------
@@ -146,6 +177,11 @@ class GraphScene(QtWidgets.QGraphicsScene):
         moved = any(abs(new.positions[key][0] - old[0]) > MOVE_EPSILON or abs(new.positions[key][1] - old[1]) > MOVE_EPSILON
                     for key, old in self.state.positions.items() if key in new.positions)
         resized = new.sizes != self.state.sizes
+        for comment in new.comments:
+            old_comment = self.state.comment(comment.id)
+            if old_comment is not None:
+                moved = moved or any(abs(a - b) > MOVE_EPSILON for a, b in zip(comment.pos, old_comment.pos))
+                resized = resized or any(abs(a - b) > MOVE_EPSILON for a, b in zip(comment.size, old_comment.size))
         if moved or resized:
             self._emit("Resize node" if resized and not moved else "Move nodes", new)
 
@@ -158,6 +194,13 @@ class GraphScene(QtWidgets.QGraphicsScene):
                 self.groups[group.name].set_frame(self._members_rect(group))
 
     node_resized = node_moved
+
+    def comment_moved(self, item: items.CommentItem) -> None:
+        if self._applying:
+            return
+        for group in self.state.groups:
+            if not group.collapsed and item.comment.id in group.members:
+                self.groups[group.name].set_frame(self._members_rect(group))
 
     def set_hover_port(self, node_id: str, port: tuple[bool, str] | None) -> None:
         """Brightens the edges that end at the port under the cursor."""
@@ -276,7 +319,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
         self._applying = True
         try:
             for member in item.group.members:
-                self.nodes[member].moveBy(delta.x(), delta.y())
+                self._item(member).moveBy(delta.x(), delta.y())
         finally:
             self._applying = False
         self.update_edges()
@@ -324,13 +367,42 @@ class GraphScene(QtWidgets.QGraphicsScene):
 
     def group_selected(self, name: str) -> bool:
         """Groups the selected nodes under `name`. False when fewer than two can be grouped or the name is taken."""
-        members = [node_id for node_id in self.selected_node_ids() if node_id != rig_graph.LAYOUT_ID and self.state.group_of(node_id) is None]
+        members = [member for member in self.selected_member_ids() if member != rig_graph.LAYOUT_ID and self.state.group_of(member) is None]
         if len(members) < 2 or not name or name in self.groups:
             return False
         new = self.current_state()
         new.groups.append(layout.Group(name, members))
         self._emit(f"Group {name}", new)
         return True
+
+    # ---- comments --------------------------------------------------------------------------
+
+    def add_comment(self, at: QtCore.QPointF, framed: bool = False) -> str:
+        """A new empty comment with its top left at `at`. Returns its id."""
+        new = self.current_state()
+        comment = layout.Comment(layout.new_comment_id({c.id for c in new.comments}), "", (at.x(), at.y()), framed=framed)
+        new.comments.append(comment)
+        self._emit("Add frame" if framed else "Add comment", new)
+        return comment.id
+
+    def edit_comment(self, comment_id: str, text: str | None = None, color: str | None = None, framed: bool | None = None) -> None:
+        """Changes the text, tint or framing of a comment: one undo step. Nothing that is the same as it was makes a step."""
+        new = self.current_state()
+        comment = new.comment(comment_id)
+        if comment is None:
+            return
+        before = dataclasses.replace(comment)
+        comment.text = comment.text if text is None else text
+        comment.color = comment.color if color is None else color
+        comment.framed = comment.framed if framed is None else framed
+        if comment != before:
+            self._emit("Edit comment" if text is not None else "Change comment", new)
+
+    def delete_comments(self, ids: list[str]) -> None:
+        new = self.current_state()
+        new.remove_comments(set(ids))
+        if len(new.comments) != len(self.state.comments):
+            self._emit("Delete comment", new)
 
     def ungroup(self, name: str) -> None:
         new = self.current_state()
@@ -362,18 +434,27 @@ class GraphScene(QtWidgets.QGraphicsScene):
     def selected_pill_ids(self) -> list[str]:
         return [item.node.id for item in self.selectedItems() if isinstance(item, items.PillItem)]
 
-    def selected_node_ids(self) -> list[str]:
+    def selected_member_ids(self) -> list[str]:
+        """What a group can hold: the selected nodes and comments, and the members of a selected group."""
         ids: list[str] = []
         for item in self.selectedItems():
             if isinstance(item, items.NodeItem):
                 ids.append(item.node.id)
+            elif isinstance(item, items.CommentItem):
+                ids.append(item.comment.id)
             elif isinstance(item, items.GroupItem):
                 ids.extend(item.group.members)
         return ids
 
+    def selected_node_ids(self) -> list[str]:
+        return [member for member in self.selected_member_ids() if not layout.is_comment_id(member)]
+
+    def selected_comment_ids(self) -> list[str]:
+        return [member for member in self.selected_member_ids() if layout.is_comment_id(member)]
+
     def selected_frameable(self) -> bool:
         """True when F has a selection to frame (a node, a group or a pill's module), false when it frames everything."""
-        return any(isinstance(item, (items.NodeItem, items.GroupItem, items.PillItem)) for item in self.selectedItems())
+        return any(isinstance(item, (items.NodeItem, items.GroupItem, items.PillItem, items.CommentItem)) for item in self.selectedItems())
 
     def selected_group_names(self) -> list[str]:
         return [item.group.name for item in self.selectedItems() if isinstance(item, items.GroupItem)]
@@ -385,17 +466,19 @@ class GraphScene(QtWidgets.QGraphicsScene):
             if isinstance(item, items.EdgeItem):
                 edge = item.edge
                 return f"{edge.source}.{edge.source_port} > {edge.target}.{edge.target_port}"
+            if isinstance(item, items.CommentItem):
+                return "comment" if not item.comment.framed else "frame"
             return item.node.id if isinstance(item, (items.NodeItem, items.PillItem)) else item.group.name
         return f"{len(selected)} selected" if selected else ""
 
     def frame_rect(self, selected_only: bool) -> QtCore.QRectF:
         """The scene rectangle `F` frames: the selected nodes and groups, else every visible one."""
-        chosen = [item for item in self.selectedItems() if isinstance(item, (items.NodeItem, items.GroupItem))] if selected_only else []
+        chosen = [item for item in self.selectedItems() if isinstance(item, (items.NodeItem, items.GroupItem, items.CommentItem))] if selected_only else []
         if selected_only and not chosen:
             chosen = [item for item in self.selectedItems() if isinstance(item, items.PillItem)]
             chosen = [pill.parentItem() for pill in chosen]
         if not chosen:
-            chosen = [item for item in list(self.nodes.values()) + list(self.groups.values()) if item.isVisible()
+            chosen = [item for item in list(self.nodes.values()) + list(self.groups.values()) + list(self.comments.values()) if item.isVisible()
                       and not (isinstance(item, items.GroupItem) and not item.group.collapsed)]
         rect = QtCore.QRectF()
         for item in chosen:
