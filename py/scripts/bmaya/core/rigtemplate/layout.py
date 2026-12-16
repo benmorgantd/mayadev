@@ -53,6 +53,19 @@ class LayoutState:
             if node in renames:
                 self.port_groups[f"{renames[node]}{slash}{prefix}"] = self.port_groups.pop(key)
 
+    def forget(self, names: set[str]) -> None:
+        """Drops what the state keeps about nodes that no longer exist (a delete): their position, mode, size, folded ports and group
+        membership. Every other node keeps what it had; a group left with fewer than two members goes."""
+        for table in (self.positions, self.modes, self.sizes):
+            for name in names & set(table):
+                del table[name]
+        for key in list(self.port_groups):
+            if key.partition("/")[0] in names:
+                del self.port_groups[key]
+        for group in self.groups:
+            group.members = [member for member in group.members if member not in names]
+        self.groups = [group for group in self.groups if len(group.members) > 1]
+
     def mode_of(self, node_id: str) -> str:
         return self.modes.get(node_id, self.default_mode)
 
