@@ -27,6 +27,7 @@ Each topic has one owning page. Other pages link to it instead of repeating it. 
 | [`tools.md`](tools.md) | The tool registry and menu layout files, the two menus, every RigModules menu tool, the active rig, the two editors |
 | [`rigmodules.md`](rigmodules.md) | Everything mayadev takes from RigModules: each command and `rigmodules` function, who calls it, and the rules for crossing the boundary |
 | [`rig-template-editor.md`](rig-template-editor.md) | The Rig Template Editor: the graph and sidebar, the keys and menus, how it reads RigModules' schema, what it saves and where, its tests |
+| [`usage.md`](usage.md) | Local usage tracking: what is recorded, the action ids, adding or renaming one, the report |
 | [`framework.md`](framework.md) | The general tooling: logger, progress manager, `Event`, events registry, batch framework, the Qt layer (base classes, the Qt prompter, forms), the doc generator |
 | [`status.md`](status.md) | What each area of the code is worth keeping, and the known problems found reading it |
 | [`../tests/README.md`](../tests/README.md) | Running the tests, what each folder covers, where a new test goes |

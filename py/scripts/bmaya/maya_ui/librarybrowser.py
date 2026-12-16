@@ -17,6 +17,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import bmaya.core.asset.library
 import bmaya.core.log
 import bmaya.core.prompts
+import bmaya.core.usage
 import bmaya.maya.librarybrowser
 from bmaya.maya_ui import host, prompter, theme
 from bmaya.maya_ui.widgets import ListModel, TagsEdit, menu_action
@@ -225,7 +226,8 @@ class LibraryBrowser(QtWidgets.QWidget):
     def _build_header(self) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
         self.rig_label = QtWidgets.QLabel()
-        self.refresh_button = self._button("Refresh", self.session.refresh, "Read the rig and the library again", "rotate")
+        self.refresh_button = self._button("Refresh", self.session.refresh, "Read the rig and the library again", "rotate",
+                                      action="library.refresh")
         row.addWidget(self.rig_label, 1)
         row.addWidget(self.refresh_button)
         return row
@@ -287,7 +289,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         self.table.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._on_context_menu)
-        self.table.apply_requested.connect(self._apply)
+        self.table.apply_requested.connect(lambda: self.run(self._apply, "library.apply.row"))
         self.table.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self._show_columns(False)
         return self.table
@@ -317,9 +319,10 @@ class LibraryBrowser(QtWidgets.QWidget):
         self.masks_button.setToolTip("Make a mask of the selected controls, or delete one of yours")
         masks_menu = QtWidgets.QMenu(self.masks_button)
         self.save_mask_action = menu_action(masks_menu, "Save Selection as Mask...")
-        self.save_mask_action.triggered.connect(lambda checked=False: self.run(self._save_mask))
+        self.save_mask_action.triggered.connect(lambda checked=False: self.run(self._save_mask, "library.save_mask"))
         self.delete_mask_action = menu_action(masks_menu, "Delete Mask")
-        self.delete_mask_action.triggered.connect(lambda checked=False: self.run(self._delete_mask))
+        self.delete_mask_action.triggered.connect(
+            lambda checked=False: self.run(self._delete_mask, "library.delete_mask"))
         self.masks_button.setMenu(masks_menu)
         self.mirror_box = QtWidgets.QCheckBox("Mirror")
         self.mirror_box.setToolTip("Put the Left side on the Right and the Right on the Left")
@@ -328,8 +331,10 @@ class LibraryBrowser(QtWidgets.QWidget):
         self.start_edit.setPlaceholderText("own start")
         self.start_edit.setValidator(QtGui.QDoubleValidator(self.start_edit))
         self.start_edit.setFixedWidth(70)
-        self.now_button = self._button("Now", self._fill_current_frame, "Start at the current frame")
-        self.apply_button = self._button("Apply", self._apply, "Load the selected file onto the scope", "")
+        self.now_button = self._button("Now", self._fill_current_frame, "Start at the current frame",
+                                  action="library.start_at_now")
+        self.apply_button = self._button("Apply", self._apply, "Load the selected file onto the scope", "",
+                                    action="library.apply.button")
         self.apply_button.setProperty("primary", True)
         scope_row = QtWidgets.QHBoxLayout()
         scope_row.addWidget(self.scope_combo, 1)
@@ -384,11 +389,12 @@ class LibraryBrowser(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout()
         self.name_edit = QtWidgets.QLineEdit()
         self.name_edit.setPlaceholderText("Name")
-        self.name_edit.returnPressed.connect(self._save)
+        self.name_edit.returnPressed.connect(lambda: self.run(self._save, "library.save.enter"))
         self.tags_edit = TagsEdit()
         self.tags_edit.setPlaceholderText("Tags, separated by commas")
-        self.tags_edit.returnPressed.connect(self._save)
-        self.save_button = self._button("Save", self._save, "Save the scope into your own library", "")
+        self.tags_edit.returnPressed.connect(lambda: self.run(self._save, "library.save.enter"))
+        self.save_button = self._button("Save", self._save, "Save the scope into your own library", "",
+                                   action="library.save.button")
         row.addWidget(self.name_edit, 1)
         row.addWidget(self.tags_edit, 1)
         row.addWidget(self.save_button)
@@ -398,21 +404,23 @@ class LibraryBrowser(QtWidgets.QWidget):
         column.addWidget(self.range_label)
         return column
 
-    def _button(self, text: str, command: Callable[[], object], tip: str, icon: str = "") -> QtWidgets.QPushButton:
+    def _button(self, text: str, command: Callable[[], object], tip: str, icon: str = "",
+                action: str = "") -> QtWidgets.QPushButton:
         button = QtWidgets.QPushButton(text)
         if icon:
             button.setIcon(theme.icon(icon))
         button.setToolTip(tip)
-        button.clicked.connect(lambda checked=False: self.run(command))
+        button.clicked.connect(lambda checked=False: self.run(command, action))
         return button
 
     # ---- running a command --------------------------------------------------------------------------------
 
-    def run(self, command: Callable[[], object]) -> bool:
+    def run(self, command: Callable[[], object], action: str = "") -> bool:
         """Runs a session command. A problem the session names goes to the log, where every tool's errors go, and to
-        the status line, and never reaches Qt. Returns whether it ran."""
+        the status line, and never reaches Qt. Returns whether it ran. A person's action passes its usage id
+        (bmaya.core.usage); a run with none (a refresh on show, a drag tick, typing) is not recorded."""
         try:
-            command()
+            bmaya.core.usage.call(action, command)
         except (RuntimeError, ValueError) as error:
             bmaya.core.log.error(str(error))
             self.set_status(str(error), error=True)
@@ -579,18 +587,19 @@ class LibraryBrowser(QtWidgets.QWidget):
 
     def _on_kind_picked(self, index: int) -> None:
         if not self._syncing:
-            self.run(lambda: self.session.set_kind(LIBRARY.KINDS[index]))
+            self.run(lambda: self.session.set_kind(LIBRARY.KINDS[index]), f"library.kind.{LIBRARY.KINDS[index]}")
 
     def _on_query_edited(self, text: str) -> None:
         if not self._syncing:
             self.run(lambda: self.session.set_query(text))
 
     def _on_source_clicked(self, key: str) -> None:
-        self.run(lambda: self.session.set_source_enabled(key, self.source_buttons[key].isChecked()))
+        self.run(lambda: self.session.set_source_enabled(key, self.source_buttons[key].isChecked()),
+                 f"library.source.{key}")
 
     def _on_scope_picked(self, index: int) -> None:
         if not self._syncing and index >= 0:
-            self.run(lambda: self.session.set_scope(self._scope_values[index]))
+            self.run(lambda: self.session.set_scope(self._scope_values[index]), "library.pick_scope")
 
     def _on_selection_changed(self) -> None:
         if not self._syncing:
@@ -644,7 +653,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         def begin() -> None:
             self._blend = self.session.begin_blend(self.mirror_box.isChecked())
 
-        self.run(begin)
+        self.run(begin, "library.blend_drag")
 
     def _set_blend(self, weight: float) -> None:
         if self._blend is None:   # the press failed or Escape cancelled: the rest of the drag does nothing
@@ -718,16 +727,17 @@ class LibraryBrowser(QtWidgets.QWidget):
         menu = QtWidgets.QMenu(self)
         writable = entry.file.writable
         actions = (
-            ("Apply", True, self._apply),
-            ("Copy to My Library", not writable, lambda: self.session.copy_to_user(entry)),
-            ("Rename...", writable, lambda: self._rename(entry)),
-            ("Edit Tags and Description...", writable, lambda: self._edit_meta(entry)),
-            ("Delete", writable, lambda: self._delete(entry)),
+            ("Apply", True, self._apply, "library.apply.menu"),
+            ("Copy to My Library", not writable, lambda: self.session.copy_to_user(entry), "library.copy_to_user"),
+            ("Rename...", writable, lambda: self._rename(entry), "library.rename"),
+            ("Edit Tags and Description...", writable, lambda: self._edit_meta(entry), "library.edit_meta"),
+            ("Delete", writable, lambda: self._delete(entry), "library.delete"),
         )
-        for text, enabled, command in actions:
+        for text, enabled, command, usage_id in actions:
             action = menu_action(menu, text)
             action.setEnabled(enabled)
-            action.triggered.connect(lambda checked=False, command=command: self.run(command))
+            action.triggered.connect(lambda checked=False, command=command, usage_id=usage_id:
+                                     self.run(command, usage_id))
         if entry.kind == LIBRARY.POSE:
             # A QMenu made here and inserted, not addMenu(text): that one is found deleted in a GUI Maya.
             blend_menu = QtWidgets.QMenu("Blend", menu)
@@ -735,7 +745,8 @@ class LibraryBrowser(QtWidgets.QWidget):
                 action = menu_action(blend_menu, f"Add {percent}%")
                 action.setEnabled(not entry.info.error)
                 weight = percent / 100.0
-                action.triggered.connect(lambda checked=False, weight=weight: self.run(lambda: self._apply_blend(weight)))
+                action.triggered.connect(lambda checked=False, weight=weight, percent=percent: self.run(
+                    lambda: self._apply_blend(weight), f"library.blend_menu.{percent}"))
             menu.insertMenu(menu.actions()[1], blend_menu)
         return menu
 
