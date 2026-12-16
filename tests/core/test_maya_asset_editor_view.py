@@ -749,31 +749,32 @@ class EditorView(unittest.TestCase):
         window.session.changed.emit()
         self.assertFalse(window.resave_button.isEnabled(), "every mesh reads as loaded")
 
-    def test_the_publish_menu_calls_the_files_model_and_breaking_changes_are_shown(self):
+    def test_the_publish_buttons_call_the_files_model_and_breaking_changes_are_shown(self):
         window = self.window()
-        self.assertEqual(list(window.publish_actions), ["rig", "look"])
         window.session.files.breaking = {"game": ["[Center, b] was removed"]}
         window.session.changed.emit()
         self.assertTrue(window.issues.buttons["warning"].isVisibleTo(window))
         self.assertEqual(window.issues.buttons["warning"].text(), "1")
         self.assertIn("[Center, b] was removed", window.issues.lines["warning"][0])
-        window.publish_actions["rig"].trigger()
-        window.publish_actions["look"].trigger()
+        window.publish_rig_button.click()
+        window.publish_look_button.click()
         self.assertEqual(window.session.files.calls[-2:], [("publish_rig",), ("publish_look",)])
         self.assertIn("Published C:/projects/publish/look", window.status_label.text())
         window.session.files.breaking = {}
         window.session.changed.emit()
         self.assertFalse(window.issues.buttons["warning"].isVisibleTo(window))
 
-    def test_publishing_is_a_menu_and_a_far_right_tab_loads_a_published_rig(self):
+    def test_the_far_right_publishing_tab_has_the_publish_buttons_and_the_published_loader(self):
         window = self.window()
+        tab = window.tabs.widget(window.tabs.count() - 1)
         self.assertEqual(window.tabs.tabText(window.tabs.count() - 1), "Publishing")
-        self.assertTrue(window.tabs.widget(window.tabs.count() - 1).isAncestorOf(window.published_loader))
-        for name in ("publish_rig_button", "publish_look_button", "build_button"):
-            self.assertFalse(hasattr(window, name), name)
+        for widget in (window.published_loader, window.publish_rig_button, window.publish_look_button):
+            self.assertTrue(tab.isAncestorOf(widget))
+        self.assertFalse(hasattr(window, "build_button"), "Build Rig is on the rig tile")
+        self.assertFalse(hasattr(window, "publish_button"), "there is no Publish menu")
         window.session.context.set_asset(VILLAIN)
         window.session.changed.emit()
-        self.assertFalse(window.publish_actions["rig"].isEnabled(), "no rig to publish")
+        self.assertFalse(window.publish_rig_button.isEnabled(), "no rig to publish")
 
     def test_a_message_shows_only_when_there_is_one_and_one_line_of_it(self):
         session = FakeSession(self.root)

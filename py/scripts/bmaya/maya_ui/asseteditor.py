@@ -134,22 +134,6 @@ class AssetEditor(QtWidgets.QWidget):
             self.new_actions[key] = action
         self.new_button.setMenu(self.new_menu)
         top.addWidget(self.new_button)
-        self.publish_button = QtWidgets.QToolButton()
-        self.publish_button.setText("Publish")
-        self.publish_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.publish_menu = QtWidgets.QMenu(self.publish_button)
-        self.publish_actions: dict[str, QtGui.QAction] = {}
-        for key, text, command, tip in (
-                ("rig", "Rig", self._publish_rig, "Publish the chosen rig. A skeleton that breaks the last publish asks first."),
-                ("look", "Look", self._publish_look, "Publish the chosen look from the rig in the scene. A mesh that was folded, "
-                                                     "bound rigid or is stale blocks it.")):
-            action = menu_action(self.publish_menu, text)
-            action.setToolTip(tip)
-            action.triggered.connect(lambda checked=False, command=command, key=key: self.run(command, f"asset_editor.publish_{key}"))
-            self.publish_actions[key] = action
-        self.publish_menu.setToolTipsVisible(True)
-        self.publish_button.setMenu(self.publish_menu)
-        top.addWidget(self.publish_button)
         self.refresh_button = QtWidgets.QPushButton("Refresh")
         self.refresh_button.setToolTip("Read the asset list, the files and the scene again")
         self.refresh_button.clicked.connect(lambda: self.run(self.session.refresh, "asset_editor.refresh"))
@@ -228,9 +212,20 @@ class AssetEditor(QtWidgets.QWidget):
         return section
 
     def _build_publishing_tab(self) -> QtWidgets.QWidget:
-        """Loading a published rig. Publishing itself is the header's Publish menu."""
+        """Publishing the chosen rig and look, and loading a published rig."""
         tab = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(tab)
+        row = FlowBox()
+        self.publish_rig_button = QtWidgets.QPushButton("Publish Rig")
+        self.publish_rig_button.setToolTip("Publish the chosen rig. A skeleton that breaks the last publish asks first.")
+        self.publish_rig_button.clicked.connect(lambda: self.run(self._publish_rig, "asset_editor.publish_rig"))
+        self.publish_look_button = QtWidgets.QPushButton("Publish Look")
+        self.publish_look_button.setToolTip("Publish the chosen look from the rig in the scene. A mesh that was folded, "
+                                            "bound rigid or is stale blocks it.")
+        self.publish_look_button.clicked.connect(lambda: self.run(self._publish_look, "asset_editor.publish_look"))
+        row.addWidget(self.publish_rig_button)
+        row.addWidget(self.publish_look_button)
+        layout.addWidget(row)
         layout.addWidget(self.published_loader)
         layout.addStretch(1)
         return tab
@@ -606,8 +601,8 @@ class AssetEditor(QtWidgets.QWidget):
         self.reload_tiles()
         self.files_notice.set_notice(files.message.splitlines()[0] if files.message else "", files.message)
         self.show_issues()
-        self.publish_actions["rig"].setEnabled(bool(files.rows) and context.rig is not None)
-        self.publish_actions["look"].setEnabled(bool(files.rows) and context.look is not None)
+        self.publish_rig_button.setEnabled(bool(files.rows) and context.rig is not None)
+        self.publish_look_button.setEnabled(bool(files.rows) and context.look is not None)
         session.published.set_target(context.asset_id, context.rig, context.look)
         self.reload_look_status()
         self.reload_shapes()   # Save Shapes and Load Shapes follow the files
