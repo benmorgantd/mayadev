@@ -64,6 +64,11 @@ class Registration(MayaUiTest):
         import bmaya.core.log
         import bmaya.core.prompts
         import bmaya.maya.devreload
+        import bmaya.core.usage
+        # maya_ui.startup.register() turns usage recording on for the rest of the process: turn it off again, and keep
+        # whatever it buffered out of the real file.
+        self.addCleanup(bmaya.core.usage.disable)   # cleanups run last in, first out: reset drops the buffer first
+        self.addCleanup(bmaya.core.usage.reset)
         self.addCleanup(bmaya.core.log.reset_writers)
         self.addCleanup(bmaya.core.prompts.reset_prompter)
         self.addCleanup(bmaya.maya.devreload.reset_hooks)

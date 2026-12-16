@@ -20,9 +20,9 @@ class UsageCase(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp(prefix="bmaya_usage_test_")
         self.addCleanup(shutil.rmtree, self.folder, True)
-        self.saved_env = {name: os.environ.get(name) for name in (usage.USAGE_DIR_ENV, usage.USAGE_OFF_ENV)}
+        self.saved_env = {name: os.environ.get(name) for name in (usage.USAGE_DIR_ENV, usage.USAGE_TRACKING_ENV)}
         os.environ[usage.USAGE_DIR_ENV] = self.folder
-        os.environ.pop(usage.USAGE_OFF_ENV, None)
+        os.environ.pop(usage.USAGE_TRACKING_ENV, None)
         usage.reset()
         usage.enable()
         self.addCleanup(self.restore)
@@ -54,11 +54,16 @@ class Recording(UsageCase):
         usage.flush()
         self.assertFalse(os.path.exists(usage.db_path()))
 
-    def test_off_variable_keeps_it_disabled(self):
+    def test_the_tracking_variable_set_to_zero_keeps_it_disabled(self):
         usage.disable()
-        os.environ[usage.USAGE_OFF_ENV] = "1"
-        usage.enable()
-        self.assertFalse(usage.is_enabled())
+        for value in ("0", "false", " OFF "):
+            os.environ[usage.USAGE_TRACKING_ENV] = value
+            usage.enable()
+            self.assertFalse(usage.is_enabled(), value)
+        for value in ("1", "true", ""):
+            os.environ[usage.USAGE_TRACKING_ENV] = value
+            usage.enable()
+            self.assertTrue(usage.is_enabled(), value)
 
     def test_a_call_returns_its_result_and_is_recorded_with_its_editor_and_order(self):
         self.assertEqual(usage.call("asset_editor.save.rig", lambda: 7), 7)
