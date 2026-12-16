@@ -133,6 +133,7 @@ class FileStatusTable(QtWidgets.QTableView):
     restore_requested = QtCore.Signal(str)
     open_requested = QtCore.Signal(str)   # a folder row's Open Folder menu item
     import_requested = QtCore.Signal(str)   # a folder row's Import Textures menu item
+    reveal_requested = QtCore.Signal(str)   # every row's Open in Explorer menu item
     tool_requested = QtCore.Signal(str, str)   # a row's scene tool (RowTool): the row's key and the tool's name
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
@@ -189,9 +190,10 @@ class FileStatusTable(QtWidgets.QTableView):
     def row_menu(self, key: str) -> QtWidgets.QMenu | None:
         """A row's right-click menu: its scene tools first (Add Foot Markers on the Markers row), then Open Folder for
         a row with a folder the artist fills, Restore Version... when it has local versions, and Load by Name when its
-        file type has it. An item that can't run now is off, with the reason as its tool tip. None when it has none."""
+        file type has it, and Open in Explorer last on every row. An item that can't run now is off, with the reason as its
+        tool tip. None for a key that is not a row."""
         row = next((row for row in self.row_model.items if row.key == key), None)
-        if row is None or not (row.tools or row.versions or row.loads_by_name or row.opens_folder or row.imports_images):
+        if row is None:
             return None
         menu = QtWidgets.QMenu(self)
         menu.setToolTipsVisible(True)
@@ -225,6 +227,11 @@ class FileStatusTable(QtWidgets.QTableView):
             action.setToolTip(row.load_blocked or "Matches each file to the mesh with its name and gives the mesh the "
                                                   "file's meshId. Save the model afterwards.")
             action.triggered.connect(lambda checked=False: self.load_by_name_requested.emit(key))
+        if menu.actions():
+            menu.addSeparator()
+        action = menu_action(menu, "Open in Explorer")
+        action.setToolTip("Show the file in Explorer, selected. A file that is not saved yet opens the folder it goes in.")
+        action.triggered.connect(lambda checked=False: self.reveal_requested.emit(key))
         return menu
 
     def _on_context_menu(self, position: QtCore.QPoint) -> None:

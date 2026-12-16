@@ -482,14 +482,41 @@ class FileRows(EditorBase):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(data, handle)
 
-    def test_loading_a_template_opens_it_in_the_os_application_and_keeps_its_state_as_a_version(self):
+    def test_loading_a_template_opens_it_in_the_template_editor_and_keeps_its_state_as_a_version(self):
         files = self.template_files()
         path = files.row("template").path
+        in_editor = []
+        files.template_opener = in_editor.append   # the window sets it to the Rig Template Editor
         files.load("template")
-        self.assertEqual(files.opened, [path])
+        self.assertEqual(in_editor, [path])
+        self.assertEqual(files.opened, [], "the OS application is not asked")
+        files.template_opener = files.opened.append
         self.assertEqual(files.row("template").versions, 1)
         files.load("template")
         self.assertEqual(files.row("template").versions, 1, "looking again at an unchanged file adds no copy")
+
+    def test_the_tile_sections_have_a_tile_for_each_owner_of_each_file_type_and_the_chosen_one_carries_its_row(self):
+        files = self.template_files()
+        sections = {section.key: section for section in files.tile_sections()}
+        self.assertEqual(list(sections), [row.key for row in files.rows], "one section per row, in the rows' order")
+        template = sections["template"]
+        self.assertEqual([tile.owner for tile in template.tiles], files.context.rigs())
+        chosen = [tile for tile in template.tiles if tile.current]
+        self.assertEqual(len(chosen), 1)
+        self.assertIs(chosen[0].row, files.row("template"))
+        self.assertTrue(all(tile.row is None for tile in template.tiles if not tile.current))
+        self.assertEqual([tile.owner for tile in sections["poses"].tiles], [None], "a type with no owner has one tile")
+        self.assertTrue(sections["poses"].tiles[0].current)
+
+    def test_reveal_hands_the_rows_file_path_to_the_revealer_for_a_row_with_a_file_and_one_without(self):
+        files = self.template_files()
+        shown = []
+        files.revealer = shown.append
+        path = files.row("template").path
+        self.assertEqual(files.reveal("template"), path)
+        missing = files.row("shapes").path   # a rig with no shape file yet: its path is where it will go
+        files.reveal("shapes")
+        self.assertEqual(shown, [path, missing])
 
     def test_saving_an_edited_template_keeps_a_version_and_restoring_it_brings_the_old_one_back(self):
         files = self.template_files()

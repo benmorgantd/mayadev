@@ -94,6 +94,71 @@ class NoticeBar(QtWidgets.QWidget):
         self.details_dialog = show_text_dialog(self.window(), self.title, self.details)   # kept for a test to inspect
 
 
+ISSUE_ICON_SIZE = 16
+ISSUE_POPUP_WIDTH = 460
+ISSUE_POPUP_HEIGHT = 240
+
+
+class IssueIndicators(QtWidgets.QWidget):
+    """Two small badges for a window's problems: a yellow triangle with the number of warnings and a red square with the number
+    of errors. A badge shows only while it has something to say. Clicking one opens its lines in a popup that scrolls and
+    never grows past ISSUE_POPUP_HEIGHT, so twenty errors cost the window no more room than one. The popup closes when the
+    mouse goes elsewhere. The whole widget is hidden while there is nothing to show. Qt only."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.lines: dict[str, list[str]] = {"warning": [], "error": []}
+        self.buttons: dict[str, QtWidgets.QToolButton] = {}
+        self.popup: QtWidgets.QFrame | None = None   # kept for a test to inspect
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for kind, icon_name in (("warning", "warning"), ("error", "error_square")):
+            button = QtWidgets.QToolButton()
+            button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            button.setIcon(theme.sized_icon(icon_name, ISSUE_ICON_SIZE))
+            button.setIconSize(QtCore.QSize(ISSUE_ICON_SIZE, ISSUE_ICON_SIZE))
+            button.setAutoRaise(True)
+            button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            button.setAccessibleName(f"{kind.capitalize()}s")
+            button.clicked.connect(lambda checked=False, kind=kind: self.show_popup(kind))
+            button.setVisible(False)
+            layout.addWidget(button)
+            self.buttons[kind] = button
+        self.setVisible(False)
+
+    def set_issues(self, warnings: list[str], errors: list[str]) -> None:
+        """Shows the counts of the two lists. An empty list hides its badge."""
+        for kind, lines in (("warning", warnings), ("error", errors)):
+            self.lines[kind] = list(lines)
+            button = self.buttons[kind]
+            button.setText(str(len(lines)))
+            noun = kind if len(lines) == 1 else kind + "s"
+            button.setToolTip(f"{len(lines)} {noun}. Click to read them.")
+            button.setVisible(bool(lines))
+        self.setVisible(bool(warnings or errors))
+
+    def show_popup(self, kind: str) -> None:
+        """Opens the lines of `kind` under its badge, in a list that scrolls."""
+        if self.popup is not None:
+            self.popup.close()
+        popup = QtWidgets.QFrame(self, QtCore.Qt.WindowType.Popup)
+        popup.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        theme.apply(popup)
+        layout = QtWidgets.QVBoxLayout(popup)
+        layout.setContentsMargins(4, 4, 4, 4)
+        view = QtWidgets.QListWidget()
+        view.setWordWrap(True)
+        view.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
+        view.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
+        view.addItems(self.lines[kind])
+        layout.addWidget(view)
+        popup.setFixedSize(ISSUE_POPUP_WIDTH, ISSUE_POPUP_HEIGHT)
+        button = self.buttons[kind]
+        popup.move(button.mapToGlobal(QtCore.QPoint(0, button.height())))
+        popup.show()
+        self.popup = popup
+
+
 class FlowBox(QtWidgets.QWidget):
     """A row of widgets that wraps onto more rows when the window is narrow, so a button keeps its own size hint instead
     of being squeezed. Its minimum width is its widest child. It is a plain widget that places its children itself, with no

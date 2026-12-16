@@ -97,7 +97,20 @@ GRAPH_MAP_NODE = "#6a6e76"
 GRAPH_ERROR = "#e5534b"
 GRAPH_OK = "#6fbf73"
 GRAPH_COMMENT_COLORS = {"yellow": "#d6b84a", "blue": "#4d8fe0", "green": "#6fbf73", "red": "#e5534b", "grey": "#8b8f97"}   # a comment's tint, by the name the sidecar keeps
-SIDEBAR_BACKGROUND = "#24262a"   # the template editor's properties sidebar: a little lighter than the window, with a fine grain over it
+# The Asset Editor's file tiles: a stripe per file type, taken from the node colours above so a type reads as it does in the
+# Rig Template Editor. Skeleton and Guides are the FkHierarchy and Aim colours, the weights the Ribbon's, the template the
+# Constraint's amber.
+FILE_TYPE_COLORS = {
+    "skeleton": "#4f8f3a", "guides": "#2e9fc4", "markers": "#b0507a", "model": "#3d6fa5", "weights": "#6b5bc4",
+    "textures": "#a0a838", "rig": "#c0613a", "shapes": "#4aa3a3", "template": "#b8862a", "poses": "#cc5555",
+}
+FILE_TYPE_ICONS = {   # theme icon names (see icon())
+    "skeleton": "pose", "guides": "target", "markers": "key", "model": "eye", "weights": "mirror", "textures": "folder",
+    "rig": "module", "shapes": "pencil", "template": "save", "poses": "translate",
+}
+TILE_WIDTH = 164
+TILE_HEIGHT = 76
+SIDEBAR_BACKGROUND = "#24262a"  # the template editor's properties sidebar: a little lighter than the window, with a fine grain over it
 SIDEBAR_GRAIN_LIGHT = "#ffffff"  # the grain is specks of these two, drawn at a few percent opacity
 SIDEBAR_GRAIN_DARK = "#000000"
 
@@ -715,6 +728,14 @@ def _warning(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
     _filled_dot(painter, size, color, 8, 12, 1.1)
 
 
+def _error_square(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """A rounded square with an exclamation mark: the error twin of the warning triangle."""
+    k = size / 16
+    painter.drawRoundedRect(QtCore.QRectF(1.4 * k, 1.4 * k, 13.2 * k, 13.2 * k), 2 * k, 2 * k)
+    _strokes(((8, 4.6), (8, 9)))(painter, size, color)
+    _filled_dot(painter, size, color, 8, 11.4, 1.1)
+
+
 # icon name -> (colour field of the palette, painter function). The shapes are in a 16 x 16 grid.
 _ICONS = {
     "chevron_down": ("text", _polyline((3.5, 6), (8, 10.5), (12.5, 6))),
@@ -763,6 +784,7 @@ _ICONS = {
     # a note's icons, in the accent and warning colours: a circle with an i, and a triangle with an exclamation mark
     "info": ("accent_hover", _info),
     "warning": ("warning", _warning),
+    "error_square": ("error", _error_square),
 }
 
 
@@ -860,7 +882,7 @@ def icon(name: str, palette: Palette = DARK) -> QtGui.QIcon:
     """A theme icon for widgets that set one in code (button.setIcon(theme.icon("key"))). The names are the keys of
     _ICONS: chevron_down, chevron_right, chevron_up, check, dot (the last two are white, for the accent colour), and,
     in the text colour, plus, minus, close, mirror, rotate, scale, translate, key, pose, module, save, load, eye, target, pencil and folder,
-    and two coloured ones for a note: info (the accent, a circle with an i) and warning (a triangle with an exclamation mark)."""
+    and two coloured ones for a note: info (the accent, a circle with an i) and warning (a triangle with an exclamation mark), and error_square (the same in a red square)."""
     return QtGui.QIcon(str(icon_folder(palette) / f"{name}.png"))
 
 
