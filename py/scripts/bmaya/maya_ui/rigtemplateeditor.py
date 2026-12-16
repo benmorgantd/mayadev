@@ -799,11 +799,12 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
 
 
 def show_window() -> QtWidgets.QWidget:
-    """Opens the Rig Template Editor as a floating window over Maya's (it is not dockable: the graph is large and wide), on the active
-    rig's template when there is one."""
+    """Opens the Rig Template Editor maximized, as a floating window over Maya's (it is not dockable: the graph is large and
+    wide), on the active rig's template when there is one."""
     import bmaya.maya.rigtemplate   # here, so the window's tests need no Maya
 
     window = RigTemplateEditorWindow(bmaya.maya.rigtemplate.make_source(), parent=host.parent_window())
+    window.setWindowState(QtCore.Qt.WindowState.WindowMaximized)
     shown = host.show(window, object_name=OBJECT_NAME, dock=False)
     if window.source.active_rig() is not None:
         window.use_active_rig()
