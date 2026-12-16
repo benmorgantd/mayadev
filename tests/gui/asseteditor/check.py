@@ -2,8 +2,9 @@
 AE_LOG, AE_WORK, AE_SHOTS, AE_PLUGIN and AE_TEMPLATE. Writes ok / FAIL lines to the log and screenshots of the window to
 AE_SHOTS.
 
-Checks: the docked window, the Files tab as tiles (a tile per owner, the info pane), twenty errors taking no room, Open in
-Explorer through the row menu, and Load on the Template row opening the Rig Template Editor on the file."""
+Checks: the docked window, the Files tab's tiles (a tile per owner, wrapped to columns, the selection bar and Details), the
+Publishing tab and menu, twenty errors taking no room, Open in Explorer through the tile menu, and Load on the Template tile
+opening the Rig Template Editor on the file."""
 import os
 import traceback
 
@@ -79,22 +80,38 @@ def steps_rest():
     check(window.isVisible(), "the Asset Editor is visible in its workspace control")
     window.session.set_asset(HERO)
     pump(500)
-    shot(window, "1_table")
+    shot(window, "1_tiles")
 
-    window.files_layout_buttons["tiles"].click()
-    pump(500)
     view = window.tiles_view
     rigs = sorted(owner for key, owner in view.tiles if key == "template")
-    check(rigs == ["face", "game"], "the Template section has a tile for each rig: %s" % rigs)
+    check(rigs == ["face", "game"], "the Template file type has a tile for each rig: %s" % rigs)
     first = view.tiles[("skeleton", window.session.context.skeleton or "default")]
-    check(all(widget.height() > 0 for widget in view.tiles.values()) and not first.visibleRegion().isEmpty(),
+    check(all(widget.height() >= widget.cell.height() for widget in view.tiles.values()) and not first.visibleRegion().isEmpty(),
           "the tiles have their size and the first one shows (%dx%d)" % (first.width(), first.height()))
+    columns, flow = view.flow.columns(), view.flow
+    check(columns >= 2, "the tiles wrap to %d columns at the dock's width of %d" % (columns, flow.width()))
+    check(view.height() >= first.height() * 2, "the tiles get room: the grid's area is %d px tall" % view.height())
     template_tile = view.tiles[("template", window.session.context.rig)]
     view.select(template_tile.tile)
     pump(300)
-    check(view.info.title.text().startswith("Template:"), "the info pane names the selected tile: %s" % view.info.title.text())
-    shot(window, "2_tiles")
-    check(window.tabs.count() == 5, "the other tabs are still there")
+    check(window.selection_bar.title.text().startswith("Template:"), "the selection bar names the tile: %s" % window.selection_bar.title.text())
+    rig_tile = view.tiles[("rig", window.session.context.rig)]
+    view.select(rig_tile.tile)
+    pump(300)
+    build = window.selection_bar.buttons["build"]
+    check(build.isVisible(), "Build Rig shows when the rig scene tile is selected")
+    window.details_section.set_expanded(True)
+    pump(300)
+    check(window.details.isVisible() and window.details.height() > 40, "the Details section opens (%d px)" % window.details.height())
+    shot(window, "2_details")
+    window.details_section.set_expanded(False)
+    check(window.tabs.count() == 6 and window.tabs.tabText(5) == "Publishing", "the other tabs are there, and Publishing is last")
+    check(sorted(window.publish_actions) == ["look", "rig"], "the Publish menu has Rig and Look")
+    window.tabs.setCurrentIndex(5)
+    pump(300)
+    shot(window, "2b_publishing")
+    window.tabs.setCurrentIndex(0)
+    pump(200)
 
     # Twenty errors take no layout: the window and the status line keep their size.
     height, status_height = window.height(), window.status_label.height()

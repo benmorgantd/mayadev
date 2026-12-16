@@ -1,27 +1,18 @@
 """Widgets of the Asset Editor, each over a plain list or value so another window can use them (RigModules
-design/asset-editor.md, D61): AssetPicker, FileStatusTable, OwnerCombo and MixedFieldForm. Qt only, no Maya.
+design/asset-editor.md, D61): AssetPicker, OwnerCombo and MixedFieldForm. Qt only, no Maya. The file tiles are in filetiles.py.
 
 They hold no asset logic. The editor window binds them to an AssetEditorSession.
 """
 
 from __future__ import annotations
 
-import datetime
-
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core.fieldset import FieldSpec, FieldState
-from bmaya.maya_ui import theme, widgets
-from bmaya.maya_ui.widgets import ListModel, menu_action
 
-FILE, NAME, STATUS, VERSIONS, SAVE, LOAD = range(6)
-ICON_SIZE = 32   # the Save and Load buttons show only an icon, so it fills the button
-INFO_ICON_SIZE = 32   # the info icon of a row that has more to say (twice the default icon size)
-MIN_TABLE_HEIGHT = 120   # the file table never shrinks below a few rows, whatever else the tab holds
-MIN_COLUMN_WIDTH = 60
+ICON_SIZE = 32   # the Save and Load buttons of the Shapes tab show only an icon, so it fills the button
 MIN_FIELD_CHARS = 12   # a drop-down in a form shows this many characters at least
 MIN_FIELD_WIDTH = 90   # and a number field this many pixels
-COLUMNS = ("File", "Name", "Status", "Versions", "", "")
 
 
 class AssetPicker(QtWidgets.QComboBox):
@@ -91,200 +82,6 @@ class OwnerCombo(QtWidgets.QComboBox):
             self.addItem(empty_text)
         self.setEnabled(bool(names))
         self.blockSignals(False)
-
-
-def _status(row) -> str:
-    if row.summary:
-        return row.summary
-    if row.opens_folder:
-        files = "No folder" if row.file_count is None else f"{row.file_count} file" + ("" if row.file_count == 1 else "s")
-        return f"{files}, {row.note}" if row.note else files
-    if not row.exists:
-        return "Not saved"
-    return datetime.datetime.fromtimestamp(row.modified).strftime("%Y-%m-%d %H:%M")
-
-
-class _StatusDelegate(QtWidgets.QStyledItemDelegate):
-    """Draws the info icon in the Status cell of a row that has more to say (FileRow.more)."""
-
-    def initStyleOption(self, option, index) -> None:
-        super().initStyleOption(option, index)
-        model = index.model()
-        while hasattr(model, "mapToSource"):   # a sort or filter proxy: the rows are in the source model
-            index = model.mapToSource(index)
-            model = model.sourceModel()
-        row = model.item(index.row())
-        if row.more:
-            option.icon = theme.sized_icon("info", INFO_ICON_SIZE)
-            option.features |= QtWidgets.QStyleOptionViewItem.ViewItemFeature.HasDecoration
-            option.decorationSize = QtCore.QSize(INFO_ICON_SIZE, INFO_ICON_SIZE)
-
-
-class FileStatusTable(QtWidgets.QTableView):
-    """A table of FileRow, one per file, with a Save and a Load button in each row that has the command. A button is
-    disabled when the row says it is blocked, and its tool tip says why. Right-clicking a row (its Versions cell, say)
-    offers Restore Version... when it has local versions, and Load by Name when its file type has it.
-    save_requested, load_requested, load_by_name_requested and restore_requested emit the row's key. set_rows replaces
-    the rows."""
-
-    save_requested = QtCore.Signal(str)
-    load_requested = QtCore.Signal(str)
-    load_by_name_requested = QtCore.Signal(str)
-    restore_requested = QtCore.Signal(str)
-    open_requested = QtCore.Signal(str)   # a folder row's Open Folder menu item
-    import_requested = QtCore.Signal(str)   # a folder row's Import Textures menu item
-    reveal_requested = QtCore.Signal(str)   # every row's Open in Explorer menu item
-    tool_requested = QtCore.Signal(str, str)   # a row's scene tool (RowTool): the row's key and the tool's name
-
-    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.row_model = ListModel(
-            {QtCore.Qt.ItemDataRole.ToolTipRole: lambda row: row.detail or row.path,
-             QtCore.Qt.ItemDataRole.ForegroundRole: lambda row: QtGui.QColor(theme.DARK.error) if row.problem else None},
-            columns=[(COLUMNS[FILE], lambda row: row.label),
-                     (COLUMNS[NAME], lambda row: row.owner or ""),
-                     (COLUMNS[STATUS], _status),
-                     (COLUMNS[VERSIONS], lambda row: str(row.versions) if row.versions else ""),
-                     (COLUMNS[SAVE], lambda row: ""),
-                     (COLUMNS[LOAD], lambda row: "")],
-            parent=self)
-        self.setModel(self.row_model)
-        self.buttons: dict[tuple[str, str], QtWidgets.QPushButton] = {}
-        self.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
-        self.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.verticalHeader().setVisible(False)
-        header = self.horizontalHeader()
-        header.setStretchLastSection(False)
-        header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(STATUS, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        # The file and name columns are the ones whose text gets cut, so the user sets their width (sized to the text once,
-        # when the first rows arrive).
-        for column in (FILE, NAME):
-            header.setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeMode.Interactive)
-        header.setMinimumSectionSize(MIN_COLUMN_WIDTH)
-        self._columns_sized = False
-        # A status that wraps (Poses, Textures) is as tall as the column is narrow, and the column is only its final width once
-        # the table is laid out. Fit the rows again whenever a column or the table changes width, or the first rows keep the
-        # heights they got at the wrong width (uneven rows until the next refresh).
-        self._fit_pending = False
-        header.sectionResized.connect(self._fit_rows_later)
-        self.setMinimumHeight(MIN_TABLE_HEIGHT)
-        self.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.setShowGrid(False)
-        self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._on_context_menu)
-        self.setItemDelegateForColumn(STATUS, _StatusDelegate(self))
-        self.more_dialog: QtWidgets.QDialog | None = None
-        self.clicked.connect(self._on_clicked)
-
-    def _on_clicked(self, index: QtCore.QModelIndex) -> None:
-        """A click on the Status cell of a row with more to say opens the whole text in a dialog."""
-        row = self.row_model.item(index.row())
-        if index.column() == STATUS and row.more:
-            self.show_more(row)
-
-    def show_more(self, row) -> None:
-        """The row's long text (FileRow.more) in a read-only dialog, which scrolls."""
-        self.more_dialog = widgets.show_text_dialog(self.window(), row.label, row.more)   # kept for a test to inspect
-
-    def row_menu(self, key: str) -> QtWidgets.QMenu | None:
-        """A row's right-click menu: its scene tools first (Add Foot Markers on the Markers row), then Open Folder for
-        a row with a folder the artist fills, Restore Version... when it has local versions, and Load by Name when its
-        file type has it, and Open in Explorer last on every row. An item that can't run now is off, with the reason as its
-        tool tip. None for a key that is not a row."""
-        row = next((row for row in self.row_model.items if row.key == key), None)
-        if row is None:
-            return None
-        menu = QtWidgets.QMenu(self)
-        menu.setToolTipsVisible(True)
-        for tool in row.tools:
-            action = menu_action(menu, tool.label)
-            action.setEnabled(not tool.blocked)
-            action.setToolTip(tool.blocked or tool.hint)
-            action.triggered.connect(lambda checked=False, name=tool.name: self.tool_requested.emit(key, name))
-        if row.tools and (row.versions or row.loads_by_name or row.opens_folder or row.imports_images):
-            menu.addSeparator()
-        if row.imports_images:
-            action = menu_action(menu, "Import Textures...")
-            action.setEnabled(not row.save_blocked)
-            action.setToolTip(row.save_blocked or "Select the meshes that wear a material, then name it and pick its "
-                                                  "images. They are copied in and renamed "
-                                                  "<asset>_<look>_<material>_<kind>.")
-            action.triggered.connect(lambda checked=False: self.import_requested.emit(key))
-        if row.opens_folder:
-            action = menu_action(menu, "Open Folder")
-            action.setEnabled(not row.open_blocked)
-            action.setToolTip(row.open_blocked or "Make the folder if it is missing and show it. Copy the images in "
-                                                  "by hand.")
-            action.triggered.connect(lambda checked=False: self.open_requested.emit(key))
-        if row.versions:
-            action = menu_action(menu, "Restore Version...")
-            action.setToolTip("Copies a local version over the file. The file it replaces is kept as a new version.")
-            action.triggered.connect(lambda checked=False: self.restore_requested.emit(key))
-        if row.loads_by_name:
-            action = menu_action(menu, "Load by Name")
-            action.setEnabled(not row.load_blocked)
-            action.setToolTip(row.load_blocked or "Matches each file to the mesh with its name and gives the mesh the "
-                                                  "file's meshId. Save the model afterwards.")
-            action.triggered.connect(lambda checked=False: self.load_by_name_requested.emit(key))
-        if menu.actions():
-            menu.addSeparator()
-        action = menu_action(menu, "Open in Explorer")
-        action.setToolTip("Show the file in Explorer, selected. A file that is not saved yet opens the folder it goes in.")
-        action.triggered.connect(lambda checked=False: self.reveal_requested.emit(key))
-        return menu
-
-    def _on_context_menu(self, position: QtCore.QPoint) -> None:
-        index = self.indexAt(position)
-        if not index.isValid():
-            return
-        menu = self.row_menu(self.row_model.item(index.row()).key)
-        if menu is not None:
-            menu.exec(self.viewport().mapToGlobal(position))
-
-    def _fit_rows_later(self, *_args) -> None:
-        if not self._fit_pending:
-            self._fit_pending = True
-            QtCore.QTimer.singleShot(0, self.fit_rows)   # one fit for a burst of resizes
-
-    def fit_rows(self) -> None:
-        self._fit_pending = False
-        self.resizeRowsToContents()
-
-    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self._fit_rows_later()
-
-    def showEvent(self, event: QtGui.QShowEvent) -> None:
-        super().showEvent(event)
-        self._fit_rows_later()
-
-    def set_rows(self, rows: list) -> None:
-        self.row_model.set_items(rows)
-        self.buttons = {}
-        for number, row in enumerate(rows):
-            self._add_button(number, row, "save", SAVE, row.saves, row.save_blocked, self.save_requested)
-            self._add_button(number, row, "load", LOAD, row.loads, row.load_blocked, self.load_requested)
-        self.resizeRowsToContents()
-        if rows and not self._columns_sized:
-            self._columns_sized = True
-            for column in (FILE, NAME):
-                self.resizeColumnToContents(column)
-
-    def _add_button(self, number: int, row, name: str, column: int, has: bool, blocked: str,
-                    signal: QtCore.SignalInstance) -> None:
-        if not has:
-            return
-        button = QtWidgets.QPushButton()
-        button.setIcon(theme.sized_icon(name, ICON_SIZE))
-        button.setIconSize(QtCore.QSize(ICON_SIZE, ICON_SIZE))
-        button.setAccessibleName(name.capitalize())
-        button.setEnabled(not blocked)
-        button.setToolTip(blocked or ("Replaces the saved file. The old one is kept as a local version."
-                                      if name == "save" and row.exists else f"{name.capitalize()} the {row.label.lower()}"))
-        button.clicked.connect(lambda checked=False, key=row.key: signal.emit(key))
-        self.setIndexWidget(self.row_model.index(number, column), button)
-        self.buttons[(row.key, name)] = button
 
 
 MIXED_TEXT = "Mixed"

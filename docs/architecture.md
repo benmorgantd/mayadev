@@ -156,7 +156,8 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya_ui/filtercombo.py` | `FilterCombo`, the one searchable combo: type words in any order to filter, Tab takes the first match |
 | `maya_ui/addsearch.py` | `AddSearch`, the Rig Template Editor's Tab popup: a search field over the Add menu's entries, filtered with `bmaya.core.textfilter` |
 | `maya_ui/helpmenu.py` | `add_menu`, `add_action`, `add_help_menu` and the `mayadev_doc` and `rigmodules_doc` links: the menus and the Help menu every editor shares |
-| `maya_ui/assetwidgets.py` | `AssetPicker`, `OwnerCombo`, `FileStatusTable` and `MixedFieldForm`: the Asset Editor's reusable widgets, over plain lists and `FieldSpec`s |
+| `maya_ui/assetwidgets.py` | `AssetPicker`, `OwnerCombo` and `MixedFieldForm`: the Asset Editor's reusable widgets, over plain lists and `FieldSpec`s |
+| `maya_ui/filetiles.py` | `FileTilesView`, `TileFlow`, `FileTileWidget`, `SelectionBar` and `InfoPane`: the Asset Editor's Files tab as a wrapping grid of tiles, over `FileTile` |
 | `maya_ui/librarybrowser.py` | `LibraryBrowser`, the library browser's window over a `LibrarySession` (one `QTableView` as List or Details, search, filter menu, scope and apply, save, context menu), `EditMetaDialog`, and `show_window` (docked) |
 | `maya_ui/menus.py` | The Maya menus (`ToolMenu`, `build_menus`, `delete_plugin_menus`, `reload_menus`) and the Menu Editor |
 | `maya_ui/widgets.py` | `field_widget`, `show_value` and `read_value` (an editor chosen by a type hint), `DataclassForm`, `SignatureForm`, `ListModel` (a Qt item model over a list), `TagsEdit` (a line of comma-separated tags that completes the one being typed), `NoticeBar` (a one-line note with an icon that opens the whole text) and `scroll_page` (a page in a scroll area) |

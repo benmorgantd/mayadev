@@ -1,11 +1,13 @@
-"""The Asset Editor's tile layout of the Files tab: an info pane on top and, under it, a section for each file type with a tile
-for each owner of that type (every skeleton, rig and look the asset has). It is the alternative to the file table, over the same
-rows: the window shows one or the other. Qt only, no Maya.
+"""The Asset Editor's Files tab, as tiles: one tile for each owner of each file type (every skeleton, rig and look the asset
+has), in a grid that wraps to the width of the window. Qt only, no Maya.
 
 A tile is drawn like a node of the Rig Template Editor (graphview/items.py): the same flat body, border, slim stripe down the
 left edge (here the file type's colour, theme.FILE_TYPE_COLORS), blue ring when selected and red dot when the file has a problem.
-A bar along the bottom marks the owner the editor works on. The view holds no logic: it emits what was clicked and the window
-decides (a menu, make an owner current, load). The tiles and sections are assetfiles.FileTile and TileSection.
+A bar along the bottom marks the owner the editor works on. A narrow window gets two columns, a wide one more, and the tiles
+share the width evenly. The views hold no logic: they emit what was clicked and the window decides (a menu, make an owner
+current, load). The tiles come from assetfiles.FileTile.
+
+FileTilesView is the grid, SelectionBar names the selected tile and offers what can be done with it, and InfoPane lists its facts.
 """
 
 from __future__ import annotations
@@ -21,9 +23,12 @@ from bmaya.maya_ui.widgets import scroll_page
 
 STRIPE_WIDTH = 4
 RADIUS = 4
-INFO_MAX_HEIGHT = 190
 TILE_ICON = 16
+TILE_SPACING = 8
+WIDEST_TITLE = "Skin weights"   # the longest file type's name: a tile is at least as wide as this, in bold, and its icon and dot
+INFO_LINES = 7    # the info pane is this many lines tall, and scrolls
 HINT = "Select a tile to read about its file. Right-click a tile for what you can do with it."
+ACTION_TEXTS = (("save", "Save"), ("load", "Load"), ("build", "Build Rig"), ("make_current", "Make Current"))
 
 
 def age_text(modified: float | None, now: float | None = None) -> str:
@@ -43,9 +48,18 @@ def tile_problem(tile) -> bool:
     return bool(tile.row is not None and tile.row.problem)
 
 
+def tile_state(tile) -> str:
+    """"Problem", "Saved" or "Not saved": the one word that says how a tile's file stands."""
+    if tile_problem(tile):
+        return "Problem"
+    row = tile.row
+    return "Saved" if tile.exists or (row is not None and row.opens_folder and row.file_count is not None) else "Not saved"
+
+
 class FileTileWidget(QtWidgets.QWidget):
-    """One tile. Emits clicked(tile) on a press, activated(tile) on a double click and menu_requested(tile, global position)
-    on a right click."""
+    """One tile: the file type's icon and name, the owner, and when it was saved. Emits clicked(tile) on a press, activated(tile)
+    on a double click and menu_requested(tile, global position) on a right click. Its height follows the font, so a large
+    font or a high-DPI screen does not cut the text; its width is set by the grid."""
 
     clicked = QtCore.Signal(object)
     activated = QtCore.Signal(object)
@@ -55,7 +69,15 @@ class FileTileWidget(QtWidgets.QWidget):
         super().__init__(parent)
         self.tile = tile
         self.selected = False
-        self.setFixedSize(theme.TILE_WIDTH, theme.TILE_HEIGHT)
+        metrics = self.fontMetrics()
+        bold = QtGui.QFont(self.font())
+        bold.setBold(True)
+        title_width = QtGui.QFontMetrics(bold).horizontalAdvance(WIDEST_TITLE)
+        self.line = max(metrics.height() + 2, TILE_ICON + 2)
+        # Wide enough for the longest file type's title beside its icon and the problem dot, and tall enough for three lines of
+        # this font and the padding and bar under them.
+        self.cell = QtCore.QSize(max(theme.TILE_MIN_WIDTH, title_width + STRIPE_WIDTH + TILE_ICON + 50), 3 * self.line + 20)
+        self.setMinimumSize(self.cell)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tile.path or tile.label)
         self.setAccessibleName(f"{tile.label} {tile.owner or ''}".strip())
@@ -66,17 +88,20 @@ class FileTileWidget(QtWidgets.QWidget):
         self.update()
 
     def title(self) -> str:
-        return self.tile.owner or (self.tile.label if self.tile.owner_kind is None else "none")
+        return self.tile.label
 
     def lines(self) -> tuple[str, str]:
-        """The two small lines under the title: when it was saved (or what a several-file row says), and the versions."""
+        """The two small lines under the title. The owner and then when it was saved; a file type with no owner (poses, markers)
+        says when it was saved and then its versions. A several-file row says its summary, and a folder how many files."""
         tile = self.tile
         row = tile.row
-        first = row.summary if row is not None and row.summary else age_text(tile.modified)
-        second = f"{tile.versions} local version" + ("" if tile.versions == 1 else "s") if tile.versions else ""
-        if row is not None and row.opens_folder:
-            second = "No folder" if row.file_count is None else f"{row.file_count} file" + ("" if row.file_count == 1 else "s")
-        return first, second
+        saved = row.summary if row is not None and row.summary else age_text(tile.modified)
+        versions = f"{tile.versions} local version" + ("" if tile.versions == 1 else "s") if tile.versions else ""
+        if row is not None and row.opens_folder:   # a folder has files, not a save time or versions
+            saved, versions = "No folder" if row.file_count is None else f"{row.file_count} file" + ("" if row.file_count == 1 else "s"), ""
+        if tile.owner:
+            return tile.owner, saved + (f", {versions}" if versions and not saved.startswith("Not") else "")
+        return saved, versions
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
@@ -97,32 +122,33 @@ class FileTileWidget(QtWidgets.QWidget):
         painter.drawRoundedRect(QtCore.QRectF(1, 1, STRIPE_WIDTH, self.height() - 2), 2, 2)
         if tile.current and tile.owner_kind is not None:
             painter.setBrush(QtGui.QColor(theme.GRAPH_MIRROR))   # the bar a mirrored node carries: here, "the owner you work on"
-            painter.drawRect(QtCore.QRectF(STRIPE_WIDTH + 3, self.height() - 6, self.width() - STRIPE_WIDTH - 8, 3))
+            painter.drawRect(QtCore.QRectF(STRIPE_WIDTH + 3, self.height() - 7, self.width() - STRIPE_WIDTH - 8, 3))
         text = QtGui.QColor(theme.GRAPH_TEXT_MUTED if empty else theme.GRAPH_TEXT)
         muted = QtGui.QColor(theme.GRAPH_TEXT_MUTED)
         left = STRIPE_WIDTH + 10
+        top = 6
         icon = theme.icon(theme.FILE_TYPE_ICONS.get(tile.key, "dot")).pixmap(TILE_ICON, TILE_ICON)
-        painter.drawPixmap(left, 8, icon)
+        painter.drawPixmap(left, top + (self.line - TILE_ICON) // 2, icon)
         title_font = QtGui.QFont(self.font())
         title_font.setBold(True)
         painter.setFont(title_font)
         painter.setPen(text)
         title_width = self.width() - left - TILE_ICON - 14 - (16 if problem else 0)
-        painter.drawText(QtCore.QRectF(left + TILE_ICON + 5, 6, title_width, 20), QtCore.Qt.AlignmentFlag.AlignVCenter,
+        painter.drawText(QtCore.QRectF(left + TILE_ICON + 5, top, title_width, self.line), QtCore.Qt.AlignmentFlag.AlignVCenter,
                          painter.fontMetrics().elidedText(self.title(), QtCore.Qt.TextElideMode.ElideRight, int(title_width)))
         painter.setFont(self.font())
-        painter.setPen(muted)
-        first, second = self.lines()
         width = self.width() - left - 8
+        first, second = self.lines()
         for number, line in enumerate((first, second)):
-            painter.drawText(QtCore.QRectF(left, 30 + 16 * number, width, 16), QtCore.Qt.AlignmentFlag.AlignVCenter,
+            painter.setPen(text if number == 0 and tile.owner else muted)   # the owner reads as text, the rest is quiet
+            painter.drawText(QtCore.QRectF(left, top + self.line * (number + 1), width, self.line), QtCore.Qt.AlignmentFlag.AlignVCenter,
                              painter.fontMetrics().elidedText(line, QtCore.Qt.TextElideMode.ElideRight, int(width)))
         if problem:
             painter.setBrush(QtGui.QColor(theme.GRAPH_ERROR))
             painter.setPen(QtCore.Qt.PenStyle.NoPen)
-            painter.drawEllipse(QtCore.QPointF(self.width() - 14, 15), 6, 6)
+            painter.drawEllipse(QtCore.QPointF(self.width() - 14, top + self.line / 2), 6, 6)
             painter.setPen(QtGui.QColor(theme.Palette.accent_text))
-            painter.drawText(QtCore.QRectF(self.width() - 20, 6, 12, 18), QtCore.Qt.AlignmentFlag.AlignCenter, "!")
+            painter.drawText(QtCore.QRectF(self.width() - 20, top, 12, self.line), QtCore.Qt.AlignmentFlag.AlignCenter, "!")
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
@@ -137,98 +163,120 @@ class FileTileWidget(QtWidgets.QWidget):
 
 
 class TileFlow(QtWidgets.QWidget):
-    """Tiles in rows that wrap to the width, left to right. It places them itself and sets its own height to the rows it needs
-    (no height-for-width, which a scroll area does not honour), so a narrow dock gets more rows and a wide one fewer."""
+    """Tiles in a grid that wraps to the width, left to right. It places them itself and sets its own height to the rows it
+    needs (no height-for-width, which a scroll area does not honour). The columns are as many as fit at the tiles' least width,
+    and the tiles share the width evenly, so a narrow dock gets two columns and a wide one more."""
 
-    def __init__(self, spacing: int = 8, parent: QtWidgets.QWidget | None = None) -> None:
+    def __init__(self, spacing: int = TILE_SPACING, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.spacing = spacing
-        self.tiles: list[QtWidgets.QWidget] = []
+        self.tiles: list[FileTileWidget] = []
         self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(theme.TILE_HEIGHT)
 
-    def add_tile(self, tile: QtWidgets.QWidget) -> None:
-        tile.setParent(self)
-        self.tiles.append(tile)
-        tile.show()
+    def set_tiles(self, tiles: list[FileTileWidget]) -> None:
+        for old in self.tiles:
+            old.setParent(None)
+            old.deleteLater()
+        self.tiles = list(tiles)
+        for tile in self.tiles:
+            tile.setParent(self)
+            tile.show()
         self.place()
 
     def columns(self) -> int:
-        return max(1, (self.width() + self.spacing) // (theme.TILE_WIDTH + self.spacing))
+        """How many tiles fit across at their least width. One when there are no tiles to measure."""
+        if not self.tiles:
+            return 1
+        return max(1, (self.width() + self.spacing) // (self.tiles[0].cell.width() + self.spacing))
 
     def place(self) -> None:
+        if not self.tiles:
+            self.setFixedHeight(0)
+            return
         columns = self.columns()
+        height = self.tiles[0].cell.height()
+        width = (self.width() - (columns - 1) * self.spacing) // columns
         for number, tile in enumerate(self.tiles):
             row, column = divmod(number, columns)
-            tile.move(column * (theme.TILE_WIDTH + self.spacing), row * (theme.TILE_HEIGHT + self.spacing))
-        rows = max(1, -(-len(self.tiles) // columns))
-        self.setFixedHeight(rows * theme.TILE_HEIGHT + (rows - 1) * self.spacing)
+            tile.setGeometry(column * (width + self.spacing), row * (height + self.spacing), width, height)
+        rows = -(-len(self.tiles) // columns)
+        self.setFixedHeight(rows * height + (rows - 1) * self.spacing)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         self.place()
 
 
-class SectionHeader(QtWidgets.QWidget):
-    """A file type's title: its icon, its name, how many tiles it has, and a thin line in its colour."""
+class SelectionBar(QtWidgets.QWidget):
+    """One line under the tiles: the selected tile's name, how its file stands, and the buttons that act on it (Save, Load,
+    Build Rig, Make Current). The window says which buttons the tile has and whether each can run now. action_requested emits the
+    button's name ("save", "load", "build", "make_current")."""
 
-    def __init__(self, section, parent: QtWidgets.QWidget | None = None) -> None:
+    action_requested = QtCore.Signal(str)
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
-        self.section = section
-        self.setFixedHeight(26)
-        self.color = QtGui.QColor(theme.FILE_TYPE_COLORS.get(section.key, theme.GRAPH_MAP_NODE))
+        self.color = QtGui.QColor(theme.GRAPH_NODE_BORDER)
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(STRIPE_WIDTH + 8, 2, 0, 2)
+        self.title = QtWidgets.QLabel()
+        self.title.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)   # a long name never widens the window
+        font = QtGui.QFont(self.title.font())
+        font.setBold(True)
+        self.title.setFont(font)
+        self.pill = QtWidgets.QLabel()
+        layout.addWidget(self.title, 1)
+        layout.addWidget(self.pill)
+        self.buttons: dict[str, QtWidgets.QPushButton] = {}
+        for name, text in ACTION_TEXTS:
+            button = QtWidgets.QPushButton(text)
+            button.clicked.connect(lambda checked=False, name=name: self.action_requested.emit(name))
+            layout.addWidget(button)
+            self.buttons[name] = button
+        self.show_tile(None, {})
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        icon = theme.icon(theme.FILE_TYPE_ICONS.get(self.section.key, "dot")).pixmap(TILE_ICON, TILE_ICON)
-        painter.drawPixmap(2, 3, icon)
-        font = QtGui.QFont(self.font())
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(QtGui.QColor(theme.GRAPH_TEXT))
-        title = self.section.label
-        painter.drawText(QtCore.QPointF(2 + TILE_ICON + 6, 16), title)
-        width = painter.fontMetrics().horizontalAdvance(title)
-        painter.setFont(self.font())
-        painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))
-        painter.drawText(QtCore.QPointF(2 + TILE_ICON + 12 + width, 16), str(len(self.section.tiles)))
-        line = QtGui.QColor(self.color)
-        line.setAlpha(150)
-        painter.setPen(QtGui.QPen(line, 2))
-        painter.drawLine(0, self.height() - 2, self.width(), self.height() - 2)
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(self.color)
+        painter.drawRoundedRect(QtCore.QRectF(0, 0, STRIPE_WIDTH, self.height()), 2, 2)
+
+    def show_tile(self, tile, actions: dict[str, tuple[bool, str]]) -> None:
+        """Names the tile (None: nothing selected). `actions` maps a button's name to (enabled, tool tip). A button not in it is hidden."""
+        self.color = QtGui.QColor(theme.FILE_TYPE_COLORS.get(tile.key, theme.GRAPH_MAP_NODE) if tile is not None else theme.GRAPH_NODE_BORDER)
+        self.title.setText("Select a tile" if tile is None else (f"{tile.label}: {tile.owner}" if tile.owner else tile.label))
+        theme.set_flag(self.title, "muted", tile is None)
+        state = tile_state(tile) if tile is not None else ""
+        self.pill.setText(state)
+        self.pill.setVisible(bool(state))
+        theme.set_flag(self.pill, "error", state == "Problem")
+        theme.set_flag(self.pill, "warning", state == "Not saved")
+        for name, button in self.buttons.items():
+            shown = name in actions
+            button.setVisible(shown)
+            if shown:
+                enabled, tip = actions[name]
+                button.setEnabled(enabled)
+                button.setToolTip(tip)
+        self.update()
 
 
 class InfoPane(QtWidgets.QScrollArea):
-    """What the table's columns say about the selected tile, laid out to read: the type and owner as a title, a status pill,
-    then the facts in two columns and the long text below. It scrolls, and never takes more than INFO_MAX_HEIGHT."""
+    """What the selected tile's file says, laid out to read: the facts in two columns and the long text below. It is a few lines
+    tall and scrolls, so a long text cannot push the tiles away."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWidgetResizable(True)
-        self.setMaximumHeight(INFO_MAX_HEIGHT)
-        self.setMinimumHeight(175)
+        self.setFixedHeight(INFO_LINES * self.fontMetrics().lineSpacing() + 12)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        self.color = QtGui.QColor(theme.GRAPH_NODE_BORDER)
         self.body = QtWidgets.QWidget()
         self.body.setObjectName("transparentScrollContents")
         self.viewport().setObjectName("transparentScrollViewport")
         self.setObjectName("transparentScroll")
         layout = QtWidgets.QVBoxLayout(self.body)
-        layout.setContentsMargins(STRIPE_WIDTH + 10, 6, 8, 6)
-        head = QtWidgets.QHBoxLayout()
-        self.title = QtWidgets.QLabel()
-        title_font = QtGui.QFont(self.title.font())
-        title_font.setBold(True)
-        if title_font.pointSizeF() > 0:   # a font sized in pixels has no point size: adding to its -1 would make the title 1 pt
-            title_font.setPointSizeF(title_font.pointSizeF() + 2)
-        self.title.setFont(title_font)
-        self.pill = QtWidgets.QLabel()
-        head.addWidget(self.title)
-        head.addWidget(self.pill)
-        head.addStretch(1)
-        layout.addLayout(head)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.hint = QtWidgets.QLabel(HINT)
         self.hint.setProperty("muted", True)
         self.hint.setWordWrap(True)
@@ -248,19 +296,8 @@ class InfoPane(QtWidgets.QScrollArea):
         self.values: dict[str, QtWidgets.QLabel] = {}
         self.show_tile(None)
 
-    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        super().paintEvent(event)
-        painter = QtGui.QPainter(self.viewport())
-        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setPen(QtGui.QPen(QtGui.QColor(theme.GRAPH_NODE_BORDER), 1))
-        painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(QtCore.QRectF(0.5, 0.5, self.viewport().width() - 1, self.viewport().height() - 1), RADIUS, RADIUS)
-        painter.setPen(QtCore.Qt.PenStyle.NoPen)
-        painter.setBrush(self.color)
-        painter.drawRoundedRect(QtCore.QRectF(0, 0, STRIPE_WIDTH, self.viewport().height()), 2, 2)
-
     def facts_of(self, tile) -> list[tuple[str, str]]:
-        """(name, text) of what the pane says of a tile. The same facts as the table's columns, and what its buttons would say."""
+        """(name, text) of what the pane says of a tile: what its file is, when it was saved, and what Save and Load would say."""
         row = tile.row
         modified = datetime.datetime.fromtimestamp(tile.modified).strftime("%Y-%m-%d %H:%M") if tile.modified else "Not saved yet"
         facts = [("Type", tile.label), ("Owner", (tile.owner or "none") + (" (the one you work on)" if tile.current and tile.owner_kind else "")),
@@ -293,21 +330,9 @@ class InfoPane(QtWidgets.QScrollArea):
         self.facts.setVisible(tile is not None)
         self.hint.setVisible(tile is None)
         if tile is None:
-            self.title.setText("Files")
-            self.pill.setVisible(False)
             self.more.setText("")
             self.more.setVisible(False)
-            self.color = QtGui.QColor(theme.GRAPH_NODE_BORDER)
-            self.viewport().update()
             return
-        self.color = QtGui.QColor(theme.FILE_TYPE_COLORS.get(tile.key, theme.GRAPH_MAP_NODE))
-        self.title.setText(f"{tile.label}: {tile.owner}" if tile.owner else tile.label)
-        problem = tile_problem(tile)
-        text = "Problem" if problem else ("Saved" if tile.exists or (tile.row is not None and tile.row.opens_folder and tile.row.file_count is not None) else "Not saved")
-        self.pill.setText(text)
-        self.pill.setVisible(True)
-        theme.set_flag(self.pill, "error", problem)
-        theme.set_flag(self.pill, "warning", text == "Not saved")
         for number, (name, value) in enumerate(self.facts_of(tile)):
             key = QtWidgets.QLabel(name)
             key.setProperty("muted", True)
@@ -323,13 +348,12 @@ class InfoPane(QtWidgets.QScrollArea):
         more = tile.row.more if tile.row is not None else ""
         self.more.setText(more)
         self.more.setVisible(bool(more))
-        self.viewport().update()
 
 
 class FileTilesView(QtWidgets.QWidget):
-    """The info pane over the scrolling sections of tiles. set_sections shows assetfiles.TileSection; the selected tile (by file
-    type and owner) stays selected across a refill when it is still there. tile_selected(tile), tile_activated(tile) and
-    tile_menu_requested(tile, global position) say what the user did."""
+    """The scrolling grid of tiles. set_sections shows assetfiles.TileSection, in order, as one grid; the selected tile (by file
+    type and owner) stays selected across a refill when it is still there. tile_selected(tile or None) says the selection
+    changed or was refilled; tile_activated(tile) and tile_menu_requested(tile, global position) say what else the user did."""
 
     tile_selected = QtCore.Signal(object)
     tile_activated = QtCore.Signal(object)
@@ -339,46 +363,34 @@ class FileTilesView(QtWidgets.QWidget):
         super().__init__(parent)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.info = InfoPane()
-        layout.addWidget(self.info)
-        self.sections = QtWidgets.QWidget()
-        self.sections_layout = QtWidgets.QVBoxLayout(self.sections)
-        self.sections_layout.setContentsMargins(0, 0, 0, 0)
-        self.sections_layout.setSpacing(4)
-        layout.addWidget(scroll_page(self.sections), 1)
+        self.flow = TileFlow()
+        layout.addWidget(scroll_page(self.flow), 1)
         self.tiles: dict[tuple[str, str | None], FileTileWidget] = {}
         self.selected: tuple[str, str | None] | None = None
-        self.tile_selected.connect(self.info.show_tile)
 
     def set_sections(self, sections: list) -> None:
-        """Replaces the sections. The selected tile is kept (and its pane refreshed) when it is still there."""
-        while self.sections_layout.count():
-            item = self.sections_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        """Replaces the tiles. The selected tile is kept (and announced again, for it may have changed) when it is still there."""
         self.tiles = {}
+        widgets = []
         for section in sections:
-            self.sections_layout.addWidget(SectionHeader(section))
-            flow = TileFlow()
             for tile in section.tiles:
                 widget = FileTileWidget(tile)
                 widget.clicked.connect(self.select)
                 widget.activated.connect(self.tile_activated)
                 widget.menu_requested.connect(self.tile_menu_requested)
-                flow.add_tile(widget)
+                widgets.append(widget)
                 self.tiles[(tile.key, tile.owner)] = widget
-            self.sections_layout.addWidget(flow)
-        self.sections_layout.addStretch(1)
+        self.flow.set_tiles(widgets)
         if self.selected in self.tiles:
             widget = self.tiles[self.selected]
             widget.set_selected(True)
-            self.info.show_tile(widget.tile)
+            self.tile_selected.emit(widget.tile)
         else:
             self.selected = None
-            self.info.show_tile(None)
+            self.tile_selected.emit(None)
 
     def select(self, tile) -> None:
-        """Selects a tile and shows it in the info pane."""
+        """Selects a tile."""
         if self.selected in self.tiles:
             self.tiles[self.selected].set_selected(False)
         self.selected = (tile.key, tile.owner)

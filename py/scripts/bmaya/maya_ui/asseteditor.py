@@ -25,18 +25,20 @@ import bmaya.maya_ui.publishedload
 import bmaya.maya_ui.rigtemplateeditor
 from bmaya.core.fieldset import FieldState
 from bmaya.maya_ui import host, theme
-from bmaya.maya_ui.assetwidgets import ICON_SIZE, AssetPicker, FileStatusTable, MixedFieldForm, OwnerCombo
-from bmaya.maya_ui.widgets import FlowBox, IssueIndicators, ListModel, menu_action, scroll_page
+from bmaya.maya_ui.assetwidgets import ICON_SIZE, AssetPicker, MixedFieldForm, OwnerCombo
+from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox, IssueIndicators, ListModel, NoticeBar, menu_action, scroll_page
 
 OBJECT_NAME = "bmayaAssetEditor"
 SETTINGS_ORGANIZATION = "bmaya"
 SETTINGS_APPLICATION = "AssetEditor"
-FILES_LAYOUT_SETTING = "filesLayout"
+DETAILS_SETTING = "files/detailsOpen"   # whether the Files tab's Details section is open, kept between sessions
+LOOK_SETTING = "files/lookStatusOpen"
 FILES_TAB = "Files"
 MARKUP_TAB = "Markup"
 SHAPES_TAB = "Shapes"
 NAMING_TAB = "Naming"
 GUIDES_TAB = "Guides"
+PUBLISHING_TAB = "Publishing"
 CONTROL_COLUMNS = ("Control", "Module", "Side", "Usage", "Mirror")
 LOOK_COLUMNS = ("Mesh", "Result", "Why")
 
@@ -46,7 +48,7 @@ class AssetEditor(QtWidgets.QWidget):
 
     def __init__(self, session: bmaya.maya.asseteditor.AssetEditorSession,
                  parent: QtWidgets.QWidget | None = None, settings: QtCore.QSettings | None = None) -> None:
-        """`settings` keeps the Files tab's table or tiles choice. A window with none (a test) does not keep it."""
+        """`settings` keeps which sections of the Files tab are open. A window with none (a test) does not keep them."""
         super().__init__(parent)
         self.settings = settings
         self.setWindowTitle("Asset Editor")
@@ -86,6 +88,9 @@ class AssetEditor(QtWidgets.QWidget):
         self.tabs.addTab(self.naming_tab, NAMING_TAB)
         self.guides_tab = bmaya.maya_ui.guidespanel.GuidesPanel(self.session.guides, self.run, self.status_label_text)
         self.tabs.addTab(self.guides_tab, GUIDES_TAB)
+        self.published_loader = bmaya.maya_ui.publishedload.PublishedLoader(self.session.published)
+        self.published_loader.loaded.connect(lambda rig_root: self.status_label.setText(f"Built {rig_root}"))
+        self.tabs.addTab(scroll_page(self._build_publishing_tab()), PUBLISHING_TAB)   # far right: published rigs are loaded, not edited
         self.tabs.currentChanged.connect(lambda index: self._sync_active())
         layout.addWidget(self.tabs, 1)
         self.status_label = QtWidgets.QLabel()
@@ -100,8 +105,6 @@ class AssetEditor(QtWidgets.QWidget):
         self.reload_markup()
         self.reload_shapes()
         self.reload_naming()
-        if settings is not None:
-            self.set_files_layout(str(settings.value(FILES_LAYOUT_SETTING, "table")))
         host.delete_at_maya_exit(self, self.session.close)   # before Maya tears its Qt windows down (see host.delete_at_maya_exit)
 
     # ---- building --------------------------------------------------------------------------
@@ -131,6 +134,22 @@ class AssetEditor(QtWidgets.QWidget):
             self.new_actions[key] = action
         self.new_button.setMenu(self.new_menu)
         top.addWidget(self.new_button)
+        self.publish_button = QtWidgets.QToolButton()
+        self.publish_button.setText("Publish")
+        self.publish_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.publish_menu = QtWidgets.QMenu(self.publish_button)
+        self.publish_actions: dict[str, QtGui.QAction] = {}
+        for key, text, command, tip in (
+                ("rig", "Rig", self._publish_rig, "Publish the chosen rig. A skeleton that breaks the last publish asks first."),
+                ("look", "Look", self._publish_look, "Publish the chosen look from the rig in the scene. A mesh that was folded, "
+                                                     "bound rigid or is stale blocks it.")):
+            action = menu_action(self.publish_menu, text)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda checked=False, command=command, key=key: self.run(command, f"asset_editor.publish_{key}"))
+            self.publish_actions[key] = action
+        self.publish_menu.setToolTipsVisible(True)
+        self.publish_button.setMenu(self.publish_menu)
+        top.addWidget(self.publish_button)
         self.refresh_button = QtWidgets.QPushButton("Refresh")
         self.refresh_button.setToolTip("Read the asset list, the files and the scene again")
         self.refresh_button.clicked.connect(lambda: self.run(self.session.refresh, "asset_editor.refresh"))
@@ -157,100 +176,34 @@ class AssetEditor(QtWidgets.QWidget):
         return header
 
     def _build_files_tab(self) -> QtWidgets.QWidget:
-        # The file table on top and everything else below, in a scroll area, with a handle between them: a long warning
-        # or a small window can't squeeze the table to nothing, and the table and the rest both scroll.
+        # The tiles take the tab and wrap to its width. Under them: a line for the selected tile and its buttons, then two sections
+        # that fold (and stay open or folded between sessions): the tile's details, and what the last look did to each mesh.
         tab = QtWidgets.QWidget()
-        tab_layout = QtWidgets.QVBoxLayout(tab)
-        self.files_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
-        self.files_splitter.setChildrenCollapsible(False)
-        tab_layout.addWidget(self.files_splitter)
-        self.files_table = FileStatusTable()
-        self.files_table.save_requested.connect(
-            lambda key: self.run(lambda: self._save(key), f"asset_editor.save.{key}"))
-        self.files_table.load_requested.connect(
-            lambda key: self.run(lambda: self.session.files.load(key), f"asset_editor.load.{key}"))
-        self.files_table.import_requested.connect(
-            lambda key: self.run(lambda: self._import(key), f"asset_editor.import.{key}"))
-        self.files_table.open_requested.connect(
-            lambda key: self.run(lambda: self.session.files.open_folder(key), f"asset_editor.open_folder.{key}"))
-        self.files_table.reveal_requested.connect(
-            lambda key: self.run(lambda: self.session.files.reveal(key), f"asset_editor.reveal.{key}"))
-        self.files_table.restore_requested.connect(
-            lambda key: self.run(lambda: self._restore(key), f"asset_editor.restore.{key}"))
-        self.files_table.load_by_name_requested.connect(
-            lambda key: self.run(lambda: self.session.files.load_by_name(key), f"asset_editor.load_by_name.{key}"))
-        self.files_table.tool_requested.connect(
-            lambda key, name: self.run(lambda: self.session.files.run_tool(key, name), f"asset_editor.file_tool.{key}"))
-        # The files are shown as the table or as tiles (filetiles.py): a stack, with the switch above it.
+        layout = QtWidgets.QVBoxLayout(tab)
+        self.files_notice = NoticeBar("Files", "info")   # the files model's message, one line and the rest on a click
+        layout.addWidget(self.files_notice)
         self.tiles_view = bmaya.maya_ui.filetiles.FileTilesView()
+        self.tiles_view.tile_selected.connect(self.show_selection)
         self.tiles_view.tile_menu_requested.connect(self._tile_menu)
         self.tiles_view.tile_activated.connect(self._tile_activated)
-        self.files_stack = QtWidgets.QStackedWidget()
-        self.files_stack.addWidget(self.files_table)
-        self.files_stack.addWidget(self.tiles_view)
-        files_page = QtWidgets.QWidget()
-        files_layout = QtWidgets.QVBoxLayout(files_page)
-        files_layout.setContentsMargins(0, 0, 0, 0)
-        switch = QtWidgets.QHBoxLayout()
-        switch.addStretch(1)
-        self.files_layout_buttons: dict[str, QtWidgets.QPushButton] = {}
-        group = QtWidgets.QButtonGroup(files_page)
-        group.setExclusive(True)
-        for index, (key, text, tip) in enumerate((("table", "Table", "The files as a table, a row for the owner you work on"),
-                                                  ("tiles", "Tiles", "The files as tiles, one for every owner of each file type"))):
-            button = QtWidgets.QPushButton(text)
-            button.setCheckable(True)
-            button.setToolTip(tip)
-            button.setChecked(index == 0)
-            button.clicked.connect(lambda checked=False, key=key: self.set_files_layout(key))
-            group.addButton(button)
-            switch.addWidget(button)
-            self.files_layout_buttons[key] = button
-        files_layout.addLayout(switch)
-        files_layout.addWidget(self.files_stack, 1)
-        self.files_splitter.addWidget(files_page)
-        lower = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(lower)
-        layout.setContentsMargins(0, 0, 0, 0)
-        scroll = scroll_page(lower)   # paints transparent (theme.py), so the area keeps the window's colour like the other tabs
-        self.files_splitter.addWidget(scroll)
-        self.files_splitter.setStretchFactor(0, 2)
-        self.files_splitter.setStretchFactor(1, 1)
-        self._files_splitter_placed = False
-        self.files_message = QtWidgets.QLabel()
-        self.files_message.setWordWrap(True)
-        layout.addWidget(self.files_message)
+        layout.addWidget(self.tiles_view, 1)
+        self.selected_tile = None
+        self.selection_bar = bmaya.maya_ui.filetiles.SelectionBar()
+        self.selection_bar.action_requested.connect(self._selection_action)
+        layout.addWidget(self.selection_bar)
+        self.details_section = CollapsibleSection("Details", expanded=False)
+        self.details = bmaya.maya_ui.filetiles.InfoPane()
+        self.details_section.content_layout.addWidget(self.details)
+        self.details_section.remember(self.settings, DETAILS_SETTING)
+        layout.addWidget(self.details_section)
         layout.addWidget(self._build_look_status())
-        row = QtWidgets.QHBoxLayout()
-        self.build_button = QtWidgets.QPushButton("Build Rig")
-        self.build_button.setToolTip("Build the chosen rig in the scene, wearing the chosen look")
-        self.build_button.clicked.connect(lambda: self.run(self.session.files.build_rig, "asset_editor.build_rig"))
-        row.addWidget(self.build_button)
-        row.addStretch(1)
-        self.publish_rig_button = QtWidgets.QPushButton("Publish Rig")
-        self.publish_rig_button.setToolTip("Publish the chosen rig. A skeleton that breaks the last publish asks first.")
-        self.publish_rig_button.clicked.connect(lambda: self.run(self._publish_rig, "asset_editor.publish_rig"))
-        self.publish_look_button = QtWidgets.QPushButton("Publish Look")
-        self.publish_look_button.setToolTip("Publish the chosen look from the rig in the scene. A mesh that was folded, "
-                                            "bound rigid or is stale blocks it.")
-        self.publish_look_button.clicked.connect(lambda: self.run(self._publish_look, "asset_editor.publish_look"))
-        row.addWidget(self.publish_rig_button)
-        row.addWidget(self.publish_look_button)
-        layout.addLayout(row)
-        published = QtWidgets.QGroupBox("Load a published rig")
-        published_layout = QtWidgets.QVBoxLayout(published)
-        self.published_loader = bmaya.maya_ui.publishedload.PublishedLoader(self.session.published)
-        self.published_loader.loaded.connect(lambda rig_root: self.status_label.setText(f"Built {rig_root}"))
-        published_layout.addWidget(self.published_loader)
-        layout.addWidget(published)
-        layout.addStretch(1)
         return tab
 
-    def _build_look_status(self) -> QtWidgets.QGroupBox:
+    def _build_look_status(self) -> CollapsibleSection:
         """What the last look did with each mesh (RigModules D70): loaded as saved, folded into a parent joint, or bound
-        rigid. A rigid mesh exports skinned to the root, so the table is how that shows."""
-        box = QtWidgets.QGroupBox("Look status")
-        layout = QtWidgets.QVBoxLayout(box)
+        rigid. A rigid mesh exports skinned to the root, so the table is how that shows. Hidden until a look was applied."""
+        section = CollapsibleSection("Look status", expanded=False)
+        layout = section.content_layout
         self.look_summary = QtWidgets.QLabel()
         self.look_summary.setWordWrap(True)
         layout.addWidget(self.look_summary)
@@ -269,9 +222,18 @@ class AssetEditor(QtWidgets.QWidget):
                                       "skeleton hash and structure, and the meshes read as loaded")
         self.resave_button.clicked.connect(lambda: self.run(lambda: self._save("weights"), "asset_editor.save.weights"))
         layout.addWidget(self.resave_button)
-        box.setVisible(False)
-        self.look_box = box
-        return box
+        section.remember(self.settings, LOOK_SETTING)
+        section.setVisible(False)
+        self.look_box = section
+        return section
+
+    def _build_publishing_tab(self) -> QtWidgets.QWidget:
+        """Loading a published rig. Publishing itself is the header's Publish menu."""
+        tab = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(tab)
+        layout.addWidget(self.published_loader)
+        layout.addStretch(1)
+        return tab
 
     def _build_markup_tab(self) -> QtWidgets.QWidget:
         """The selected joints' markup, edited across all of them, and the selected controls' markup, shown."""
@@ -437,22 +399,11 @@ class AssetEditor(QtWidgets.QWidget):
         layout.addStretch(1)
         return tab
 
-    # ---- the Files tab's layout ------------------------------------------------------------
-
-    def set_files_layout(self, key: str) -> None:
-        """Shows the files as the "table" or as "tiles". Only the Files tab changes: the other tabs stay as they are. The choice
-        is kept in the settings when the window has them."""
-        key = key if key in self.files_layout_buttons else "table"
-        self.files_layout_buttons[key].setChecked(True)
-        self.files_stack.setCurrentIndex(1 if key == "tiles" else 0)
-        if self.settings is not None:
-            self.settings.setValue(FILES_LAYOUT_SETTING, key)
-        self.reload_tiles()
+    # ---- the Files tab's tiles -------------------------------------------------------------
 
     def reload_tiles(self) -> None:
-        """Fills the tiles from the files model, when they are showing."""
-        if self.files_stack.currentIndex() == 1:
-            self.tiles_view.set_sections(self.session.files.tile_sections())
+        """Fills the tiles from the files model. The view then says which tile is selected, and show_selection follows."""
+        self.tiles_view.set_sections(self.session.files.tile_sections())
 
     def _owner_setters(self) -> dict[str, Callable[[str | None], None]]:
         context = self.session.context
@@ -461,26 +412,106 @@ class AssetEditor(QtWidgets.QWidget):
     def _make_current(self, tile) -> None:
         self._owner_setters()[tile.owner_kind](tile.owner)
 
+    def can_build(self) -> str:
+        """Why Build Rig can't run now, or an empty string when it can."""
+        if not self.session.files.rows:
+            return "There is nothing to build: pick an asset."
+        return "" if self.session.context.rig is not None else "Pick a rig first."
+
+    def tile_actions(self, tile) -> dict[str, tuple[bool, str]]:
+        """The buttons of the selection bar for a tile, as name -> (enabled, tool tip): Save and Load of the owner you work on when
+        its file type has them, Build Rig on the rig scene, and Make Current on any other owner (its buttons need the scene to be
+        about it)."""
+        row = tile.row
+        if not tile.current:
+            return {"make_current": (tile.owner is not None,
+                                     f"Work on {tile.owner}: the files, build and publish commands then use it")}
+        actions: dict[str, tuple[bool, str]] = {}
+        if row is None:
+            return actions
+        if row.saves:
+            actions["save"] = (not row.save_blocked, row.save_blocked or (
+                "Replaces the saved file. The old one is kept as a local version." if row.exists else f"Save the {row.label.lower()}"))
+        if row.loads:
+            actions["load"] = (not row.load_blocked, row.load_blocked or f"Load the {row.label.lower()}")
+        if tile.key == "rig":
+            blocked = self.can_build()
+            actions["build"] = (not blocked, blocked or "Build the chosen rig in the scene, wearing the chosen look")
+        return actions
+
+    def show_selection(self, tile) -> None:
+        """Shows the selected tile (None: nothing) on the selection bar and in the details."""
+        self.selected_tile = tile
+        self.selection_bar.show_tile(tile, self.tile_actions(tile) if tile is not None else {})
+        self.details.show_tile(tile)
+
+    def _selection_action(self, name: str) -> None:
+        tile = self.selected_tile
+        if tile is None:
+            return
+        files, key = self.session.files, tile.key
+        if name == "save":
+            self.run(lambda: self._save(key), f"asset_editor.save.{key}")
+        elif name == "load":
+            self.run(lambda: files.load(key), f"asset_editor.load.{key}")
+        elif name == "build":
+            self.run(files.build_rig, "asset_editor.build_rig")
+        elif name == "make_current":
+            self.run(lambda: self._make_current(tile), f"asset_editor.tile_make_current.{key}")
+
     def _tile_menu(self, tile, position: QtCore.QPoint) -> None:
         menu = self.tile_menu_for(tile)
         if menu is not None:
             menu.exec(position)
 
-    def tile_menu_for(self, tile) -> QtWidgets.QMenu | None:
-        """A tile's right-click menu. The owner you work on has its row's menu (the table's). Any other owner's tile can be made
-        the one you work on, or shown in Explorer: its buttons need the scene to be about it."""
-        if tile.current:
-            menu = self.files_table.row_menu(tile.key)
+    def tile_menu_for(self, tile) -> QtWidgets.QMenu:
+        """A tile's right-click menu. The owner you work on has everything its file type does: its scene tools, Save and Load
+        (and Build Rig on the rig scene), then what the file offers (Restore Version, Load by Name, Open Folder, Import
+        Textures), and Open in Explorer last. Any other owner's tile can be made the one you work on, or shown in Explorer."""
+        menu = QtWidgets.QMenu(self.tiles_view)
+        menu.setToolTipsVisible(True)
+        files, key = self.session.files, tile.key
+        if tile.current and tile.row is not None:
+            row = tile.row
+            groups = [[(tool.label, tool.hint, tool.blocked, lambda name=tool.name: files.run_tool(key, name), f"asset_editor.file_tool.{key}")
+                       for tool in row.tools]]
+            actions = self.tile_actions(tile)   # name -> (enabled, tip); a disabled one's tip is the reason
+            groups.append([(text, actions[name][1], "" if actions[name][0] else actions[name][1], command, usage)
+                           for name, text, command, usage in (
+                ("save", "Save", lambda: self._save(key), f"asset_editor.save.{key}"),
+                ("load", "Load", lambda: files.load(key), f"asset_editor.load.{key}"),
+                ("build", "Build Rig", files.build_rig, "asset_editor.build_rig")) if name in actions])
+            more = []
+            if row.imports_images:
+                more.append(("Import Textures...", "Select the meshes that wear a material, then name it and pick its images. They are "
+                             "copied in and renamed <asset>_<look>_<material>_<kind>.", row.save_blocked,
+                             lambda: self._import(key), f"asset_editor.import.{key}"))
+            if row.opens_folder:
+                more.append(("Open Folder", "Make the folder if it is missing and show it. Copy the images in by hand.",
+                             row.open_blocked, lambda: files.open_folder(key), f"asset_editor.open_folder.{key}"))
+            if row.versions:
+                more.append(("Restore Version...", "Copies a local version over the file. The file it replaces is kept as a new version.",
+                             "", lambda: self._restore(key), f"asset_editor.restore.{key}"))
+            if row.loads_by_name:
+                more.append(("Load by Name", "Matches each file to the mesh with its name and gives the mesh the file's meshId. "
+                             "Save the model afterwards.", row.load_blocked, lambda: files.load_by_name(key), f"asset_editor.load_by_name.{key}"))
+            groups.append(more)
+            groups.append([("Open in Explorer", "Show the file in Explorer, selected. A file that is not saved yet opens the folder "
+                            "it goes in.", "", lambda: files.reveal(key), f"asset_editor.reveal.{key}")])
         else:
-            menu = QtWidgets.QMenu(self.tiles_view)
-            make = menu_action(menu, f"Make {tile.owner_kind.capitalize()} Current")
-            make.setEnabled(tile.owner is not None)
-            make.setToolTip(f"Work on {tile.owner}: the files, build and publish buttons then use it")
-            make.triggered.connect(lambda checked=False: self.run(lambda: self._make_current(tile), f"asset_editor.tile_make_current.{tile.key}"))
-            menu.addSeparator()
-            reveal = menu_action(menu, "Open in Explorer")
-            reveal.setEnabled(bool(tile.path))
-            reveal.triggered.connect(lambda checked=False: self.run(lambda: self.session.files.reveal_path(tile.path), f"asset_editor.reveal.{tile.key}"))
+            groups = [[(f"Make {tile.owner_kind.capitalize()} Current", f"Work on {tile.owner}: the files, build and publish commands then use it",
+                        "" if tile.owner is not None else "This owner has no name.", lambda: self._make_current(tile),
+                        f"asset_editor.tile_make_current.{key}")],
+                      [("Open in Explorer", "Show the file in Explorer, selected.", "" if tile.path else "There is no file.",
+                        lambda: files.reveal_path(tile.path), f"asset_editor.reveal.{key}")]]
+        for group in groups:
+            if group and menu.actions():
+                menu.addSeparator()
+            for text, tip, blocked, command, action_name in group:
+                action = menu_action(menu, text)
+                action.setEnabled(not blocked)
+                action.setToolTip(blocked or tip)
+                action.triggered.connect(lambda checked=False, command=command, action_name=action_name: self.run(command, action_name))
         return menu
 
     def _tile_activated(self, tile) -> None:
@@ -572,14 +603,11 @@ class AssetEditor(QtWidgets.QWidget):
         self.mismatch_label.setText(mismatch)
         self.use_rig_button.setEnabled(session.active_rig() is not None)
         files = session.files
-        self.files_table.set_rows(files.rows)
         self.reload_tiles()
-        self.files_message.setText(files.message)
-        self.files_message.setVisible(bool(files.message))
-        self.build_button.setEnabled(bool(files.rows) and context.rig is not None)
+        self.files_notice.set_notice(files.message.splitlines()[0] if files.message else "", files.message)
         self.show_issues()
-        self.publish_rig_button.setEnabled(bool(files.rows) and context.rig is not None)
-        self.publish_look_button.setEnabled(bool(files.rows) and context.look is not None)
+        self.publish_actions["rig"].setEnabled(bool(files.rows) and context.rig is not None)
+        self.publish_actions["look"].setEnabled(bool(files.rows) and context.look is not None)
         session.published.set_target(context.asset_id, context.rig, context.look)
         self.reload_look_status()
         self.reload_shapes()   # Save Shapes and Load Shapes follow the files
@@ -670,18 +698,6 @@ class AssetEditor(QtWidgets.QWidget):
         self.session.watch_selection(True)
         self.session.files.refresh()
         self._sync_active()
-        if not self._files_splitter_placed:
-            QtCore.QTimer.singleShot(0, self.place_files_splitter)   # after the first layout, when the splitter has its height
-
-    def place_files_splitter(self) -> None:
-        """Puts the handle between the file table and the Build Rig area so the lower area gets the bottom third. Done once, on
-        the first show: after that the handle stays where the user drags it, and a resize keeps the 2 : 1 split."""
-        height = sum(self.files_splitter.sizes())
-        if height <= 0:
-            return
-        self._files_splitter_placed = True
-        self.files_splitter.setSizes([height - height // 3, height // 3])
-
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
         super().hideEvent(event)
         self.session.watch_selection(False)

@@ -108,8 +108,7 @@ FILE_TYPE_ICONS = {   # theme icon names (see icon())
     "skeleton": "pose", "guides": "target", "markers": "key", "model": "eye", "weights": "mirror", "textures": "folder",
     "rig": "module", "shapes": "pencil", "template": "save", "poses": "translate",
 }
-TILE_WIDTH = 164
-TILE_HEIGHT = 76
+TILE_MIN_WIDTH = 150   # a tile is never narrower than this (more when the font is large); the grid shares out the rest of the width
 SIDEBAR_BACKGROUND = "#24262a"  # the template editor's properties sidebar: a little lighter than the window, with a fine grain over it
 SIDEBAR_GRAIN_LIGHT = "#ffffff"  # the grain is specks of these two, drawn at a few percent opacity
 SIDEBAR_GRAIN_DARK = "#000000"

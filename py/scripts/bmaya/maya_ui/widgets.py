@@ -550,6 +550,16 @@ class CollapsibleSection(QtWidgets.QFrame):
     def set_expanded(self, expanded: bool) -> None:
         self.header.setChecked(expanded)
 
+    def remember(self, settings: QtCore.QSettings | None, key: str) -> None:
+        """Opens or folds the section as `settings` last had it under `key`, and keeps it there from now on. A section with no
+        settings (a test window) is left as it is."""
+        if settings is None:
+            return
+        stored = settings.value(key)
+        if stored is not None:
+            self.set_expanded(str(stored).lower() == "true")   # an ini file gives back the text "true", not a bool
+        self.toggled.connect(lambda expanded: settings.setValue(key, expanded))
+
     def _on_toggled(self, expanded: bool) -> None:
         self.header.setIcon(theme.icon("chevron_down" if expanded else "chevron_right"))
         self.body.setVisible(expanded)
