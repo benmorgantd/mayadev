@@ -33,7 +33,7 @@ OBJECT_NAME = "bmayaRigTemplateEditor"
 DEFAULT_SIZE = (1400, 850)
 SETTING_IMPLICIT = "showImplicitParents"
 SETTING_CONSTRAINT_EDGES = "showConstraintEdges"
-OPEN_FRAME_MS = 400  # after opening, a resize re-frames everything for this long (the maximize settles)
+OPEN_FRAME_MS = 400  # after a load or opening, every resize re-frames everything until the window has been still this long
 TEMPLATE_FILTER = "Rig templates (*.json);;All files (*)"
 ORGANIZATION = "bmaya"
 APPLICATION = "RigTemplateEditor"
@@ -119,6 +119,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._loading = False
         self._frame_on_show = False
         self._framing_open = False
+        self._framing_timer = QtCore.QTimer(self)
+        self._framing_timer.setSingleShot(True)
+        self._framing_timer.timeout.connect(self._stop_framing_open)
         self.undo_stack = QtGui.QUndoStack(self)
 
         self.scene = graph_scene.GraphScene(self)
@@ -460,8 +463,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._say(warning)
         self._refresh_status()
         self._show_selection()
-        self.view.frame(False)
-        self._frame_on_show = not self.isVisible()
+        if self.isVisible():
+            self._frame_all_when_settled()
+        else:
+            self._frame_on_show = True   # showEvent frames it, once the window has its size
         return True
 
     def save_template(self, path: str = "") -> bool:
@@ -803,10 +808,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         super().showEvent(event)
         if self._frame_on_show:
             self._frame_on_show = False
-            QtCore.QTimer.singleShot(0, lambda: self.view.frame(False))
-        # The window opens maximized, and the system sizes it after it is shown: frame again at the final size, for a moment only
-        self._framing_open = True
-        QtCore.QTimer.singleShot(OPEN_FRAME_MS, self._stop_framing_open)
+            self._frame_all_when_settled()
 
     def _edge_options_changed(self) -> None:
         implicit, constraint_edges = self.implicit_action.isChecked(), self.constraint_edges_action.isChecked()
@@ -814,12 +816,21 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.settings.setValue(SETTING_IMPLICIT, implicit)
         self.settings.setValue(SETTING_CONSTRAINT_EDGES, constraint_edges)
 
+    def _frame_all_when_settled(self) -> None:
+        """Frames everything now, and again after each resize until the window has been still for OPEN_FRAME_MS. A window that opens
+        maximized is sized by the system after it is shown, and the graph builds before that: a frame at the first size fits nothing."""
+        self._framing_open = True
+        self._framing_timer.start(OPEN_FRAME_MS)
+        self.view.frame(False)
+        QtCore.QTimer.singleShot(0, lambda: self.view.frame(False))
+
     def _stop_framing_open(self) -> None:
         self._framing_open = False
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         if self._framing_open:
+            self._framing_timer.start(OPEN_FRAME_MS)   # still settling
             QtCore.QTimer.singleShot(0, lambda: self.view.frame(False))
 
 

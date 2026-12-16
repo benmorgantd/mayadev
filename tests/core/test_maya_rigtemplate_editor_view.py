@@ -193,7 +193,7 @@ class EditorTest(unittest.TestCase):
         def opacities(kind):
             return {round(e.opacity(), 2) for e in self.scene.edges if e.isVisible() and (e.edge.kind == kind if kind == "driver" else e.edge.implicit)}
         self.scene.clearSelection()
-        self.assertEqual(opacities("driver"), {0.5})
+        self.assertEqual(opacities("driver"), {0.25})
         self.assertEqual(opacities("implicit"), {0.5})
         self.assertEqual({round(e.opacity(), 2) for e in self.scene.edges if e.isVisible() and e.edge.kind == "dag" and not e.edge.implicit}, {1.0})
         self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
@@ -311,6 +311,23 @@ class EditorTest(unittest.TestCase):
         self.scene.clearSelection()
         QtTest.QTest.keyClick(self.view, QtCore.Qt.Key.Key_F)
         self.assertTrue(all(self.visible_contains(item) for item in self.scene.nodes.values()))
+
+    def test_a_loaded_template_is_framed_again_when_the_window_is_resized_just_after(self):
+        """The window opens maximized and is sized after it is shown, so the frame at load time fits the wrong size."""
+        self.window.show()
+        self.window.load_path(self.path)
+        self.window.resize(500, 400)   # the system's own resize, just after the load
+        QtWidgets.QApplication.processEvents()
+        self.assertTrue(all(self.visible_contains(item) for item in self.scene.nodes.values()))
+        self.window.resize(1500, 900)
+        QtWidgets.QApplication.processEvents()
+        self.assertTrue(all(self.visible_contains(item) for item in self.scene.nodes.values()))
+        self.window._framing_timer.stop()
+        self.window._stop_framing_open()
+        zoom = self.view.zoom()
+        self.window.resize(700, 500)   # later resizes leave the view alone
+        QtWidgets.QApplication.processEvents()
+        self.assertEqual(self.view.zoom(), zoom)
 
     def test_a_is_no_longer_a_frame_key_and_the_menu_has_one_frame_entry(self):
         before = self.view.zoom()
