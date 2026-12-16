@@ -161,7 +161,7 @@ Saving in an editor and then running **Reload Menu (dev)** shows the change with
 
 ### RigModules menu
 
-Built only while the plugin is loaded (`MenuSpec.plugin` in `bmaya.maya.constants.MENUS`), and deleted when it unloads. It is a set of submenus, in this order: panels, asset, mesh, joints, markers, weights, shapes, control, pose, pose solvers, clip. A new tool goes in the submenu for its topic, and only a tool animators use constantly goes at the top level. Dialogs are small, and errors report in the Script Editor.
+Built only while the plugin is loaded (`MenuSpec.plugin` in `bmaya.maya.constants.MENUS`), and deleted when it unloads. It is a set of submenus, in this order: panels, asset, mesh, joints, markers, weights, shapes, control, pose, pose solvers, clip, debug. A new tool goes in the submenu for its topic, and only a tool animators use constantly goes at the top level. Dialogs are small, and errors report in the Script Editor.
 
 Most tools act on the **active rig**, so nobody selects a rig root ([below](#the-active-rig)). The tools that ask for an asset id fill it in with the active rig's asset id, or, while the [Asset Editor](#the-asset-editor) is open, offer its asset first and ask you to confirm it (a drop-down of its asset and "Another asset..."). A rig can be built anywhere before its asset exists. Once the asset folder exists, the shape, weight and rig tools always use the asset's paths, so a file never lands in two places. Before it exists, they fall back to a file or folder dialog.
 
@@ -361,6 +361,12 @@ Clips are FBX files ([`clips.md`](clips.md)).
 | Save Skeleton Export | Writes the active rig's skeleton export into the `exports` folder of its skeleton. Needs the asset folder |
 | Check Clip Against Skeleton... | Checks an animation FBX against the skeleton export of the active rig's skeleton, naming every joint whose name or parent differs |
 | Edit Clip Properties... | Sets loop, root motion and additive type of a clip's `animproperties` in a small dialog, keeping its events and curves |
+
+#### debug
+
+| Tool | Does |
+|---|---|
+| Data Metrics Viewer | Opens the [usage viewer](usage.md#the-data-metrics-viewer) (`rigmodules.debug.data_metrics_viewer`), a floating window onto the local usage data: what is used most, what is slow, repeated or retried, and the log warnings and errors people hit |
 
 ### Scripts call the same functions
 
