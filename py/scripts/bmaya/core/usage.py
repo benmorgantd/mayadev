@@ -20,12 +20,18 @@ click costs a clock read and a list append. A write that fails is dropped: track
 
 Renamed or merged actions: usage_aliases.json maps an old id to its new one. Queries resolve it when they read, and
 the rows are never rewritten (usage_report).
+
+Log warnings and errors: while enabled, every WARNING and ERROR the bmaya logger (bmaya.core.log) writes is also kept,
+as an event of the kind "log" with the id "log.<file that logged it>", the level in error_type and the first line of
+the message with paths removed. It takes no place in a session's order (seq 0) and the queries about actions skip it.
+A message repeated more than MAX_LOG_REPEATS times in a session is not kept again.
 """
 
 from __future__ import annotations
 
 import atexit
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -49,8 +55,12 @@ KIND_CLICK = "click"
 KIND_MENU = "menu"
 KIND_HOTKEY = "hotkey"
 KIND_SESSION = "session"
+KIND_LOG = "log"
 SESSION_ACTION = "usage.session"
 TOOL_PREFIX = "tool."
+LOG_PREFIX = "log."
+MAX_LOG_REPEATS = 5   # one message, in one session, is kept this many times
+LOGGER_NAME = "bmaya"
 
 _PATH_PATTERN = re.compile(r"[A-Za-z]:[\\/][^\s'\"]*|(?:/[^\s'\"/]+){2,}")
 
@@ -112,12 +122,14 @@ class _Recorder(object):
         self.buffer: list[_Row] = []
         self.session = ""
         self.seq = 0
+        self.log_counts: dict[tuple[str, str, str], int] = {}
 
     def reset(self) -> None:
         with self.lock:
             self.buffer = []
             self.session = ""
             self.seq = 0
+            self.log_counts = {}
 
 
 _STATE = _Recorder()
@@ -126,11 +138,14 @@ _STATE = _Recorder()
 def enable() -> None:
     """Starts recording, unless BMAYA_USAGE_TRACKING is 0. Called by the UI layer's startup.register()."""
     _STATE.enabled = os.environ.get(USAGE_TRACKING_ENV, "").strip().lower() not in TRACKING_OFF_VALUES
+    if _STATE.enabled:
+        _attach_log_recorder()
 
 
 def disable() -> None:
     flush()
     _STATE.enabled = False
+    _detach_log_recorder()
 
 
 def is_enabled() -> bool:
@@ -167,6 +182,57 @@ def record(action: str, kind: str, duration_ms: float, error: BaseException | No
         full = len(_STATE.buffer) >= FLUSH_COUNT or error is not None
     if full:
         flush()
+
+
+def record_log(logger_file: str, level: str, message: str) -> None:
+    """Adds one log warning or error as "log.<file>". Does nothing until enable(), and nothing for a message already
+    kept MAX_LOG_REPEATS times in this session. Never raises."""
+    if not _STATE.enabled:
+        return
+    lines = message.strip().splitlines()
+    text = (_PATH_PATTERN.sub("<path>", lines[0]) if lines else "")[:MAX_ERROR_LENGTH]
+    action = LOG_PREFIX + (os.path.splitext(os.path.basename(logger_file))[0] or "unknown").lower()
+    with _STATE.lock:
+        if not _STATE.session:
+            _start_session_locked()
+        key = (action, level, text)
+        _STATE.log_counts[key] = _STATE.log_counts.get(key, 0) + 1
+        if _STATE.log_counts[key] > MAX_LOG_REPEATS:
+            return
+        _STATE.buffer.append((time.time(), _STATE.session, 0, _editor_of(action), action, KIND_LOG, 0.0, 1, level,
+                              text))
+        full = len(_STATE.buffer) >= FLUSH_COUNT
+    if full:
+        flush()
+
+
+class LogRecorder(logging.Handler):
+    """Hands the bmaya logger's warnings and errors to record_log. bmaya.core.log keeps it when it sets the logger
+    up again (persistent)."""
+
+    persistent = True
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            record_log(record.pathname, record.levelname, record.getMessage())
+        except Exception:
+            pass   # tracking never breaks the logger
+
+
+_LOG_RECORDER = LogRecorder()
+
+
+def _attach_log_recorder() -> None:
+    logger = logging.getLogger(LOGGER_NAME)
+    if _LOG_RECORDER not in logger.handlers:
+        logger.addHandler(_LOG_RECORDER)
+
+
+def _detach_log_recorder() -> None:
+    logging.getLogger(LOGGER_NAME).removeHandler(_LOG_RECORDER)
 
 
 def flush() -> None:

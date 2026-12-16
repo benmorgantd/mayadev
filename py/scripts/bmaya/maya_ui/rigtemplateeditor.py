@@ -834,3 +834,16 @@ def show_window() -> QtWidgets.QWidget:
     if window.source.active_rig() is not None:
         window.use_active_rig()
     return shown
+
+
+def show_path(path: str) -> QtWidgets.QWidget:
+    """Opens the Rig Template Editor on the template file at `path` (the Asset Editor's Template row). An open editor
+    that keeps its unsaved edits is raised and left as it is, so the file is not loaded over them."""
+    import bmaya.maya.rigtemplate   # here, so the window's tests need no Maya
+
+    window = RigTemplateEditorWindow(bmaya.maya.rigtemplate.make_source(), parent=host.parent_window())
+    window.setWindowState(QtCore.Qt.WindowState.WindowMaximized)
+    shown = host.show(window, object_name=OBJECT_NAME, dock=False)
+    if shown is window:
+        window.load_path(path)
+    return shown

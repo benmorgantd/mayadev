@@ -446,6 +446,17 @@
                     "enabled": true
                 }
             ]
+        },
+        {
+            "type": "submenu",
+            "label": "debug",
+            "items": [
+                {
+                    "type": "tool",
+                    "tool": "rigmodules.debug.data_metrics_viewer",
+                    "enabled": true
+                }
+            ]
         }
     ]
 }

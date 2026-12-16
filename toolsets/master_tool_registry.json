@@ -206,6 +206,18 @@
             "enabled": true
         },
         {
+            "id": "rigmodules.debug.data_metrics_viewer",
+            "name": "Data Metrics Viewer",
+            "short_name": "Metrics",
+            "call": {
+                "module": "bmaya.maya_ui.usageviewer",
+                "function": "show_window",
+                "kwargs": {}
+            },
+            "icon": null,
+            "enabled": true
+        },
+        {
             "id": "rigmodules.control.select_all",
             "name": "Select All Controls",
             "short_name": "Sel Ctrls",

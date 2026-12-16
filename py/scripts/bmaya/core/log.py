@@ -58,7 +58,8 @@ def init_logger() -> logging.Logger:
     _LOGGER = logging.getLogger("bmaya")
     _LOGGER.setLevel(logging.DEBUG)
     for handler in _LOGGER.handlers[:]:
-        _LOGGER.removeHandler(handler)
+        if not getattr(handler, "persistent", False):   # the usage recorder stays (bmaya.core.usage)
+            _LOGGER.removeHandler(handler)
 
     handler = LogOutput()
     handler.setFormatter(logging.Formatter(LOG_FORMAT, datefmt="%H:%M:%S"))

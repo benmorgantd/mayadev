@@ -65,12 +65,12 @@ class MenuLayout(unittest.TestCase):
         items = _layout().items
         self.assertEqual([type(i) for i in items], [tool_registry.Submenu] * len(items))
         self.assertEqual([i.label for i in items],
-                         ["panels", "asset", "mesh", "joints", "markers", "weights", "shapes", "control", "pose", "pose solvers", "clip"])
+                         ["panels", "asset", "mesh", "joints", "markers", "weights", "shapes", "control", "pose", "pose solvers", "clip", "debug"])
 
     def test_every_tool_is_in_the_menu_once(self):
         ids = [item.tool for item in _layout().tool_items()]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 74)
+        self.assertEqual(len(ids), 75)
 
     def test_the_pose_solvers_submenu_has_a_tool_for_every_solver_command(self):
         # RigModules D98: authoring, then files, then queries and creation, then edit and delete.

@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import subprocess
 from collections.abc import Callable
 
 import maya.cmds as cmds
@@ -37,6 +38,22 @@ import bmaya.maya.assettools
 import bmaya.maya.posefiles
 
 DEFAULT_NAME = bmaya.core.asset.context.DEFAULT_NAME
+
+
+def reveal_in_explorer(path: str) -> None:
+    """Shows `path` in Windows Explorer with the file selected. A path that is not there shows its nearest folder that is,
+    so a row whose file is not saved yet still takes the artist to where it goes. Does nothing off Windows."""
+    if not hasattr(os, "startfile"):
+        return
+    path = os.path.normpath(path)
+    if os.path.exists(path):
+        subprocess.Popen(["explorer", f"/select,{path}"])   # no check on the exit code: explorer.exe returns 1 on success
+        return
+    folder = os.path.dirname(path)
+    while folder and not os.path.isdir(folder) and os.path.dirname(folder) != folder:
+        folder = os.path.dirname(folder)
+    if os.path.isdir(folder):
+        os.startfile(folder)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -80,6 +97,34 @@ class FileRow:
     problem: bool = False   # the summary is shown as a problem
     detail: str = ""   # the row's tool tip, one line per file, in place of its path
     more: str = ""   # a long explanation: the Status cell shows an info icon, and a click opens this text in a dialog
+
+
+@dataclasses.dataclass(frozen=True)
+class FileTile:
+    """One owner's file of a file type, as the tile layout shows it. `row` is the full FileRow when the owner is the chosen one
+    (its buttons, tools and reasons are about the chosen owner and the scene), else None: any other owner's tile can only be made
+    current, shown in Explorer or read. owner is None for a type no owner holds (poses, markers) or for an owner the asset lacks."""
+
+    key: str
+    label: str
+    owner_kind: str | None
+    owner: str | None
+    path: str
+    exists: bool
+    modified: float | None
+    versions: int
+    current: bool
+    row: FileRow | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class TileSection:
+    """A file type and a tile for each owner that has (or could have) its file."""
+
+    key: str
+    label: str
+    owner_kind: str | None
+    tiles: tuple[FileTile, ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -376,7 +421,8 @@ class ShapesAction(FileAction):
 
 
 class TemplateAction(FileAction):
-    """The rig's template, edited by hand in the OS's default application for .json files. Load keeps a local version
+    """The rig's template, edited in the Rig Template Editor (the view sets template_opener; the model alone opens the
+    OS's default application for .json files). Load keeps a local version
     of the file as it is (unless that is already the newest) and opens it there. Save, after the edit, checks that it
     is a template and writes it through the template handler, which keeps a local version and sets its rigName. So
     every state before a hand edit and every saved edit can be restored. A template is not in the scene, so Load
@@ -412,7 +458,7 @@ class TemplateAction(FileAction):
     def load(self, model):
         path = self.path(model, model.owner(self))
         bmaya.core.asset.versions.version_if_changed(path, model.asset.root)
-        model.opener(path)
+        model.template_opener(path)
 
 
 class PosesAction(FileAction):
@@ -534,6 +580,8 @@ class AssetFilesModel:
         self.rig_namespace: str | None = None   # the rig's namespace, without a leading ":", when rig_root is set
         self.breaking: dict[str, list[str]] = {}   # per rig of the asset: what the saved skeleton breaks of its last publish
         self.opener: Callable[[str], object] = getattr(os, "startfile", lambda path: None)   # Windows: Explorer
+        self.revealer: Callable[[str], object] = reveal_in_explorer   # tests replace it
+        self.template_opener: Callable[[str], object] = lambda path: self.opener(path)   # the view sets it: the Rig Template Editor
         self.pose_solvers_opener: Callable[[str | None], object] = lambda namespace: None   # the view sets it: the Pose Solvers editor
         self.pose_solvers: list[bmaya.core.asset.posefiles.SolverData] = []   # the rig's pose solvers, as read by refresh
         self.pose_report: bmaya.core.asset.posefiles.PoseFilesReport | None = None   # None until the rig is in the scene
@@ -703,6 +751,48 @@ class AssetFilesModel:
             note=action.note(self) if action.opens_folder and has_owner else "", tools=action.tools(self),
             summary=summary, problem=problem, detail=detail, more=action.more(self) if has_owner else "")
 
+    def tile_sections(self) -> list[TileSection]:
+        """The tile layout's content: a section per file type, a tile per owner of that type (every skeleton for the skeleton
+        file, every rig for the template, every look for the weights). Empty when there is no asset. Reads the disk, so a
+        view calls it when it shows the tiles."""
+        if not self.rows:
+            return []
+        sections = []
+        for action in ACTIONS:
+            owners = self._owners_of(action)
+            tiles = []
+            for owner in owners:
+                current = action.owner_kind is None or owner == self.owner(action)
+                if current:
+                    row = self.row(action.key)
+                    tiles.append(FileTile(action.key, action.label, action.owner_kind, owner, row.path, row.exists, row.modified,
+                                          row.versions, True, row))
+                    continue
+                path = action.path(self, owner)
+                exists = os.path.exists(path)
+                try:
+                    count = 0 if action.opens_folder else len(bmaya.core.asset.versions.list_versions(path, self.asset.root))
+                except ValueError:
+                    count = 0
+                tiles.append(FileTile(action.key, action.label, action.owner_kind, owner, path, exists,
+                                      os.path.getmtime(path) if exists else None, count, False))
+            sections.append(TileSection(action.key, action.label, action.owner_kind, tuple(tiles)))
+        return sections
+
+    def _owners_of(self, action: FileAction) -> list[str | None]:
+        """The owners whose file the action's type has a tile for: all the asset's of the type's kind, or the one the chosen
+        context names (a skeleton none is saved of yet is "default"), or None for a type with no owner."""
+        kind = action.owner_kind
+        if kind is None:
+            return [None]
+        names = {"skeleton": self.context.skeletons, "rig": self.context.rigs, "look": self.context.looks}[kind]()
+        return list(names) or [self.owner(action)]
+
+    def reveal_path(self, path: str) -> str:
+        """Shows any file in the file browser, for a tile whose owner is not the chosen one."""
+        self.revealer(path)
+        return path
+
     # ---- commands --------------------------------------------------------------------------
 
     def save(self, key: str, prompter: bmaya.core.prompts.Prompter | None = None) -> str | None:
@@ -778,6 +868,13 @@ class AssetFilesModel:
         self.opener(folder)
         self.refresh()
         return folder
+
+    def reveal(self, key: str) -> str:
+        """Shows the row's file in the file browser with it selected (its nearest folder when it is not saved yet).
+        Returns the path. Nothing is made on disk."""
+        path = self.row(key).path
+        self.revealer(path)
+        return path
 
     def load_by_name(self, key: str) -> None:
         """Loads the row's file matched by mesh name (skin weights: RigModules D68), giving each mesh its file's

@@ -4,6 +4,7 @@ tested against real rigs in tests/asset/test_maya_asset_editor.py, so no plugin 
 Run with tests/core/run.bat (the Maya half), or: mayapy -m unittest discover -s tests/core -p "test_maya_*.py"
 """
 
+import dataclasses
 import os
 import shutil
 import sys
@@ -46,6 +47,13 @@ def row(key, label, owner_kind, owner, exists=True, saves=True, loads=True, save
         save_blocked=save_blocked, load_blocked=load_blocked)
 
 
+def tile_of(file_row, current=True):
+    """The tile of a row, as the files model makes one for the owner you work on."""
+    import bmaya.maya.assetfiles
+    return bmaya.maya.assetfiles.FileTile(file_row.key, file_row.label, file_row.owner_kind, file_row.owner, file_row.path, file_row.exists,
+                                          file_row.modified, file_row.versions, current, file_row)
+
+
 def window_row_tool(name, label, blocked=""):
     import bmaya.maya.assetfiles
     return bmaya.maya.assetfiles.RowTool(name, label, "", blocked)
@@ -57,7 +65,8 @@ class FakeFiles:
         self.rows = [row("skeleton", "Skeleton", "skeleton", "default"),
                      row("model", "Model", "look", "default", exists=False, save_blocked="There are no meshes.",
                          load_blocked="The model is not saved yet."),
-                     row("template", "Template", "rig", "game", saves=False, loads=False)]
+                     row("template", "Template", "rig", "game", saves=False, loads=False),
+                     row("rig", "Rig scene", "rig", "game")]
         self.message = ""
         self.calls = []
         self.error = None
@@ -93,6 +102,36 @@ class FakeFiles:
 
     def run_tool(self, key, name):
         self._record("run_tool", key, name)
+
+    def reveal(self, key):
+        self._record("reveal", key)
+        return f"C:/projects/{key}"
+
+    def reveal_path(self, path):
+        self._record("reveal_path", path)
+        return path
+
+    def tile_sections(self):
+        """A skeleton section of two skeletons (the chosen one first), the model and the rig scene, a template section of two rigs,
+        and a problem tile."""
+        import bmaya.maya.assetfiles as assetfiles
+        if not self.rows:
+            return []
+        skeleton, model, template, rig = self.rows[0], self.rows[1], self.rows[2], self.rows[3]
+        problem = dataclasses.replace(skeleton, key="weights", label="Skin weights", summary="stale", problem=True, more="Why it is stale.")
+        tile = assetfiles.FileTile
+        return [assetfiles.TileSection("skeleton", "Skeleton", "skeleton", (
+                    tile("skeleton", "Skeleton", "skeleton", "default", skeleton.path, True, skeleton.modified, 2, True, skeleton),
+                    tile("skeleton", "Skeleton", "skeleton", "alt", "C:/projects/alt", True, 1_700_000_100.0, 1, False))),
+                assetfiles.TileSection("model", "Model", "look", (
+                    tile("model", "Model", "look", "default", model.path, False, None, 0, True, model),)),
+                assetfiles.TileSection("rig", "Rig scene", "rig", (
+                    tile("rig", "Rig scene", "rig", "game", rig.path, True, rig.modified, 2, True, rig),)),
+                assetfiles.TileSection("template", "Template", "rig", (
+                    tile("template", "Template", "rig", "game", template.path, True, 1_700_000_200.0, 0, True, template),
+                    tile("template", "Template", "rig", "face", "C:/projects/face", False, None, 0, False))),
+                assetfiles.TileSection("weights", "Skin weights", "look", (
+                    tile("weights", "Skin weights", "look", "default", problem.path, True, problem.modified, 2, True, problem),))]
 
     def publish_rig(self, prompter=None):
         self._record("publish_rig")
@@ -424,281 +463,270 @@ class EditorView(unittest.TestCase):
 
     # ---- the Files tab ----
 
-    def test_the_files_table_has_a_row_per_file_with_its_status(self):
-        window = self.window()
-        model = window.files_table.row_model
-        self.assertEqual(model.rowCount(), 3)
-        text = lambda r, c: model.data(model.index(r, c))
-        self.assertEqual([text(0, c) for c in (0, 1, 3)], ["Skeleton", "default", "2"])
-        self.assertRegex(text(0, 2), r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")   # local time, so the zone varies
-        self.assertEqual([text(1, c) for c in range(4)], ["Model", "default", "Not saved", ""])
+    def select(self, window, key, owner="default"):
+        widget = window.tiles_view.tiles[(key, owner)]
+        widget.clicked.emit(widget.tile)
+        return widget
 
-    def test_a_long_warning_cannot_squeeze_the_files_table_and_the_parts_can_be_resized(self):
-        from PySide6 import QtWidgets
-        from bmaya.maya_ui import assetwidgets
-        session = FakeSession(self.root)
-        session.files.message = "A warning that goes on and on. " * 80
-        window = self.window(session)
-        window.resize(500, 450)
-        window.show()
-        _APP.processEvents()
-        table = window.files_table
-        self.assertGreaterEqual(table.height(), assetwidgets.MIN_TABLE_HEIGHT)
-        # The rest of the tab is in a scroll area under the table, with a handle between them.
-        splitter = window.files_splitter
-        self.assertEqual(splitter.count(), 2)
-        self.assertIsInstance(splitter.widget(1), QtWidgets.QScrollArea)
-        self.assertFalse(splitter.childrenCollapsible())
-        splitter.setSizes([300, 100])
-        _APP.processEvents()
-        self.assertGreater(table.height(), splitter.widget(1).height())
-        # The columns whose text gets cut can be dragged.
-        header = table.horizontalHeader()
-        for column in (assetwidgets.FILE, assetwidgets.NAME):
-            self.assertEqual(header.sectionResizeMode(column), QtWidgets.QHeaderView.ResizeMode.Interactive)
+    def press(self, window, button, key="skeleton", owner="default"):
+        """Selects a tile and clicks a button of the selection bar."""
+        self.select(window, key, owner)
+        window.selection_bar.buttons[button].click()
 
-    def test_the_build_area_gets_the_bottom_third_when_the_window_first_shows(self):
+    def menu_texts(self, window, row):
+        return [action.text() for action in window.tile_menu_for(tile_of(row)).actions()]
+
+    def test_the_files_tab_is_a_tile_per_owner_of_each_file_type(self):
         window = self.window()
-        window.resize(500, 800)
+        view = window.tiles_view
+        self.assertEqual(sorted(view.tiles), [("model", "default"), ("rig", "game"), ("skeleton", "alt"), ("skeleton", "default"),
+                                              ("template", "face"), ("template", "game"), ("weights", "default")])
+        self.assertTrue(view.tiles[("skeleton", "default")].tile.current)
+        self.assertFalse(view.tiles[("skeleton", "alt")].tile.current)
+        self.assertEqual(view.tiles[("template", "face")].lines(), ("face", "Not saved"))
+        self.assertEqual(view.tiles[("skeleton", "default")].title(), "Skeleton")
+        self.assertFalse(hasattr(window, "files_table"), "the table is gone: the tiles are the Files tab")
+
+    def test_the_tiles_wrap_to_the_width_and_share_it(self):
+        window = self.window()
+        flow = window.tiles_view.flow
+        cell = flow.tiles[0].cell.width() + flow.spacing   # the tiles' least width, whatever the font of this machine
+        window.resize(2 * cell + 80, 700)   # room for two tiles and the window's margins
         window.show()
         _APP.processEvents()
         _APP.processEvents()
-        first, second = window.files_splitter.sizes()
-        self.assertAlmostEqual(second / (first + second), 1 / 3, delta=0.04)
-        window.files_splitter.setSizes([first + 100, second - 100])   # a handle the user dragged stays where it is
-        window.hide()
-        window.show()
+        narrow = flow.columns()
+        self.assertEqual(narrow, 2, "a narrow dock gets two columns, not one wide tile per row")
+        tiles = flow.tiles
+        self.assertEqual(len({tile.width() for tile in tiles}), 1, "the tiles are as wide as each other")
+        self.assertLessEqual(max(tile.geometry().right() for tile in tiles), flow.width())
+        self.assertEqual(len({tile.geometry().left() for tile in tiles}), narrow)
+        self.assertGreater(flow.height(), tiles[0].height(), "the rest wrap to more rows")
+        rows_narrow = flow.height()
+        window.resize(4 * cell + 80, 700)
         _APP.processEvents()
         _APP.processEvents()
-        self.assertEqual(window.files_splitter.sizes(), [first + 100, second - 100])
+        self.assertEqual(flow.columns(), 4)
+        self.assertLess(flow.height(), rows_narrow, "a wider window needs fewer rows")
 
-    def test_the_files_rows_are_refit_when_the_table_changes_width(self):
-        import dataclasses
+    def test_a_tile_is_as_tall_as_its_font_needs(self):
+        from PySide6 import QtGui, QtWidgets
+        import bmaya.maya_ui.filetiles
         window = self.window()
-        window.resize(380, 700)
-        window.show()
-        _APP.processEvents()
-        table = window.files_table
-        wrapped = dataclasses.replace(row("textures", "Textures", "look", "default"), opens_folder=True, file_count=3, versions=0,
-                                      note="18 meshes mapped, and a long note that wraps to several lines in a narrow status column")
-        table.set_rows([wrapped, row("model", "Model", "skeleton", "default")])
-        _APP.processEvents()
-        narrow = table.rowHeight(0)
-        window.resize(1400, 700)
-        for _ in range(3):
-            _APP.processEvents()   # the fit is one queued call after the resize
-        wide = table.rowHeight(0)
-        self.assertLess(wide, narrow)   # the wrapped status takes fewer lines at the wider width, without a refresh
-        table.resizeRowsToContents()
-        self.assertEqual(table.rowHeight(0), wide)
+        tile = window.tiles_view.tiles[("skeleton", "default")].tile
+        small = bmaya.maya_ui.filetiles.FileTileWidget(tile)
+        parent = QtWidgets.QWidget()
+        self.addCleanup(parent.deleteLater)
+        font = QtGui.QFont(parent.font())
+        font.setPointSize(24)
+        parent.setFont(font)
+        large = bmaya.maya_ui.filetiles.FileTileWidget(tile, parent)
+        self.assertGreater(large.cell.height(), small.cell.height())
+        self.assertGreaterEqual(large.cell.height(), 3 * large.fontMetrics().height())
 
-    def test_a_folder_row_has_an_open_folder_menu_item_and_counts_its_files(self):
-        import dataclasses
+    def test_the_selection_bar_names_the_tile_and_offers_what_it_can_do(self):
         window = self.window()
-        textures = dataclasses.replace(row("textures", "Textures", "look", "default"), opens_folder=True, file_count=3,
-                                       note="2 meshes mapped", versions=0)
-        missing = dataclasses.replace(textures, key="more", file_count=None, exists=False, note="",
-                                      open_blocked="The asset has no look.")
-        window.files_table.set_rows([textures, missing])
-        model = window.files_table.row_model
-        self.assertEqual([model.data(model.index(r, 2)) for r in (0, 1)], ["3 files, 2 meshes mapped", "No folder"])
-        self.assertIn(("textures", "save"), window.files_table.buttons)
-        menu = window.files_table.row_menu("textures")
-        self.assertEqual([action.text() for action in menu.actions()], ["Open Folder"])
-        menu.actions()[0].trigger()
-        self.assertEqual(window.session.files.calls[-1], ("open_folder", "textures"))
-        blocked = window.files_table.row_menu("more").actions()[0]
-        self.assertFalse(blocked.isEnabled())
-        self.assertEqual(blocked.toolTip(), "The asset has no look.")
+        bar = window.selection_bar
+        self.assertEqual(bar.title.text(), "Select a tile")
+        self.assertTrue(all(button.isHidden() for button in bar.buttons.values()))
+        self.select(window, "skeleton")
+        self.assertEqual(bar.title.text(), "Skeleton: default")
+        self.assertEqual(bar.pill.text(), "Saved")
+        self.assertEqual([name for name, button in bar.buttons.items() if not button.isHidden()], ["save", "load"])
+        self.select(window, "weights")
+        self.assertEqual(bar.pill.text(), "Problem")
+        self.select(window, "template", "face")
+        self.assertEqual(bar.pill.text(), "Not saved")
+        self.assertEqual([name for name, button in bar.buttons.items() if not button.isHidden()], ["make_current"])
+        self.select(window, "template", "game")
+        self.assertEqual([name for name, button in bar.buttons.items() if not button.isHidden()], [], "a template has no Save or Load")
+        self.select(window, "rig", "game")
+        self.assertEqual([name for name, button in bar.buttons.items() if not button.isHidden()], ["save", "load", "build"])
 
-    def test_a_long_status_is_an_info_icon_that_opens_a_dialog(self):
-        import dataclasses
-        from PySide6 import QtWidgets
+    def test_the_details_follow_the_selected_tile(self):
         window = self.window()
-        plain =row("model", "Model", "skeleton", "default")
-        poses = dataclasses.replace(row("poses", "Poses", None, None), summary="No pose solvers in the scene, 1 pose file",
-                                    more="Make the solver first.\n\n1. Open Pose Solvers.")
-        window.files_table.set_rows([plain, poses])
-        table = window.files_table
-        model = table.row_model
-        delegate = table.itemDelegateForColumn(2)
-        option = QtWidgets.QStyleOptionViewItem()
-        delegate.initStyleOption(option, model.index(1, 2))
-        self.assertFalse(option.icon.isNull())
-        self.assertEqual(option.decorationSize.width(), 32)
-        plain_option = QtWidgets.QStyleOptionViewItem()
-        delegate.initStyleOption(plain_option, model.index(0, 2))
-        self.assertTrue(plain_option.icon.isNull())
-        self.assertEqual(model.data(model.index(1, 2)), "No pose solvers in the scene, 1 pose file")
-        table.clicked.emit(model.index(0, 2))
-        self.assertIsNone(table.more_dialog)
-        table.clicked.emit(model.index(1, 0))
-        self.assertIsNone(table.more_dialog)
-        table.clicked.emit(model.index(1, 2))
-        self.assertIn("Open Pose Solvers", table.more_dialog.findChild(QtWidgets.QPlainTextEdit).toPlainText())
+        details = window.details
+        self.assertFalse(details.hint.isHidden())
+        self.select(window, "weights")
+        self.assertTrue(details.hint.isHidden())
+        self.assertEqual(details.more.text(), "Why it is stale.")
+        self.assertEqual(details.values["Status"].text(), "stale")
+        self.select(window, "template", "face")
+        self.assertIn("Make Current", details.values["Status"].text())
+        self.assertTrue(details.more.isHidden())
 
-    def test_the_more_dialog_is_deleted_when_it_closes_so_clicks_do_not_pile_up(self):
-        import dataclasses
-        from PySide6 import QtCore, QtWidgets
+    def test_the_selected_tile_stays_selected_when_the_files_are_read_again(self):
         window = self.window()
-        poses = dataclasses.replace(row("poses", "Poses", None, None), more="Make the solver first.")
-        window.files_table.set_rows([poses])
-        table = window.files_table
-        def click_and_close():
-            table.clicked.emit(table.row_model.index(0, 2))
-            table.more_dialog.close()
-            QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        view = window.tiles_view
+        self.select(window, "skeleton", "alt")
+        window.session.changed.emit()
+        self.assertTrue(view.tiles[("skeleton", "alt")].selected)
+        self.assertEqual(window.selection_bar.title.text(), "Skeleton: alt")
+        window.session.files.tile_sections = lambda: []
+        window.session.changed.emit()
+        self.assertEqual(view.tiles, {})
+        self.assertEqual(window.selection_bar.title.text(), "Select a tile", "a tile that is gone is no longer selected")
 
-        click_and_close()
-        before = len(window.findChildren(QtWidgets.QWidget))
-        for _ in range(4):
-            click_and_close()
-        self.assertEqual(len(window.findChildren(QtWidgets.QDialog)), 0)
-        self.assertEqual(len(window.findChildren(QtWidgets.QWidget)), before)
-
-    def test_the_status_delegate_finds_the_row_through_a_proxy(self):
-        import dataclasses
-        from PySide6 import QtCore, QtWidgets
-        window = self.window()
-        plain = row("model", "Model", "skeleton", "default")
-        poses = dataclasses.replace(row("poses", "Poses", None, None), more="Make the solver first.")
-        window.files_table.set_rows([plain, poses])
-        table = window.files_table
-        proxy = QtCore.QSortFilterProxyModel()
-        proxy.setSourceModel(table.row_model)
-        proxy.sort(0, QtCore.Qt.SortOrder.DescendingOrder)   # the proxy's row 0 is not the source's row 0
-        delegate = table.itemDelegateForColumn(2)
-        for number in range(2):
-            option = QtWidgets.QStyleOptionViewItem()
-            delegate.initStyleOption(option, proxy.index(number, 2))
-            source = proxy.mapToSource(proxy.index(number, 2)).row()
-            self.assertEqual(option.icon.isNull(), source == 0)
-
-    def test_the_import_textures_menu_item_asks_the_files_model_and_says_where_it_went(self):
-        import dataclasses
-        window = self.window()
-        textures = dataclasses.replace(row("textures", "Textures", "look", "default"), opens_folder=True, imports_images=True,
-                                       versions=0)
-        blocked = dataclasses.replace(textures, key="more", save_blocked="The rig is not in the scene.")
-        window.files_table.set_rows([textures, blocked])
-        menu = window.files_table.row_menu("textures")
-        self.assertEqual([action.text() for action in menu.actions()], ["Import Textures...", "Open Folder"])
-        menu.actions()[0].trigger()
-        self.assertEqual(window.session.files.calls[-1], ("import_textures", "textures"))
-        self.assertIn("Imported textures into C:/projects/textures", window.status_label.text())
-        off = window.files_table.row_menu("more").actions()[0]
-        self.assertFalse(off.isEnabled())
-        self.assertEqual(off.toolTip(), "The rig is not in the scene.")
-
-    def test_a_row_that_is_several_files_shows_its_summary_in_red_when_a_file_is_a_problem_and_its_tool_tip_lists_them(self):
-        import dataclasses
+    def test_the_details_and_the_look_status_fold_and_stay_as_they_were_left(self):
         from PySide6 import QtCore
-        window = self.window()
-        tools = (window_row_tool("open_pose_solvers", "Open Pose Solvers"), window_row_tool("save_poses", "Save Poses", blocked="Nothing to save."))
-        poses = dataclasses.replace(row("poses", "Poses", None, "game", saves=False, loads=False), summary="2 solvers: 1 saved, 1 file is stale",
-                                    problem=True, detail="a: saved\nb: file is stale", tools=tools, versions=0)
-        fine = dataclasses.replace(poses, key="fine", summary="1 solver: 1 saved", problem=False, detail="")
-        window.files_table.set_rows([poses, fine])
-        model = window.files_table.row_model
-        self.assertEqual([model.data(model.index(r, 2)) for r in (0, 1)], ["2 solvers: 1 saved, 1 file is stale", "1 solver: 1 saved"])
-        self.assertEqual(model.data(model.index(0, 2), QtCore.Qt.ItemDataRole.ToolTipRole), "a: saved\nb: file is stale")
-        self.assertEqual(model.data(model.index(1, 2), QtCore.Qt.ItemDataRole.ToolTipRole), "C:/projects/poses", "no detail: the path")
-        self.assertIsNotNone(model.data(model.index(0, 2), QtCore.Qt.ItemDataRole.ForegroundRole))
-        self.assertIsNone(model.data(model.index(1, 2), QtCore.Qt.ItemDataRole.ForegroundRole))
-        self.assertNotIn(("poses", "save"), window.files_table.buttons)
-        self.assertNotIn(("poses", "load"), window.files_table.buttons)
-        menu = window.files_table.row_menu("poses")
-        self.assertEqual([action.text() for action in menu.actions()], ["Open Pose Solvers", "Save Poses"])
-        self.assertEqual([action.isEnabled() for action in menu.actions()], [True, False])
-        menu.actions()[0].trigger()
-        self.assertEqual(window.session.files.calls[-1], ("run_tool", "poses", "open_pose_solvers"))
+        import bmaya.maya_ui.asseteditor
+        path = os.path.join(self.root, "..", "editor.ini")
+        settings = QtCore.QSettings(path, QtCore.QSettings.Format.IniFormat)
+        window = bmaya.maya_ui.asseteditor.AssetEditor(FakeSession(self.root), settings=settings)
+        self.addCleanup(window.deleteLater)
+        self.assertFalse(window.details_section.is_expanded)
+        self.assertFalse(window.look_box.is_expanded)
+        window.details_section.set_expanded(True)
+        window.look_box.set_expanded(True)
+        window.details_section.set_expanded(False)
+        again = bmaya.maya_ui.asseteditor.AssetEditor(FakeSession(self.root), settings=settings)
+        self.addCleanup(again.deleteLater)
+        self.assertFalse(again.details_section.is_expanded)
+        self.assertTrue(again.look_box.is_expanded)
 
-    def test_a_file_without_save_or_load_has_no_buttons(self):
+    def test_save_and_load_buttons_call_the_files_model_and_a_save_says_where_it_went(self):
         window = self.window()
-        self.assertNotIn(("template", "save"), window.files_table.buttons)
-        self.assertNotIn(("template", "load"), window.files_table.buttons)
-        self.assertIn(("skeleton", "save"), window.files_table.buttons)
-
-    def test_save_load_and_open_folder_buttons_show_an_icon_and_no_text(self):
-        window = self.window()
-        buttons = list(window.files_table.buttons.values()) + [window.save_shapes_button, window.load_shapes_button]
-        for button in buttons:
-            self.assertEqual(button.text(), "")
-            self.assertFalse(button.icon().isNull())
+        self.press(window, "load")
+        self.assertEqual(window.session.files.calls, [("load", "skeleton")])
+        self.assertEqual(window.status_label.text(), "")
+        self.press(window, "save")
+        self.assertEqual(window.session.files.calls[-1], ("save", "skeleton"))
+        self.assertIn("Saved C:/projects/skeleton", window.status_label.text())
 
     def test_a_blocked_button_is_disabled_and_its_tool_tip_is_the_reason(self):
         window = self.window()
-        buttons = window.files_table.buttons
-        self.assertFalse(buttons[("model", "save")].isEnabled())
-        self.assertEqual(buttons[("model", "save")].toolTip(), "There are no meshes.")
-        self.assertFalse(buttons[("model", "load")].isEnabled())
-        self.assertTrue(buttons[("skeleton", "save")].isEnabled())
-        self.assertIn("local version", buttons[("skeleton", "save")].toolTip())
+        self.select(window, "model")
+        buttons = window.selection_bar.buttons
+        self.assertFalse(buttons["save"].isEnabled())
+        self.assertEqual(buttons["save"].toolTip(), "There are no meshes.")
+        self.assertFalse(buttons["load"].isEnabled())
+        self.select(window, "skeleton")
+        self.assertTrue(buttons["save"].isEnabled())
+        self.assertIn("local version", buttons["save"].toolTip())
 
-    def test_save_and_load_buttons_call_the_files_model(self):
+    def test_build_rig_is_a_button_on_the_rig_tile_and_off_with_no_rig(self):
         window = self.window()
-        window.files_table.buttons[("skeleton", "save")].click()
-        window.files_table.buttons[("skeleton", "load")].click()
-        self.assertEqual(window.session.files.calls, [("save", "skeleton"), ("load", "skeleton")])
-        self.assertEqual(window.status_label.text(), "")
+        self.press(window, "build", "rig", "game")
+        self.assertIn(("build_rig",), window.session.files.calls)
+        self.assertFalse(hasattr(window, "ignore_hash_check"), "the fallback is always on (RigModules D70)")
+        window.session.context.set_asset(VILLAIN)
+        window.session.changed.emit()
+        self.select(window, "rig", "game")
+        self.assertFalse(window.selection_bar.buttons["build"].isEnabled())
+        self.assertEqual(window.selection_bar.buttons["build"].toolTip(), "Pick a rig first.")
+        menu = window.tile_menu_for(window.tiles_view.tiles[("rig", "game")].tile)
+        self.assertFalse(next(action for action in menu.actions() if action.text() == "Build Rig").isEnabled())
 
-    def test_a_save_says_where_it_went(self):
+    def test_a_tiles_menu_has_what_its_file_type_does_and_open_in_explorer_last(self):
         window = self.window()
-        window.files_table.buttons[("skeleton", "save")].click()
-        self.assertIn("C:/projects/skeleton", window.status_label.text())
+        menu = lambda key, owner="default": window.tile_menu_for(window.tiles_view.tiles[(key, owner)].tile)
+        self.assertEqual([action.text() for action in menu("skeleton").actions()],
+                         ["Save", "Load", "", "Restore Version...", "", "Open in Explorer"])
+        self.assertEqual([action.text() for action in menu("rig", "game").actions()],
+                         ["Save", "Load", "Build Rig", "", "Restore Version...", "", "Open in Explorer"])
+        self.assertEqual([action.text() for action in menu("model").actions()], ["Save", "Load", "", "Open in Explorer"])
+        self.assertEqual([action.text() for action in menu("template", "game").actions()],
+                         ["Restore Version...", "", "Open in Explorer"], "a template has no Save or Load")
+        save = menu("model").actions()[0]
+        self.assertEqual((save.isEnabled(), save.toolTip()), (False, "There are no meshes."))
+        menu("skeleton").actions()[0].trigger()
+        self.assertEqual(window.session.files.calls[-1], ("save", "skeleton"))
+        menu("model").actions()[-1].trigger()
+        self.assertEqual(window.session.files.calls[-1], ("reveal", "model"))
 
-    def test_the_row_menu_restores_through_the_files_model(self):
+    def test_another_owners_tile_can_be_made_current_or_shown_in_explorer(self):
         window = self.window()
-        menu = window.files_table.row_menu("skeleton")
-        self.assertEqual([action.text() for action in menu.actions()], ["Restore Version..."])
+        menu = window.tile_menu_for(window.tiles_view.tiles[("template", "face")].tile)
+        self.assertEqual([action.text() for action in menu.actions()], ["Make Rig Current", "", "Open in Explorer"])
         menu.actions()[0].trigger()
+        self.assertEqual(window.session.context.rig, "face")
+        menu.actions()[-1].trigger()
+        self.assertEqual(window.session.files.calls[-1], ("reveal_path", "C:/projects/face"))
+        window.session.context.set_rig("game")
+        self.press(window, "make_current", "template", "face")
+        self.assertEqual(window.session.context.rig, "face", "the selection bar's button does what the menu item does")
+
+    def test_the_restore_item_restores_through_the_files_model(self):
+        window = self.window()
+        window.tile_menu_for(window.tiles_view.tiles[("skeleton", "default")].tile).actions()[3].trigger()
         self.assertEqual(window.session.files.calls[-1], ("restore", "skeleton"))
         self.assertIn("Restored C:/projects/skeleton", window.status_label.text())
 
-    def test_a_row_without_versions_or_load_by_name_has_no_menu(self):
+    def test_a_double_click_loads_the_current_owner_and_makes_another_current(self):
         window = self.window()
-        self.assertIsNone(window.files_table.row_menu("model"))
-        self.assertIsNone(window.files_table.row_menu("nothing"))
+        view = window.tiles_view
+        view.tiles[("skeleton", "default")].activated.emit(view.tiles[("skeleton", "default")].tile)
+        self.assertEqual(window.session.files.calls[-1], ("load", "skeleton"))
+        view.tiles[("template", "face")].activated.emit(view.tiles[("template", "face")].tile)
+        self.assertEqual(window.session.context.rig, "face")
 
-    def test_load_by_name_is_on_the_row_menu_and_off_when_load_is_blocked(self):
-        import dataclasses
+    def test_a_folder_row_has_an_open_folder_menu_item_and_counts_its_files(self):
         window = self.window()
-        weights = dataclasses.replace(row("weights", "Skin weights", "look", "default"), versions=0, loads_by_name=True)
-        blocked = dataclasses.replace(weights, key="other", load_blocked="The rig is not in the scene.")
-        window.files_table.set_rows([weights, blocked])
-        menu = window.files_table.row_menu("weights")
-        self.assertEqual([action.text() for action in menu.actions()], ["Load by Name"])
+        textures = dataclasses.replace(row("textures", "Textures", "look", "default", saves=False, loads=False), opens_folder=True,
+                                       file_count=3, note="2 meshes mapped", versions=0)
+        missing = dataclasses.replace(textures, key="more", file_count=None, exists=False, note="",
+                                      open_blocked="The asset has no look.")
+        self.assertEqual(self.menu_texts(window, textures), ["Open Folder", "", "Open in Explorer"])
+        window.tile_menu_for(tile_of(textures)).actions()[0].trigger()
+        self.assertEqual(window.session.files.calls[-1], ("open_folder", "textures"))
+        blocked = window.tile_menu_for(tile_of(missing)).actions()[0]
+        self.assertFalse(blocked.isEnabled())
+        self.assertEqual(blocked.toolTip(), "The asset has no look.")
+        import bmaya.maya_ui.filetiles
+        self.assertEqual(bmaya.maya_ui.filetiles.FileTileWidget(tile_of(textures)).lines()[1], "3 files")
+        self.assertEqual(bmaya.maya_ui.filetiles.FileTileWidget(tile_of(missing)).lines()[1], "No folder")
+
+    def test_the_import_textures_menu_item_asks_the_files_model_and_says_where_it_went(self):
+        window = self.window()
+        textures = dataclasses.replace(row("textures", "Textures", "look", "default", saves=False, loads=False), opens_folder=True,
+                                       imports_images=True, versions=0)
+        blocked = dataclasses.replace(textures, key="more", save_blocked="The rig is not in the scene.")
+        self.assertEqual(self.menu_texts(window, textures), ["Import Textures...", "Open Folder", "", "Open in Explorer"])
+        window.tile_menu_for(tile_of(textures)).actions()[0].trigger()
+        self.assertEqual(window.session.files.calls[-1], ("import_textures", "textures"))
+        self.assertIn("Imported textures into C:/projects/textures", window.status_label.text())
+        off = window.tile_menu_for(tile_of(blocked)).actions()[0]
+        self.assertFalse(off.isEnabled())
+        self.assertEqual(off.toolTip(), "The rig is not in the scene.")
+
+    def test_a_row_that_is_several_files_says_its_summary_and_a_problem_and_its_tools_come_first_on_its_menu(self):
+        window = self.window()
+        tools = (window_row_tool("open_pose_solvers", "Open Pose Solvers"), window_row_tool("save_poses", "Save Poses", blocked="Nothing to save."))
+        poses = dataclasses.replace(row("poses", "Poses", None, None, saves=False, loads=False), summary="2 solvers: 1 saved, 1 file is stale",
+                                    problem=True, detail="a: saved\nb: file is stale", tools=tools, versions=0)
+        import bmaya.maya_ui.filetiles
+        widget = bmaya.maya_ui.filetiles.FileTileWidget(tile_of(poses))
+        self.assertEqual(widget.lines()[0], "2 solvers: 1 saved, 1 file is stale")
+        self.assertTrue(bmaya.maya_ui.filetiles.tile_problem(widget.tile))
+        self.assertEqual(self.menu_texts(window, poses), ["Open Pose Solvers", "Save Poses", "", "Open in Explorer"])
+        menu = window.tile_menu_for(tile_of(poses))
+        self.assertEqual([action.isEnabled() for action in menu.actions()][:2], [True, False])
         menu.actions()[0].trigger()
+        self.assertEqual(window.session.files.calls[-1], ("run_tool", "poses", "open_pose_solvers"))
+
+    def test_load_by_name_is_on_the_menu_and_off_when_load_is_blocked(self):
+        window = self.window()
+        weights = dataclasses.replace(row("weights", "Skin weights", "look", "default", saves=False, loads=False), versions=0, loads_by_name=True)
+        blocked = dataclasses.replace(weights, key="other", load_blocked="The rig is not in the scene.")
+        self.assertEqual(self.menu_texts(window, weights), ["Load by Name", "", "Open in Explorer"])
+        window.tile_menu_for(tile_of(weights)).actions()[0].trigger()
         self.assertEqual(window.session.files.calls[-1], ("load_by_name", "weights"))
-        action = window.files_table.row_menu("other").actions()[0]
+        action = window.tile_menu_for(tile_of(blocked)).actions()[0]
         self.assertEqual((action.isEnabled(), action.toolTip()), (False, "The rig is not in the scene."))
 
-    def test_a_rows_scene_tools_come_first_on_its_menu_and_run_through_the_files_model(self):
-        import dataclasses
+    def test_a_rows_scene_tools_run_through_the_files_model(self):
         import bmaya.maya.assetfiles
         window = self.window()
         tools = (bmaya.maya.assetfiles.RowTool("add_foot_markers", "Add Foot Markers", "Makes the six markers."),
                  bmaya.maya.assetfiles.RowTool("select_markers", "Select Markers", "Selects them.",
                                                blocked="There are no marker locators in the scene."))
-        markers = dataclasses.replace(row("markers", "Markers", None, None), tools=tools)
-        window.files_table.set_rows([markers])
-        menu = window.files_table.row_menu("markers")
-        self.assertEqual([action.text() for action in menu.actions()],
-                         ["Add Foot Markers", "Select Markers", "", "Restore Version..."])
-        add, select = menu.actions()[:2]
+        markers = dataclasses.replace(row("markers", "Markers", None, None, saves=False, loads=False), tools=tools)
+        self.assertEqual(self.menu_texts(window, markers), ["Add Foot Markers", "Select Markers", "", "Restore Version...", "", "Open in Explorer"])
+        add, select = window.tile_menu_for(tile_of(markers)).actions()[:2]
         self.assertEqual((add.isEnabled(), add.toolTip()), (True, "Makes the six markers."))
         self.assertEqual((select.isEnabled(), select.toolTip()), (False, "There are no marker locators in the scene."))
         add.trigger()
         self.assertEqual(window.session.files.calls[-1], ("run_tool", "markers", "add_foot_markers"))
-
-    def test_build_rig_calls_the_files_model_and_is_disabled_with_no_rig(self):
-        window = self.window()
-        window.build_button.click()
-        self.assertIn(("build_rig",), window.session.files.calls)
-        self.assertFalse(hasattr(window, "ignore_hash_check"), "the fallback is always on (RigModules D70)")
-        window.session.context.set_asset(VILLAIN)
-        window.session.changed.emit()
-        self.assertFalse(window.build_button.isEnabled())
 
     def test_the_look_status_shows_each_mesh_and_enables_the_resave_only_when_something_needs_it(self):
         import bmaya.core.asset.lookstatus as lookstatus
@@ -725,31 +753,38 @@ class EditorView(unittest.TestCase):
         window = self.window()
         window.session.files.breaking = {"game": ["[Center, b] was removed"]}
         window.session.changed.emit()
-        self.assertFalse(window.breaking_label.isHidden())
-        self.assertIn("[Center, b] was removed", window.breaking_label.text())
+        self.assertTrue(window.issues.buttons["warning"].isVisibleTo(window))
+        self.assertEqual(window.issues.buttons["warning"].text(), "1")
+        self.assertIn("[Center, b] was removed", window.issues.lines["warning"][0])
         window.publish_rig_button.click()
         window.publish_look_button.click()
         self.assertEqual(window.session.files.calls[-2:], [("publish_rig",), ("publish_look",)])
         self.assertIn("Published C:/projects/publish/look", window.status_label.text())
         window.session.files.breaking = {}
         window.session.changed.emit()
-        self.assertTrue(window.breaking_label.isHidden())
+        self.assertFalse(window.issues.buttons["warning"].isVisibleTo(window))
 
-    def test_the_rows_follow_the_session_changing(self):
-        session = FakeSession(self.root)
-        window = self.window(session)
-        session.files.rows = session.files.rows[:1]
-        session.changed.emit()
-        self.assertEqual(window.files_table.row_model.rowCount(), 1)
+    def test_the_far_right_publishing_tab_has_the_publish_buttons_and_the_published_loader(self):
+        window = self.window()
+        tab = window.tabs.widget(window.tabs.count() - 1)
+        self.assertEqual(window.tabs.tabText(window.tabs.count() - 1), "Publishing")
+        for widget in (window.published_loader, window.publish_rig_button, window.publish_look_button):
+            self.assertTrue(tab.isAncestorOf(widget))
+        self.assertFalse(hasattr(window, "build_button"), "Build Rig is on the rig tile")
+        self.assertFalse(hasattr(window, "publish_button"), "there is no Publish menu")
+        window.session.context.set_asset(VILLAIN)
+        window.session.changed.emit()
+        self.assertFalse(window.publish_rig_button.isEnabled(), "no rig to publish")
 
-    def test_a_message_shows_only_when_there_is_one(self):
+    def test_a_message_shows_only_when_there_is_one_and_one_line_of_it(self):
         session = FakeSession(self.root)
         window = self.window(session)
         window.show()
-        self.assertFalse(window.files_message.isVisible())
-        session.files.rows, session.files.message = [], "Pick an asset."
+        self.assertFalse(window.files_notice.isVisible())
+        session.files.rows, session.files.message = [], "Pick an asset.\nThen pick its rig."
         session.changed.emit()
-        self.assertEqual((window.files_message.isVisible(), window.files_message.text()), (True, "Pick an asset."))
+        self.assertEqual((window.files_notice.isVisible(), window.files_notice.label.text()), (True, "Pick an asset."))
+        self.assertEqual(window.files_notice.details, "Pick an asset.\nThen pick its rig.")
 
     # ---- errors ----
 
@@ -757,8 +792,28 @@ class EditorView(unittest.TestCase):
         session = FakeSession(self.root)
         window = self.window(session)
         session.files.error = "There are no joints in the scene."
-        window.files_table.buttons[("skeleton", "save")].click()
+        self.press(window, "save")
         self.assertEqual(window.status_label.text(), "There are no joints in the scene.")
+
+    def test_twenty_errors_are_counted_not_spread_over_the_window(self):
+        session = FakeSession(self.root)
+        window = self.window(session)
+        session.files.error = "\n".join(f"module{number}: bad socket" for number in range(20))
+        self.press(window, "save")
+        self.assertEqual(window.status_label.text().count("\n"), 0, "the status line says one line of it")
+        self.assertIn("module0: bad socket", window.status_label.text())
+        self.assertEqual(window.issues.buttons["error"].text(), "20")
+        self.assertTrue(window.issues.buttons["error"].isVisibleTo(window))
+        from PySide6 import QtWidgets
+        window.issues.buttons["error"].click()
+        popup = window.issues.popup
+        view = popup.findChild(QtWidgets.QListWidget)
+        self.assertEqual(view.count(), 20)
+        self.assertLessEqual(popup.height(), 240, "the popup scrolls instead of growing")
+        popup.close()
+        session.files.error = None
+        self.press(window, "save")
+        self.assertFalse(window.issues.buttons["error"].isVisibleTo(window), "the next command clears the errors")
 
     def test_an_invalid_typed_id_is_reported_not_raised(self):
         import bmaya.core.asset
@@ -894,11 +949,11 @@ class EditorView(unittest.TestCase):
         session = FakeSession(self.root)
         window = self.window(session)
         self.show_markup(window)
-        self.assertFalse(window.markup_warnings.isVisible())
+        self.assertFalse(window.issues.buttons["warning"].isVisibleTo(window))
         session.markup.warnings = ["2 joints share side Center and usage 'arm': a, b"]
         session.markup.changed.emit()
-        self.assertTrue(window.markup_warnings.isVisible())
-        self.assertIn("share side Center", window.markup_warnings.text())
+        self.assertTrue(window.issues.buttons["warning"].isVisibleTo(window))
+        self.assertIn("share side Center", window.issues.lines["warning"][0])
 
     def test_selected_controls_are_listed_and_cannot_be_edited(self):
         import rigmodules.query
@@ -932,10 +987,10 @@ class EditorView(unittest.TestCase):
         window.show()
         window.tabs.setCurrentWidget(window.shapes_tab)
 
-    def test_the_tabs_are_files_markup_shapes_naming_and_guides(self):
+    def test_the_tabs_are_files_markup_shapes_naming_guides_and_publishing(self):
         window = self.window()
         self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())],
-                         ["Files", "Markup", "Shapes", "Naming", "Guides"])
+                         ["Files", "Markup", "Shapes", "Naming", "Guides", "Publishing"])
 
     # ---- the Guides tab ----
 
