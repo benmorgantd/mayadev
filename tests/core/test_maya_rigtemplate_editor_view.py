@@ -158,13 +158,26 @@ class EditorTest(unittest.TestCase):
         self.assertEqual(re.sub("<[^>]+>", "", self.window.counts_label.text()), "5 modules · 1 constraints · 0 errors")
         self.assertFalse(self.window.errors_notice.isVisible())
 
-    def test_dag_edges_are_drawn_and_implicit_ones_only_on_request(self):
-        self.assertIn(("root_00_M_MOD", "spine_00_M_MOD"), self.shown_edges("dag"))
-        self.assertEqual([e for e in self.scene.edges if e.edge.implicit and e.isVisible()], [])
+    def test_edge_options_are_on_by_default_and_remembered(self):
+        self.assertTrue(self.window.implicit_action.isChecked())
+        self.assertTrue(self.window.constraint_edges_action.isChecked())
         self.window.implicit_action.trigger()
+        self.window.constraint_edges_action.trigger()
+        again = type(self.window)(FakeSource(self.path), prompter=self.prompter, settings=self.settings)
+        self.addCleanup(again.close)
+        self.assertFalse(again.implicit_action.isChecked())
+        self.assertFalse(again.constraint_edges_action.isChecked())
+        self.assertFalse(again.scene.show_implicit)
+        self.assertFalse(again.scene.show_constraint_edges)
+
+    def test_dag_edges_are_drawn_and_implicit_ones_can_be_turned_off(self):
+        self.assertIn(("root_00_M_MOD", "spine_00_M_MOD"), self.shown_edges("dag"))
         self.assertTrue([e for e in self.scene.edges if e.edge.implicit and e.isVisible()])
+        self.window.implicit_action.trigger()
+        self.assertEqual([e for e in self.scene.edges if e.edge.implicit and e.isVisible()], [])
 
     def test_driver_edges_show_for_the_selected_pill_or_module_or_when_asked(self):
+        self.window.constraint_edges_action.trigger()   # off: on is the default
         self.assertEqual(self.shown_edges("driver"), set())
         self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
         self.assertEqual(len(self.shown_edges("driver")), 2)
@@ -173,8 +186,19 @@ class EditorTest(unittest.TestCase):
         self.scene.nodes["arm_00_L_MOD"].setSelected(True)
         self.assertEqual(len(self.shown_edges("driver")), 2)
         self.scene.clearSelection()
-        self.window.constraint_edges_action.trigger()
+        self.window.constraint_edges_action.trigger()   # on again
         self.assertEqual(len(self.shown_edges("driver")), 2)
+
+    def test_constraint_and_implicit_edges_are_half_faded_until_their_constraint_or_module_is_selected(self):
+        def opacities(kind):
+            return {round(e.opacity(), 2) for e in self.scene.edges if e.isVisible() and (e.edge.kind == kind if kind == "driver" else e.edge.implicit)}
+        self.scene.clearSelection()
+        self.assertEqual(opacities("driver"), {0.5})
+        self.assertEqual(opacities("implicit"), {0.5})
+        self.assertEqual({round(e.opacity(), 2) for e in self.scene.edges if e.isVisible() and e.edge.kind == "dag" and not e.edge.implicit}, {1.0})
+        self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
+        selected = {e.edge.target: round(e.opacity(), 2) for e in self.scene.edges if e.isVisible() and e.edge.kind == "driver"}
+        self.assertEqual(set(selected.values()), {1.0})   # both its drivers are lit
 
     def test_collapse_modes_change_the_box(self):
         item = self.scene.nodes["spine_00_M_MOD"]

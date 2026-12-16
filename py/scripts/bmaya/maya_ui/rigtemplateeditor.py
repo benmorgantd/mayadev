@@ -31,6 +31,9 @@ from bmaya.maya_ui.graphview import items as graph_items, minimap, scene as grap
 
 OBJECT_NAME = "bmayaRigTemplateEditor"
 DEFAULT_SIZE = (1400, 850)
+SETTING_IMPLICIT = "showImplicitParents"
+SETTING_CONSTRAINT_EDGES = "showConstraintEdges"
+OPEN_FRAME_MS = 400  # after opening, a resize re-frames everything for this long (the maximize settles)
 TEMPLATE_FILTER = "Rig templates (*.json);;All files (*)"
 ORGANIZATION = "bmaya"
 APPLICATION = "RigTemplateEditor"
@@ -115,6 +118,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.template: dict = {}
         self._loading = False
         self._frame_on_show = False
+        self._framing_open = False
         self.undo_stack = QtGui.QUndoStack(self)
 
         self.scene = graph_scene.GraphScene(self)
@@ -312,12 +316,16 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             helpmenu.add_action(mode_menu, f"{mode.capitalize()}: all", lambda mode=mode: self.scene.set_default_mode(mode), f"Every node {mode}.",
                                 usage_id=f"rig_template_editor.collapse_all.{mode}")
         view_menu.addSeparator()
-        self.implicit_action = helpmenu.add_action(view_menu, "Show Implicit Parents", lambda: self.scene.set_edge_options(show_implicit=self.implicit_action.isChecked()),
+        self.implicit_action = helpmenu.add_action(view_menu, "Show Implicit Parents", self._edge_options_changed,
                                                    "Draw the default parent: a plug the template does not list attaches to layout_00_M_MOD.end.", checkable=True,
                                                    usage_id="rig_template_editor.toggle_implicit_parents")
-        self.constraint_edges_action = helpmenu.add_action(view_menu, "Show All Constraint Edges", lambda: self.scene.set_edge_options(
-            show_constraint_edges=self.constraint_edges_action.isChecked()), "Draw every driver edge. Otherwise only those of the selected constraint or module.", checkable=True,
-            usage_id="rig_template_editor.toggle_constraint_edges")
+        self.constraint_edges_action = helpmenu.add_action(view_menu, "Show All Constraint Edges", self._edge_options_changed,
+                                                           "Draw every driver edge. Otherwise only those of the selected constraint or module.", checkable=True,
+                                                           usage_id="rig_template_editor.toggle_constraint_edges")
+        # Both are on by default, and the choice is remembered between sessions
+        self.implicit_action.setChecked(self.settings.value(SETTING_IMPLICIT, True, type=bool))
+        self.constraint_edges_action.setChecked(self.settings.value(SETTING_CONSTRAINT_EDGES, True, type=bool))
+        self.scene.set_edge_options(show_implicit=self.implicit_action.isChecked(), show_constraint_edges=self.constraint_edges_action.isChecked())
         self.navigator_action = helpmenu.add_action(view_menu, "Show Navigator", lambda: self.navigator.setVisible(self.navigator_action.isChecked()),
                                                     "The overview in the bottom right corner.", checkable=True,
                                                     usage_id="rig_template_editor.toggle_navigator")
@@ -795,6 +803,23 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         super().showEvent(event)
         if self._frame_on_show:
             self._frame_on_show = False
+            QtCore.QTimer.singleShot(0, lambda: self.view.frame(False))
+        # The window opens maximized, and the system sizes it after it is shown: frame again at the final size, for a moment only
+        self._framing_open = True
+        QtCore.QTimer.singleShot(OPEN_FRAME_MS, self._stop_framing_open)
+
+    def _edge_options_changed(self) -> None:
+        implicit, constraint_edges = self.implicit_action.isChecked(), self.constraint_edges_action.isChecked()
+        self.scene.set_edge_options(show_implicit=implicit, show_constraint_edges=constraint_edges)
+        self.settings.setValue(SETTING_IMPLICIT, implicit)
+        self.settings.setValue(SETTING_CONSTRAINT_EDGES, constraint_edges)
+
+    def _stop_framing_open(self) -> None:
+        self._framing_open = False
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if self._framing_open:
             QtCore.QTimer.singleShot(0, lambda: self.view.frame(False))
 
 

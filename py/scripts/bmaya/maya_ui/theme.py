@@ -240,6 +240,15 @@ QFrame#collapsibleSection QWidget#collapsibleBody
     background: transparent;
 }
 
+/* the line between the items of a list of multi-line rows (bmaya.maya_ui.templatefields.ListField) */
+QFrame#listSeparator
+{
+    background: $border;
+    border: none;
+    min-height: 1px;
+    max-height: 1px;
+}
+
 QPushButton#sectionHeader
 {
     background: $header;

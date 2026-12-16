@@ -153,9 +153,10 @@ class ListField(QtWidgets.QWidget):
     changed = QtCore.Signal(list)
 
     def __init__(self, make_row, add_text: str, add_tip: str, remove_tip: str, parent: QtWidgets.QWidget | None = None,
-                 minimum: int = 0, maximum: int | None = None) -> None:
+                 minimum: int = 0, maximum: int | None = None, separators: bool = False) -> None:
+        """`separators` draws a line between the rows, for rows of several lines (a driver), so a row's lines read as one item."""
         super().__init__(parent)
-        self.minimum, self.maximum = minimum, maximum
+        self.minimum, self.maximum, self.separators = minimum, maximum, separators
         self._make_row, self._remove_tip = make_row, remove_tip
         self._rows: list[tuple[QtWidgets.QWidget, QtWidgets.QWidget]] = []
         outer = QtWidgets.QVBoxLayout(self)
@@ -193,6 +194,13 @@ class ListField(QtWidgets.QWidget):
         fixed_height(row)
         layout.addWidget(chooser, 1)
         layout.addWidget(remove)
+        row.separator = None
+        if self.separators:
+            row.separator = QtWidgets.QFrame()   # above the row; the first row's is hidden
+            row.separator.setObjectName("listSeparator")
+            row.separator.setFixedHeight(1)
+            row.separator.setVisible(bool(self._rows))
+            self._rows_layout.addWidget(row.separator)
         self._rows_layout.addWidget(row)
         self._rows.append((row, chooser))
         chooser.changed.connect(lambda _value: self.changed.emit(self.value()))
@@ -203,6 +211,12 @@ class ListField(QtWidgets.QWidget):
         self._rows_layout.removeWidget(row)
         row.hide()
         row.deleteLater()
+        if row.separator is not None:
+            self._rows_layout.removeWidget(row.separator)
+            row.separator.hide()
+            row.separator.deleteLater()
+        if index == 0 and self._rows and self._rows[0][0].separator is not None:
+            self._rows[0][0].separator.hide()   # the new first row has nothing above it
 
     def _add_clicked(self) -> None:
         if self.maximum is None or len(self._rows) < self.maximum:
@@ -276,7 +290,8 @@ class DriverRow(QtWidgets.QWidget):
 
 class DriverList(ListField):
     def __init__(self, choices: Iterable[str] = (), parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__(lambda: DriverRow(choices), "Add Driver", "Add a driver to the end of the list.", "Remove this driver.", parent)
+        super().__init__(lambda: DriverRow(choices), "Add Driver", "Add a driver to the end of the list.", "Remove this driver.", parent,
+                         separators=True)
 
 
 class RefField(QtWidgets.QWidget):
@@ -361,7 +376,8 @@ class SolverDriverRow(QtWidgets.QWidget):
 
 class SolverDriverList(ListField):
     def __init__(self, choices: Iterable[str] = (), mode: str = "matrix", parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__(lambda: SolverDriverRow(choices, self.mode), "Add Driver", "Add a driver to the end of the list.", "Remove this driver.", parent)
+        super().__init__(lambda: SolverDriverRow(choices, self.mode), "Add Driver", "Add a driver to the end of the list.", "Remove this driver.", parent,
+                         separators=True)
         self.mode = mode
 
     def set_mode(self, mode: str) -> None:

@@ -183,6 +183,18 @@ class ConstraintFormTest(unittest.TestCase):
         self.assertEqual([row.value()["label"] for row in rows], ["Layout", "Spine"])
         self.assertEqual([row.value()["weight"] for row in rows], [None, None])
 
+    def test_driver_rows_are_divided_by_a_line_and_the_first_has_none_above(self):
+        from bmaya.maya_ui import templatefields
+        self.scene.clearSelection()
+        self.scene.pill_for["shoulderSpace_00_L_CON"].setSelected(True)
+        driver_list = self.window.inspector.widget().findChildren(templatefields.DriverList)[0]
+        lines = driver_list.findChildren(QtWidgets.QFrame, "listSeparator")
+        self.assertEqual(len(lines), 2)
+        self.assertEqual([not line.isHidden() for line in lines], [False, True])   # none above the first driver
+        driver_list._remove_clicked(driver_list._rows[0][0])
+        lines = [line for line in driver_list.findChildren(QtWidgets.QFrame, "listSeparator") if not line.isHidden()]
+        self.assertEqual(lines, [])   # the driver left is the first
+
     def test_driver_rows_keep_their_full_height_at_any_font_size_and_window_height(self):
         """The drivers list fills its minimum size: a row is never squeezed below what its fields need, so a short window scrolls."""
         from bmaya.maya_ui import templatefields, theme

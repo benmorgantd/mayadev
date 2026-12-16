@@ -535,8 +535,16 @@ class GraphScene(QtWidgets.QGraphicsScene):
         if source_group is not None and source_group is target_group:
             return False
         if edge.kind == rig_graph.DRIVER and not self.show_constraint_edges:
-            pill = self.pill_for[edge.target]
-            return pill.isSelected() or self.nodes[target_host].isSelected()
+            return self._edge_active(edge)
+        return True
+
+    def _edge_active(self, edge: rig_graph.Edge) -> bool:
+        """Whether what a constraint or implicit wire belongs to is selected: the constraint's pill or its module, or for an implicit
+        parent either end. Other wires are always active."""
+        if edge.kind == rig_graph.DRIVER:
+            return self.pill_for[edge.target].isSelected() or self.nodes[self._host_of(edge.target)].isSelected()
+        if edge.implicit:
+            return self.nodes[edge.source].isSelected() or self.nodes[self._host_of(edge.target)].isSelected()
         return True
 
     def update_edges(self) -> None:
@@ -549,3 +557,4 @@ class GraphScene(QtWidgets.QGraphicsScene):
             if shown:
                 edge_item.set_ends(self._end(edge.source, True, edge.source_port), self._end(edge.target, False, edge.target_port))
                 edge_item.set_highlight(edge_item.isSelected())
+                edge_item.set_faded(not self._edge_active(edge))
