@@ -143,14 +143,13 @@ def rename_entry(template: dict, key: str, old: str, new: str) -> None:
     entry["name"] = new
 
 
-def _refuse_owned_plug(template: dict, target: str) -> None:
-    """A plug whose control has its module's own space (a TwoBoneIk's pole or settings control) takes no plug constraint: its drivers go
-    on `targetControl`, on top of that space. The editor never offers such a plug, so this catches a caller that names one."""
+def _refuse_slot_only_plug(template: dict, target: str) -> None:
+    """A plug whose control takes slot drivers (a TwoBoneIk's pole or settings control) takes no plug constraint: its drivers go on
+    `targetControl`. The editor never offers such a plug, so this catches a caller that names one."""
     module, _dot, plug = target.partition(".")
     entry = next((e for e in template.get("rigModules", []) or [] if isinstance(e, dict) and e.get("name") == module), None)
-    reason = rig_graph.owned_plugs(entry).get(plug) if entry else None
-    if reason:
-        raise EditError(f"{target} has its module's own space, so it takes no plug constraint ({reason}). Use its control: your drivers then apply on top of that space.")
+    if entry and plug in rig_graph.slot_only_plugs(entry):
+        raise EditError(f"{target} takes no plug constraint: its control takes drivers on the module itself. Use its control (a Control of kind slot).")
 
 
 _DEFAULT_CONSTRAINT_NAME = re.compile(r"^space_\d{2,}_[LRM]_CON$")
@@ -192,7 +191,7 @@ def add_constraint(template: dict, constraint_type: str, target: str = "") -> st
     if constraint_type != types[0]:
         entry["type"] = constraint_type
     if target:
-        _refuse_owned_plug(template, target)
+        _refuse_slot_only_plug(template, target)
         entry["target"] = target
     entry["drivers"] = []
     template.setdefault("constraints", []).append(entry)
@@ -207,7 +206,7 @@ def set_constraint_target(template: dict, name: str, target: object) -> None:
         _module, dot, plug = target.strip().partition(".")
         if not dot or not plug:
             raise EditError(f"Write the target as module.childPlug, not {target!r}.")
-        _refuse_owned_plug(template, target.strip())
+        _refuse_slot_only_plug(template, target.strip())
         entry.pop("targetControl", None)
         entry["target"] = target.strip()
     elif isinstance(target, (list, tuple)) and len(target) == 2 and str(target[1]).strip():

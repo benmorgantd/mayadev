@@ -197,15 +197,12 @@ class Inspector(QtWidgets.QScrollArea):
         control = templatefields.ControlField(rig_graph.control_choices(template), "module · control")
         control.set_value(str(entry.get("target") or ""), entry.get("targetControl"))
         control.setToolTip("The control that gets the spaces, from every control of the template's modules. plug: a control on a child plug of its "
-                           "own, which takes one constraint. slot: a control with no child plug, such as an FkChain control after the first. owned: "
-                           "a control that keeps its module's own space (a TwoBoneIk's pole and settings) and takes your drivers on top. "
-                           "A control that is not listed can be typed as module.childPlug or as side, usage.")
+                           "own, which takes one constraint. slot: a control that takes drivers on its module, such as an FkChain control after the "
+                           "first or a TwoBoneIk's pole and settings (a pole follows its own IK handle through a driver; it takes no other control "
+                           "of its limb). A control that is not listed can be typed as module.childPlug or as side, usage.")
         control.changed.connect(lambda value: self._emit(f"Set target of {name_of}", functools.partial(
             edit.set_constraint_target, name=name_of, target=value)))
         form.addRow("Control", control)
-        note = self._owned_note(template, node)
-        if note is not None:
-            form.addRow("", note)
         mirror = QtWidgets.QCheckBox("Mirror to the other side")
         mirror.setChecked(bool(entry.get("mirror", False)))
         mirror.setToolTip("Builds the same constraint on the other side. The target must be on a Left or Right module.")
@@ -242,22 +239,6 @@ class Inspector(QtWidgets.QScrollArea):
         self.update_problems(node)
         page.settle()
         self.shown_id = node.id
-
-    def _owned_note(self, template: dict, node: rig_graph.Node) -> QtWidgets.QLabel | None:
-        """What a module-owned control is, when the constraint's module has one (a TwoBoneIk's pole or settings control): it keeps its own
-        space and takes your drivers on top, and is chosen with Target control, never as a Target plug."""
-        module = rig_graph.split_ref(node.targets[0])[0] if node.targets else ""
-        try:
-            owned = rig_graph.owned_plugs(edit.find_entry(template, "rigModules", module)) if module else {}
-        except edit.EditError:
-            return None
-        if not owned:
-            return None
-        lines = [f"{plug}: has its module's own space, which your drivers sit on top of. An own-module driver is refused ({reason})." for plug, reason in owned.items()]
-        label = QtWidgets.QLabel("This module has controls with their own space.\n" + "\n".join(lines))
-        label.setWordWrap(True)
-        label.setToolTip("Such a control is written as a side and usage, never as a child plug. The weights of your drivers are space_<label> channels beside the module's own space channel. A control with locked channels is not held when a weight changes.")
-        return label
 
     def show_solver(self, template: dict, node: rig_graph.Node) -> None:
         """A pose solver: the plugs it corrects, what drives it and how its poses are blended. The poses themselves are in the pose file."""

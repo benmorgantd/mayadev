@@ -324,7 +324,7 @@ class RefField(QtWidgets.QWidget):
 
 class ControlField(QtWidgets.QWidget):
     """One searchable chooser of the control a constraint sits on, from every control of the template's modules, each with its kind (plug,
-    slot, owned). `changed` sends what `edit.set_constraint_target` takes: `module.plug` for a plug control, `[side, usage]` for any other.
+    slot). `changed` sends what `edit.set_constraint_target` takes: `module.plug` for a plug control, `[side, usage]` for any other.
     Typed text that is not in the list is read as `module.plug`, or as `side, usage`, so a control the schema does not list can be typed."""
 
     changed = QtCore.Signal(object)

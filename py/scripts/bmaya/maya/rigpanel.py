@@ -50,50 +50,22 @@ class ControlGroup:
 
 @dataclasses.dataclass(frozen=True)
 class SpaceState:
-    """The space switch of the one selected control: the control, its constraint ("" for a module-owned space such
-    as the TwoBoneIk pole's), the space labels in order, and the index of the space the control is in.
+    """The space switch of the one selected control: the control, its constraint (a slot control's drivers name the control itself),
+    the space labels in order, and the index of the space the control is in.
 
-    A constraint blends its drivers: weights holds each driver's weight in the order of labels, and current is the
-    index of the one driver at weight 1 with every other at 0, or -1 for a blend. A module-owned space has no weights
-    and names its module. A module-owned control that also takes the user's drivers (the pole, the settings control) has
-    them in `layers`, a second layer of kind "drivers" on top of the owned one: see user_drivers."""
+    The control blends its drivers: weights holds each driver's weight in the order of labels, and current is the
+    index of the one driver at weight 1 with every other at 0, or -1 for a blend."""
 
     control: str
     constraint: str
     labels: tuple[str, ...]
     current: int
     weights: tuple[float, ...] = ()
-    module: str = ""
-    layers: tuple[rigmodules.query.SpaceLayer, ...] = ()
 
     @property
     def blendable(self) -> bool:
-        """Whether the drivers have weights to set and switch between: a constraint space does, a module-owned one does
-        not (its user drivers, when it has them, are in user_drivers)."""
+        """Whether the drivers have weights to set and switch between."""
         return bool(self.constraint)
-
-    @property
-    def user_drivers(self) -> rigmodules.query.SpaceLayer | None:
-        """The user's drivers layered on a module-owned space, or None. A constraint's own drivers are the space itself
-        and are not repeated here."""
-        if not self.module:
-            return None
-        return next((layer for layer in self.layers if layer.kind == "drivers"), None)
-
-    @property
-    def driver_note(self) -> str:
-        """For a module-owned control with user drivers: the owned space and what the drivers do on top of it, such as
-        "Space: Ik. Chest 1.00 overrides it", or "" when the control has no user drivers. Weights summing to 1 or more
-        count as an override and anything less as a blend (a label for the animator, not the solve's arithmetic)."""
-        drivers = self.user_drivers
-        if drivers is None:
-            return ""
-        owned = f"Space: {self.labels[self.current]}" if 0 <= self.current < len(self.labels) else "Space: none"
-        active = [f"{label} {weight:.2f}" for label, weight in zip(drivers.labels, drivers.weights) if weight > 0.0]
-        if not active:
-            return f"{owned}. Your drivers are at 0, so it follows the module's space."
-        full = sum(drivers.weights) >= 1.0
-        return f"{owned}. {', '.join(active)} {'overrides it' if full else 'blends with it'}."
 
 
 @dataclasses.dataclass(frozen=True)
@@ -259,7 +231,7 @@ class RigPanelSession:
                 found = None
             if found is not None:
                 current = sole_driver(found.weights) if found.constraint else found.current
-                space = SpaceState(controls[0], found.constraint, found.labels, current, found.weights, found.module, found.layers)
+                space = SpaceState(controls[0], found.constraint, found.labels, current, found.weights)
         if space != self.space:
             self.space = space
             self.spaces_changed.emit()
@@ -274,26 +246,21 @@ class RigPanelSession:
         index = space.labels.index(label)
         if index == space.current:
             return
-        if space.blendable:
-            self.set_weights([1.0 if i == index else 0.0 for i in range(len(space.labels))], key=key)
-            return
-        self._switch("Switch space", space, key, lambda: cmds.setRigControlSpace(space.control, label=label))
+        self.set_weights([1.0 if i == index else 0.0 for i in range(len(space.labels))], key=key)
 
     def set_weights(self, weights: list[float], key: bool = False) -> None:
         """Sets every driver's weight on the selected control's constraint, one per driver in the order of the labels, 0 to
         1. The control keeps its place in the world. With key, it is keyed on the previous frame first and on the current
-        frame after. One undo reverts all of it. For a module-owned control the weights are its user drivers' (user_drivers),
-        and its own space is left as it is."""
+        frame after. One undo reverts all of it."""
         space = self._space()
-        drivers = space.user_drivers
-        if not space.blendable and drivers is None:
-            raise RuntimeError(f"{space.control}'s space is not a constraint: it has no weights. Switch it with set_space.")
-        labels, current = (space.labels, space.weights) if drivers is None else (drivers.labels, drivers.weights)
+        if not space.blendable:
+            raise RuntimeError(f"{space.control} has no weights to set.")
+        labels, current = space.labels, space.weights
         if len(weights) != len(labels):
             raise RuntimeError(f"{space.control} has {len(labels)} drivers and {len(weights)} weights were given.")
         if tuple(weights) == current:
             return
-        # A constraint is set through its node, and a slot override (a module-owned control's drivers) through the control.
+        # A constraint is set through its node, and a slot override (a pole's or an FkChain control's drivers) through the control.
         target = space.constraint or space.control
         self._switch("Set driver weights", space, key, lambda: rigmodules.constraint.set_weights(target, list(weights)))
 

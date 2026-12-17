@@ -70,11 +70,11 @@ class ConstraintEditTest(unittest.TestCase):
         with self.assertRaises(edit.EditError):
             edit.set_constraint_target(template, name, "arm_00_L_MOD")
 
-    def test_a_plug_whose_control_has_its_modules_own_space_is_refused_as_a_target(self):
+    def test_a_plug_whose_control_takes_slot_drivers_is_refused_as_a_target(self):
         template = self.template()
         name = edit.add_constraint(template, "Parent")
         before = copy.deepcopy(template)
-        with self.assertRaisesRegex(edit.EditError, "own space"):
+        with self.assertRaisesRegex(edit.EditError, "takes no plug constraint"):
             edit.set_constraint_target(template, name, "arm_00_L_MOD.pole")
         with self.assertRaises(edit.EditError):
             edit.add_constraint(template, "Parent", target="arm_00_L_MOD.settings")
@@ -145,18 +145,18 @@ ARM = {"moduleType": "TwoBoneIk", "name": "arm_00_L_MOD", "side": "Left",
 class ControlChoiceTest(unittest.TestCase):
     def test_the_choices_list_each_control_with_its_kind_and_leave_out_derived_ones(self):
         choices = {choice.usage: choice for choice in rig_graph.control_choices({"rigModules": [ARM]}) if choice.side}
-        self.assertEqual(choices["armPole"].kind, "owned")
-        self.assertEqual(choices["armSettings"].kind, "owned")
+        self.assertEqual(choices["armPole"].kind, "slot")
+        self.assertEqual(choices["armSettings"].kind, "slot")
         self.assertEqual(choices["armPole"].target, ["Left", "armPole"])
         self.assertEqual(choices["lowerArm"].kind, "slot")
         self.assertEqual(choices["armIK"].kind, "plug")
         self.assertEqual(choices["armIK"].target, "arm_00_L_MOD.ik")
-        self.assertIn("arm_00_L_MOD · armPole  (owned)", [choice.label for choice in rig_graph.control_choices({"rigModules": [ARM]})])
+        self.assertIn("arm_00_L_MOD · armPole  (slot)", [choice.label for choice in rig_graph.control_choices({"rigModules": [ARM]})])
 
     def test_the_kind_of_a_constraints_control_comes_from_the_schema(self):
         template = {"rigModules": [ARM]}
         self.assertEqual(rig_graph.control_kind(template, {"target": "arm_00_L_MOD.ik"}), "plug")
-        self.assertEqual(rig_graph.control_kind(template, {"targetControl": ["Left", "armPole"]}), "owned")
+        self.assertEqual(rig_graph.control_kind(template, {"targetControl": ["Left", "armPole"]}), "slot")
         self.assertEqual(rig_graph.control_kind(template, {"targetControl": ["Left", "lowerArm"]}), "slot")
         self.assertEqual(rig_graph.control_kind(template, {"targetControl": ["Left", "typedByHand"]}), "")
         self.assertEqual(rig_graph.control_kind(template, {}), "")
@@ -170,9 +170,6 @@ class ControlChoiceTest(unittest.TestCase):
         several = rig_graph.weights_note("slot", two)
         self.assertIn("keyable", several)
         self.assertIn("space_Chest, space_World", several)
-        owned = rig_graph.weights_note("owned", one)   # an owned control keeps its own space, so one driver is still a channel beside it
-        self.assertIn("own space stays", owned)
-        self.assertIn("space_Chest", owned)
         self.assertIn("space_spine_00_M_MOD.end", rig_graph.weights_note("plug", ["spine_00_M_MOD.end", "layout_00_M_MOD.end"]))   # the label defaults to the id
 
     def test_a_ribbons_tweakers_are_drivers_and_not_choices(self):
@@ -223,19 +220,21 @@ class ConstraintGraphTest(unittest.TestCase):
         template = {"rigModules": modules, "constraints": [dict({"name": "space_00_M_CON", "drivers": [{"driver": "layout_00_M_MOD.end"}]}, **changes)]}
         return rig_graph.build_graph(template)
 
-    def test_the_pole_and_settings_are_owned_and_not_offered_as_target_plugs(self):
+    def test_the_pole_and_settings_take_slot_drivers_and_are_not_offered_as_target_plugs(self):
         entry = next(module for module in base.TEMPLATE["rigModules"] if module["name"] == "arm_00_L_MOD")
-        owned = rig_graph.owned_plugs(entry)
-        self.assertEqual(sorted(owned), ["pole", "settings"])
-        self.assertIn("Ik space", owned["pole"])
+        self.assertEqual(sorted(rig_graph.slot_only_plugs(entry)), ["pole", "settings"])
         plugs = rig_graph.ref_choices(base.TEMPLATE)[0]
         self.assertNotIn("arm_00_L_MOD.pole", plugs)
         self.assertNotIn("arm_00_L_MOD.settings", plugs)
-        self.assertIn("arm_00_L_MOD.ik", plugs)   # the ik control has no owned space
+        self.assertIn("arm_00_L_MOD.ik", plugs)   # the ik control takes a plug constraint
 
-    def test_a_plug_target_on_an_owned_control_points_to_target_control(self):
+    def test_a_plug_target_on_a_slot_only_control_points_to_the_control_chooser(self):
         graph, name = self.build(target="arm_00_L_MOD.pole", drivers=[{"driver": "layout_00_M_MOD.end"}])
-        self.assertTrue(any("Pick its control as an owned control" in error for error in graph.nodes[name].errors), graph.nodes[name].errors)
+        self.assertTrue(any("takes no plug constraint" in error for error in graph.nodes[name].errors), graph.nodes[name].errors)
+
+    def test_the_pole_follows_its_ik_control_through_a_driver_and_the_graph_has_no_error(self):
+        graph, name = self.build(targetControl=["Left", "armPole"], drivers=[{"driver": "arm_00_L_MOD.armIK_00_L", "label": "Ik", "weight": 1.0}])
+        self.assertEqual(graph.nodes[name].errors, [])
 
     def test_a_target_control_sits_on_the_module_that_lists_its_joint(self):
         modules = [{"moduleType": "FkChain", "name": "a_00_M_MOD", "moduleArgs": {"joints": [["Center", "a_00"], ["Center", "a_01"]]}},
@@ -244,7 +243,7 @@ class ConstraintGraphTest(unittest.TestCase):
         self.assertEqual([pill.id for pill in graph.pills_for("b_00_M_MOD")], ["space_00_M_CON"])
         self.assertEqual(graph.nodes["space_00_M_CON"].errors, [])   # it was an error, "names no module", from the list turned into text
 
-    def test_an_owned_control_is_found_by_the_modules_control_name(self):
+    def test_a_slot_control_on_a_plug_is_found_by_the_modules_control_name(self):
         modules = [{"moduleType": "TwoBoneIk", "name": "arm_00_L_MOD", "side": "Left",
                     "moduleArgs": {"controlName": "arm", "joints": [["Left", "upperArm"], ["Left", "lowerArm"], ["Left", "hand"]]}}]
         graph = self.graph_of(modules, targetControl=["Left", "armPole"])
@@ -297,7 +296,7 @@ class ConstraintFormTest(unittest.TestCase):
         self.assertEqual([pill.node.id for pill in self.scene.nodes["neck_00_M_MOD"].pill_items], ["space_00_M_CON"])
         self.assertEqual(self.window.inspector.shown_id, "space_00_M_CON")
 
-    def test_one_chooser_lists_plug_slot_and_owned_controls_and_writes_each_the_way_it_is_reached(self):
+    def test_one_chooser_lists_plug_and_slot_controls_and_writes_each_the_way_it_is_reached(self):
         from bmaya.maya_ui import templatefields
         self.window.add_constraint("Parent")
         chooser = self.window.inspector.widget().findChildren(templatefields.ControlField)[0]
@@ -359,11 +358,10 @@ class ConstraintFormTest(unittest.TestCase):
             if label == "Spine":
                 self.assertIn("rig data", note.text())
         self.assertIn("space_Spine, space_World", note.text())
-        owned = [text for text in chooser.combo.items() if text.endswith("(owned)")]
-        self.assertTrue(owned, "the editor's template has no module with an owned control")
-        chooser.combo.set_value(owned[0])
-        chooser.combo.committed.emit(owned[0])
-        self.assertIn("own space stays", note.text())
+        pole = next(text for text in chooser.combo.items() if "armPole" in text)   # a slot control on a plug: no second space beside the drivers
+        chooser.combo.set_value(pole)
+        chooser.combo.committed.emit(pole)
+        self.assertIn("space_Spine, space_World", note.text())
 
     def test_a_control_the_schema_does_not_list_can_be_typed(self):
         from bmaya.maya_ui import templatefields

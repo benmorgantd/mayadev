@@ -320,7 +320,7 @@ LIMB_CONTROL_USAGES = ("upperArm", "lowerArm", "hand", "armIK", "armPole", "armS
 
 class LimbPanel(RigPanelBase):
     """The IK/FK limb in the panel (D52 phase 8): the limb the selection names, the switch with and without keys,
-    and the pole's module-owned space and the pose commands on a limb."""
+    and the pole's slot drivers and the pose commands on a limb."""
 
     def setUp(self):
         super().setUp()
@@ -463,38 +463,37 @@ class LimbPanel(RigPanelBase):
                 selected = self.cmds.ls(selection=True, long=True)
                 self.assertEqual(set(selected), set(self.cmds.ls(self.limb_controls, long=True)))
 
-    def test_the_pole_has_a_parent_and_an_ik_space_and_the_switch_keeps_it_in_place(self):
+    def add_pole_spaces(self):
+        """The pole follows its own IK handle and the layout end: two slot drivers, so the pole has keyable space_Ik and space_World."""
+        self.cmds.createRigConstraint(self.left["armPole"], driver=["arm_00_L_MOD.armIK_00_L", "layout_00_M_MOD.end"], label=["Ik", "World"])
+
+    def test_the_pole_with_two_drivers_has_a_space_switch_that_keeps_it_in_place(self):
         pole = self.left["armPole"]
+        self.add_pole_spaces()
         self.cmds.setAttr(self.left["armIK"] + ".translateX", -1)
         self.cmds.select(pole, replace=True)
         self.session.refresh_space()
-        space = self.session.space
-        self.assertEqual((space.constraint, space.labels, space.current), ("", ("Parent", "Ik"), 0))
+        self.assertEqual(self.session.space.labels, ("Ik", "World"))
+        self.assertFalse(self.cmds.attributeQuery("space", node=pole, exists=True))   # no module-owned enum
         before = self.cmds.xform(pole, query=True, worldSpace=True, matrix=True)
-        self.session.set_space("Ik")
-        self.assertEqual(self.session.space.current, 1)
+        self.session.set_space("World")
         for was, now in zip(before, self.cmds.xform(pole, query=True, worldSpace=True, matrix=True)):
             self.assertAlmostEqual(was, now, places=3)
+        self.assertEqual(self.cmds.getAttr(pole + ".space_World"), 1.0)
         self.assertFalse(self.cmds.keyframe(pole, query=True, keyframeCount=True))
 
     def test_the_pole_space_switch_keys_and_one_undo_reverts_it(self):
         pole = self.left["armPole"]
+        self.add_pole_spaces()
         self.cmds.undoInfo(state=True, infinity=True)
         self.cmds.currentTime(10)
         self.cmds.select(pole, replace=True)
         self.session.refresh_space()
-        self.session.set_space("Ik", key=True)
-        self.assertEqual(self.cmds.keyframe(pole + ".space", query=True, valueChange=True), [0.0, 1.0])
+        self.session.set_space("World", key=True)
+        self.assertEqual(self.cmds.keyframe(pole + ".space_World", query=True, valueChange=True), [0.0, 1.0])
         self.cmds.undo()
-        self.assertEqual(self.cmds.getAttr(pole + ".space"), 0)
+        self.assertEqual(self.cmds.getAttr(pole + ".space_World"), 0)
         self.assertFalse(self.cmds.keyframe(pole, query=True, keyframeCount=True))
-
-    def test_the_selection_callback_reads_the_pole_space(self):
-        self.session.watch_selection(True)
-        self.cmds.select(self.left["armPole"], replace=True)
-        self.assertEqual(self.session.space.labels, ("Parent", "Ik"))
-        self.cmds.select(self.left["hand"], replace=True)
-        self.assertIsNone(self.session.space)
 
     def test_zero_puts_the_limb_in_ik_because_ik_is_the_rest(self):
         self.cmds.setAttr(self.settings + ".ikFkBlend", 0)

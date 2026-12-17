@@ -156,20 +156,20 @@ def ref_choices(template: dict) -> tuple[list[str], list[str]]:
         if not isinstance(entry, dict) or not entry.get("name"):
             continue
         module_plugs, module_sockets = schema.port_names(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {})
-        owned = owned_plugs(entry)   # a plug whose control has its module's own space is a Target control, not a Target plug
-        plugs += [f"{entry['name']}.{plug}" for plug in module_plugs if not is_controlless(entry, plug) and plug not in owned]
+        slot_only = slot_only_plugs(entry)   # a plug whose control takes slot drivers is a Target control, not a Target plug
+        plugs += [f"{entry['name']}.{plug}" for plug in module_plugs if not is_controlless(entry, plug) and plug not in slot_only]
         sockets += [f"{entry['name']}.{socket}" for socket in module_sockets]
     return plugs, sockets
 
 
 @dataclasses.dataclass(frozen=True)
 class ControlChoice:
-    """One control a constraint can sit on: a plug control is written as `target` (`module.plug`), a slot or owned one as `targetControl`
+    """One control a constraint can sit on: a plug control is written as `target` (`module.plug`), a slot one as `targetControl`
     (`[side, usage]`)."""
     module: str
     side: str
     usage: str
-    kind: str                       # plug, slot or owned
+    kind: str                       # plug or slot
     plug: str = ""
 
     @property
@@ -192,15 +192,15 @@ def control_choices(template: dict) -> list[ControlChoice]:
         listed = [control for control in schema.controls(module_type, args) if control.kind != "derived"]
         choices += [ControlChoice(module, control.side, control.usage, control.kind, control.plug) for control in listed]
         covered = {control.plug for control in listed if control.plug}
-        owned = owned_plugs(entry)
+        slot_only = slot_only_plugs(entry)
         module_plugs, _sockets = schema.port_names(module_type, args)
         choices += [ControlChoice(module, "", plug, "plug", plug) for plug in module_plugs
-                    if plug not in covered and plug not in owned and not is_controlless(entry, plug)]
+                    if plug not in covered and plug not in slot_only and not is_controlless(entry, plug)]
     return choices
 
 
 def control_kind(template: dict, entry: dict) -> str:
-    """How the constraint `entry`'s control is reached, from RigModules' schema: "plug", "slot" or "owned", or "" when the entry names no control
+    """How the constraint `entry`'s control is reached, from RigModules' schema: "plug" or "slot", or "" when the entry names no control
     the schema lists (an older plugin, or a control typed by hand). A `target` of `module.plug` is a plug control whatever the schema says of it."""
     target, selector = entry.get("target"), entry.get("targetControl")
     if target:
@@ -217,14 +217,11 @@ def control_kind(template: dict, entry: dict) -> str:
 def weights_note(kind: str, rows: list) -> str:
     """Where the drivers' weights live, for the constraint form. A plug or slot control with one driver keeps its weight as rig data: the
     animator cannot key it. With several drivers each is a keyable `space_<label>` channel on the control, which is the animator's space switch.
-    An owned control (a TwoBoneIk's pole or settings) keeps its module's own `space` and takes your drivers on top, each as a `space_<label>`
-    channel. `rows` is a constraint's `drivers` list. "" with no drivers."""
+    `kind` is the control's kind; the note is the same for every kind. `rows` is a constraint's `drivers` list. "" with no drivers."""
     drivers = _drivers_of({"drivers": rows})
     if not drivers:
         return ""
     channels = ", ".join(f"space_{driver.label or driver.ref}" for driver in drivers)
-    if kind == "owned":
-        return f"Owned control: its module's own space stays, and your drivers sit on top of it. Weight channels: {channels}."
     if len(drivers) == 1:
         return "One driver: its weight is rig data (the weight field), not keyable. A second driver gives the control keyable space channels."
     return f"{len(drivers)} drivers: each weight is a keyable channel on the control: {channels}."
@@ -245,12 +242,10 @@ def driver_choices(template: dict) -> list[str]:
     return names
 
 
-def owned_plugs(entry: dict) -> dict[str, str]:
-    """{child plug: why its own module cannot drive it} for the plugs of one module entry whose control has the module's own space (a
-    TwoBoneIk's pole and settings control). Their controls take the user's drivers on top of that space, through `targetControl`. Empty
-    with no schema."""
-    return {port.name: port.owned for port in schema.ports(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {})
-            if port.owned and not port.outgoing}
+def slot_only_plugs(entry: dict) -> set[str]:
+    """The child plugs of one module entry whose control takes slot drivers and refuses a plug constraint (a TwoBoneIk's pole and settings
+    control). They are chosen with `targetControl`, never as a `target` plug. Empty with no schema."""
+    return {port.name for port in schema.ports(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {}) if port.slot_only and not port.outgoing}
 
 
 def default_target(template: dict, module_id: str) -> str:
@@ -502,9 +497,9 @@ def _check_constraint(graph: Graph, node: Node, entry: dict) -> None:
         own, plug = split_ref(str(entry["target"]))
         owner = graph.nodes.get(own)
         port = owner.port_info.get((False, plug)) if owner is not None else None
-        if port is not None and port.owned:
-            _problem(graph, node.id, f"{plug} has its module's own space, so it takes no plug constraint. Pick its control as an owned control: your "
-                                     f"drivers then apply on top of that space.")
+        if port is not None and port.slot_only:
+            _problem(graph, node.id, f"{plug} takes no plug constraint: its control takes drivers on the module itself. Pick its control as the "
+                                     f"Control instead.")
         for driver in node.drivers:
             if split_ref(driver.ref)[0] == own:
                 _problem(graph, node.id, f"A module cannot drive its own child plug: {driver.ref} is on {own}.")

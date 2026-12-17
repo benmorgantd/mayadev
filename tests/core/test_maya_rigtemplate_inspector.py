@@ -53,7 +53,8 @@ class InspectorTest(unittest.TestCase):
         self.assertIn("TwoBoneIk", labels)
         self.assertIn("joints *", labels)
         self.assertIn("ikFkBlend", labels)
-        self.assertIn("poleParentDefault", labels)
+        self.assertIn("poleOffset", labels)
+        self.assertNotIn("poleParentDefault", labels)   # the pole's space is a constraint now, not an argument
 
     def test_an_edit_is_one_undo_step_and_undo_restores_the_fields(self):
         self.select("arm_00_L_MOD")

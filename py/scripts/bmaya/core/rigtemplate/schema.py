@@ -46,7 +46,7 @@ class Port:
     role: str                       # chain, control, bind, ik, aim, matrix or other: the colour in the graph
     tag: str                        # a word or two for what it is: `ik control`, `bind joint 3`
     matrix_only: bool = False       # a plug with no control, which only says where a matrix comes from
-    owned: str = ""                 # not empty for a plug whose control has its module's own space (the pole, the settings control): why its own module cannot drive it
+    slot_only: bool = False         # a plug whose control takes slot drivers and refuses a plug constraint (a TwoBoneIk's pole and settings control)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -186,8 +186,8 @@ class Control:
     """One control a module has with some arguments, from getRigTemplateSchema."""
     side: str
     usage: str
-    kind: str                       # plug (on a child plug of its own), slot (no plug, takes drivers on its module), owned (a plug whose space the module owns) or derived (a driver only)
-    plug: str = ""                  # the child plug of a plug or owned control
+    kind: str                       # plug (on a child plug of its own, takes a plug constraint), slot (takes drivers on its module, with or without a plug) or derived (a driver only)
+    plug: str = ""                  # the child plug of a plug control, or of a slot control that has one (a TwoBoneIk's pole)
     driver: str = ""                # its name in the module's driver catalog
     driver_from_joint: bool = False  # the build names it from a joint's name in the skeleton, so `driver` is the name the joint's usage gives
 
@@ -212,7 +212,7 @@ def _info(module_type: str, args_text: str) -> ModuleInfo:
         result = json.loads(_schema_command(module_type, args_text))
         listed = result.get("ports", [])
         found = tuple(Port(str(port["name"]), port.get("side") == "socket", str(port.get("role", "other")), str(port.get("tag", "")),
-                           bool(port.get("matrixOnly", False)), str(port.get("owned", ""))) for port in listed)
+                           bool(port.get("matrixOnly", False)), bool(port.get("slotOnly", False))) for port in listed)
         controls = None
         if isinstance(result.get("controls"), list):
             controls = tuple(Control(str(item["side"]), str(item["usage"]), str(item.get("kind", "derived")), str(item.get("plug", "")),
