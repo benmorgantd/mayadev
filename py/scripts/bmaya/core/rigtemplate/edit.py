@@ -153,14 +153,42 @@ def _refuse_owned_plug(template: dict, target: str) -> None:
         raise EditError(f"{target} has its module's own space, so it takes no plug constraint ({reason}). Use its control: your drivers then apply on top of that space.")
 
 
+_DEFAULT_CONSTRAINT_NAME = re.compile(r"^space_\d{2,}_[LRM]_CON$")
+
+
+def _target_side_letter(template: dict, target: object, control: object) -> str:
+    """The side letter (L, R or M) of what a constraint sits on: the side of the `module.childPlug` target's module, or the side of a
+    `[side, usage]` control. M when the module is unknown or the side is not Left or Right."""
+    side = ""
+    if isinstance(control, (list, tuple)) and len(control) == 2:
+        side = str(control[0])
+    elif isinstance(target, str) and target:
+        module = target.partition(".")[0]
+        entry = next((e for e in template.get("rigModules", []) or [] if isinstance(e, dict) and e.get("name") == module), None)
+        side = str(entry.get("side") or "") if entry else ""
+    return rig_graph.SIDE_LETTERS.get(side, "M")
+
+
+def _follow_side(template: dict, entry: dict) -> None:
+    """Gives a constraint whose name is still the untouched default (`space_##_<side>_CON`) the side of its target. A name the user
+    typed, or one that already has the right side, stays."""
+    name = str(entry.get("name") or "")
+    if not _DEFAULT_CONSTRAINT_NAME.match(name):
+        return
+    letter = _target_side_letter(template, entry.get("target"), entry.get("targetControl"))
+    if name.split("_")[2] != letter:
+        entry["name"] = new_name(template, "space", letter, "CON")
+
+
 def add_constraint(template: dict, constraint_type: str, target: str = "") -> str:
     """Appends a constraint with no drivers and returns its name. It has no target unless `target` (a `module.childPlug`) is given, which
-    puts it on that module at once. The graph reports what it lacks until the sidebar fills it in. `Parent`, the default type, is left
+    puts it on that module at once and names it for that module's side (`space_00_L_CON` on a Left module; `_M_` with no target). The graph reports what it lacks until the sidebar fills it in. `Parent`, the default type, is left
     out of the entry."""
     types = schema.constraint_types()
     if constraint_type not in types:
         raise EditError(f"{constraint_type!r} is not a constraint type.")
-    entry: dict = {"name": new_name(template, "space", kind="CON")}
+    letter = _target_side_letter(template, target, None) if target else "M"
+    entry: dict = {"name": new_name(template, "space", letter, "CON")}
     if constraint_type != types[0]:
         entry["type"] = constraint_type
     if target:
@@ -185,6 +213,9 @@ def set_constraint_target(template: dict, name: str, target: object) -> None:
     elif isinstance(target, (list, tuple)) and len(target) == 2 and str(target[1]).strip():
         entry.pop("target", None)
         entry["targetControl"] = [str(target[0]), str(target[1]).strip()]
+    else:
+        return
+    _follow_side(template, entry)
 
 
 def set_constraint_drivers(template: dict, name: str, drivers: list) -> None:

@@ -36,6 +36,7 @@ DEFAULT_SIZE = (1400, 850)
 SETTING_IMPLICIT = "showImplicitParents"
 SETTING_CONSTRAINT_EDGES = "showConstraintEdges"
 SETTING_LEGEND = "showPortLegend"
+SETTING_FORCE_NEW_SCENE = "forceNewSceneOnBuild"
 OPEN_FRAME_MS = 400  # after a load or opening, every resize re-frames everything until the window has been still this long
 TEMPLATE_FILTER = "Rig templates (*.json);;All files (*)"
 ORGANIZATION = "bmaya"
@@ -191,7 +192,12 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.build_button = QtWidgets.QPushButton("Build Rig")
         self.build_button.setToolTip("Build the rig of this asset from its saved files in the open scene (the template, skeleton, shapes and "
                                      "default look). Unsaved changes to the template are saved first.")
-        for control in (QtWidgets.QLabel("Rig root"), self.asset_combo, self.rig_combo, self.use_active_button, self.build_button):
+        self.force_new_scene_check = QtWidgets.QCheckBox("Force New Scene")
+        self.force_new_scene_check.setToolTip("Open a new, empty scene before building, discarding the open scene without asking.")
+        self.force_new_scene_check.setChecked(self.settings.value(SETTING_FORCE_NEW_SCENE, False, type=bool))
+        self.force_new_scene_check.toggled.connect(lambda checked: self.settings.setValue(SETTING_FORCE_NEW_SCENE, checked))
+        for control in (QtWidgets.QLabel("Rig root"), self.asset_combo, self.rig_combo, self.use_active_button, self.build_button,
+                        self.force_new_scene_check):
             row.addWidget(control, 1 if control is self.asset_combo else 0)
         row.addStretch(1)
         row.addWidget(self.filter_edit)
@@ -401,6 +407,8 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._say(f"Building {rig}...")
         QtWidgets.QApplication.processEvents()
         try:
+            if self.force_new_scene_check.isChecked():
+                self.source.new_scene()
             rig_root = self.source.build_rig(asset_id, rig)
         except Exception as error:   # the build raises asset, plugin and Maya errors; each says what is wrong
             bmaya.core.log.error(f"Build Rig of {asset_id} rig {rig} failed: {error}")

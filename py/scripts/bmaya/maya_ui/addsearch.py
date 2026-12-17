@@ -101,6 +101,8 @@ class AddSearch(QtWidgets.QDialog):
                 self.reject()
                 return True
             if key == QtCore.Qt.Key.Key_Tab:
+                if self.results.count() == 1:
+                    self.take_current()   # one item left shown: Tab chooses it, as Enter does
                 return True   # Tab opened this popup: it does not move the focus out of it
         return super().eventFilter(watched, event)
 

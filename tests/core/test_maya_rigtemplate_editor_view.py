@@ -49,11 +49,16 @@ class FakeSource:
 
     built = None
     build_error = None
+    calls = None   # "new_scene" and "build" in the order they happened
 
     def can_build(self):
         return True
 
+    def new_scene(self):
+        self.calls = (self.calls or []) + ["new_scene"]
+
     def build_rig(self, asset_id, rig):
+        self.calls = (self.calls or []) + ["build"]
         self.built = (asset_id, rig)
         if self.build_error:
             raise RuntimeError(self.build_error)
@@ -146,6 +151,30 @@ class EditorTest(unittest.TestCase):
         self.assertFalse(self.window.build_rig())
         self.assertIsNone(self.window.source.built)
         self.assertIn("not the template of", self.window.message_label.text())
+
+    def test_force_new_scene_is_off_by_default_and_a_build_leaves_the_scene_alone(self):
+        self.assertFalse(self.window.force_new_scene_check.isChecked())
+        self.window.use_active_rig()
+        self.window.build_rig()
+        self.assertEqual(self.window.source.calls, ["build"])
+
+    def test_force_new_scene_opens_a_new_scene_before_the_build_and_is_remembered(self):
+        self.window.use_active_rig()
+        self.window.force_new_scene_check.setChecked(True)
+        self.assertTrue(self.window.build_rig())
+        self.assertEqual(self.window.source.calls, ["new_scene", "build"])
+        again = self.editor.RigTemplateEditorWindow(FakeSource(self.path), prompter=self.prompter, settings=self.settings)
+        self.addCleanup(self.discard, again)
+        self.assertTrue(again.force_new_scene_check.isChecked())   # the same settings: the choice survives the window
+        self.window.force_new_scene_check.setChecked(False)
+        self.assertFalse(self.settings.value(self.editor.SETTING_FORCE_NEW_SCENE, False, type=bool))
+
+    def test_a_build_refused_before_it_starts_does_not_clear_the_scene(self):
+        self.window.use_active_rig()
+        self.window.force_new_scene_check.setChecked(True)
+        self.window.source.path = os.path.join(self.folder.name, "elsewhere.json")
+        self.assertFalse(self.window.build_rig())
+        self.assertIsNone(self.window.source.calls)
 
     def test_a_failed_build_says_why_on_the_status_line(self):
         self.window.use_active_rig()
@@ -745,6 +774,21 @@ class EditorTest(unittest.TestCase):
         QtTest.QTest.keyClick(popup.field, QtCore.Qt.Key.Key_Return)
         self.assertEqual(popup.result(), popup.DialogCode.Accepted)
         self.assertEqual(f"{popup.chosen.text()}  (Modules)", wanted)
+
+    def test_add_search_tab_takes_the_only_shown_item_as_enter_does_and_otherwise_does_nothing(self):
+        from PySide6 import QtCore, QtTest
+        popup = self._search_popup()
+        popup.show()
+        popup.field.setFocus()
+        popup.field.setText("fk")
+        QtTest.QTest.keyClick(popup.field, QtCore.Qt.Key.Key_Tab)
+        self.assertIsNone(popup.chosen)   # several items shown: Tab chooses none
+        self.assertEqual(popup.result(), popup.DialogCode.Rejected)
+        popup.field.setText("remap")
+        self.assertEqual(popup.shown_names(), ["Remap  (Remaps)"])
+        QtTest.QTest.keyClick(popup.field, QtCore.Qt.Key.Key_Tab)
+        self.assertEqual(popup.result(), popup.DialogCode.Accepted)
+        self.assertEqual(popup.chosen.text(), "Remap")
 
     def test_add_search_escape_closes_with_nothing_and_a_click_takes_the_entry(self):
         from PySide6 import QtCore, QtTest

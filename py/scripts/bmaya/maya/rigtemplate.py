@@ -44,5 +44,9 @@ def _build_rig(asset_id: str, rig: str) -> str:
     return rig_root
 
 
+def _new_scene() -> None:
+    cmds.file(new=True, force=True)
+
+
 def make_source() -> bmaya.core.rigtemplate.source.AssetSource:
-    return bmaya.core.rigtemplate.source.AssetSource(active_rig=_active_rig, build_rig=_build_rig)
+    return bmaya.core.rigtemplate.source.AssetSource(active_rig=_active_rig, build_rig=_build_rig, new_scene=_new_scene)

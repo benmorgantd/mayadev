@@ -11,9 +11,10 @@ import bmaya.core.asset.catalog
 
 class AssetSource:
     def __init__(self, active_rig: Callable[[], tuple[str, str] | None] | None = None,
-                 build_rig: Callable[[str, str], str] | None = None) -> None:
+                 build_rig: Callable[[str, str], str] | None = None, new_scene: Callable[[], None] | None = None) -> None:
         self._active_rig = active_rig
         self._build_rig = build_rig
+        self._new_scene = new_scene
 
     def asset_ids(self) -> list[str]:
         try:
@@ -36,6 +37,12 @@ class AssetSource:
 
     def can_build(self) -> bool:
         return self._build_rig is not None
+
+    def new_scene(self) -> None:
+        """Opens an empty scene, discarding the open one without asking."""
+        if self._new_scene is None:
+            raise RuntimeError("There is no Maya to open a new scene in.")
+        self._new_scene()
 
     def build_rig(self, asset_id: str, rig: str) -> str:
         """Builds the rig of the asset from its saved files in the open scene and returns its rig root. Raises what the build raises."""

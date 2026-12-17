@@ -337,9 +337,26 @@ class ControlField(QtWidgets.QWidget):
         self.combo = filtercombo.FilterCombo(self._choices)
         self.combo.lineEdit().setPlaceholderText(placeholder)
         fixed_height(self.combo)
+        # A form row gives a combo its size hint only, so the labels ("arm_00_L_MOD · pole_00  (plug)") were cut: fill the row instead, show the
+        # label from its start, repeat it as the tip for a row narrower than it, and open the popup wide enough for the longest label.
+        expanding = QtWidgets.QSizePolicy.Policy.Expanding
+        self.setSizePolicy(expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+        self.combo.setSizePolicy(expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+        widest = max((self.combo.fontMetrics().horizontalAdvance(label) for label in self._choices), default=0)
+        self.combo.view().setMinimumWidth(widest + 40)
+        self.combo.completer().popup().setMinimumWidth(widest + 40)
         row.addWidget(self.combo)
         self.combo.committed.connect(lambda _text: self._send())
         self.combo.lineEdit().editingFinished.connect(self._send)
+        self.combo.lineEdit().textChanged.connect(self._show_whole_label)
+
+    def _show_whole_label(self, text: str) -> None:
+        """Keeps the start of the label in view (a line edit scrolls to the end of a long text) and gives it as the tip, for a row too narrow."""
+        edit = self.combo.lineEdit()
+        cut = edit.fontMetrics().horizontalAdvance(text) > edit.width() - 8
+        self.combo.setToolTip(text if cut else "")   # empty: the row's own tip shows
+        if not self.combo.lineEdit().hasFocus():
+            self.combo.lineEdit().setCursorPosition(0)
 
     def _send(self) -> None:
         target = self.value()

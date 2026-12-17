@@ -14,7 +14,7 @@ With no plugin loaded the editor still opens a template: the Add menus for modul
 
 | Part | What it does |
 |---|---|
-| Header | The asset and rig, Use Active Rig, and the module filter |
+| Header | The asset and rig, Use Active Rig, Build Rig with its Force New Scene checkbox, and the module filter. Build Rig builds the saved template in the open scene (unsaved edits are saved first, asked). With Force New Scene on, the build is preceded by `cmds.file(new=True, force=True)`: the open scene is discarded without asking. The checkbox is remembered between sessions (editor settings, default off) |
 | Graph | Modules are nodes, `parentStructure` entries are edges (a dashed edge is a `matrixParentStructure` one), and a constraint or pose solver is a pill on the module its target plug sits on. Plugs are hollow circles on a node's left edge and sockets filled circles on its right, coloured by role (chain, control, bind, ik, aim, matrix) |
 | Sidebar | The rig's fields, or the selected module's or entry's: name, side, mirror, shape, arguments, parents. Each edit is one undo step. A number box selects its number when clicked, so typing replaces it (`.5` is 0.5), and Enter or leaving the box commits. The drivers of a constraint or solver are divided by a line with room above and below it |
 | Status line | Modules, constraints and errors. The errors' list opens from the icon |
@@ -25,7 +25,7 @@ A node's collapse mode is Minimal (title only), Partial (the plugs and sockets t
 
 **Where a constraint's weights live.** Under the Control chooser, the Drivers section says it in one line, from the control's `kind` in the schema and the rows in the list, and updates as either changes. A plug or slot control with one driver: the weight is rig data, not keyable. With several drivers: each weight is a keyable `space_<label>` channel on the control (the label defaults to the driver id). An owned control (a TwoBoneIk's pole or settings): the module's own space stays and each of your drivers is a `space_<label>` channel on top of it. The line is empty with no drivers.
 
-**New constraint.** Add > Constraints with a module selected (or one of its constraints) targets that module's first child plug that has a control and that no constraint targets yet, so the pill lands on the module at once; change the plug or add drivers in the sidebar. With nothing selected it has no target and sits on the layout, as before.
+**New constraint.** Add > Constraints with a module selected (or one of its constraints) targets that module's first child plug that has a control and that no constraint targets yet, so the pill lands on the module at once; change the plug or add drivers in the sidebar. With nothing selected it has no target and sits on the layout, as before. **Default name.** A constraint is named `space_##_<side>_CON` from the side of its target's module: `space_00_L_CON` on a Left module, `_R_` on Right, `_M_` on Center or with no target; the index is the first free one. When the target is set later in the sidebar the name follows the new side, but only while it is still the untouched default (`space_##_[LRM]_CON`): a name you typed stays. Nothing is renamed on load, so templates written before keep their names. The Control chooser fills the width of the form row and shows the label from its start; a row narrower than the label has it as the tip.
 
 ### What a port is for
 
@@ -48,7 +48,7 @@ A port the module has only when a bool argument is on (an fkStyle ribbon's `endF
 | 1, 2, 3 | Collapse the selected nodes to Minimal, Partial or Full |
 | L | Auto Layout: columns by parent depth, left to right. A loop is cut at the module that has a parent from outside it, and a matrix parent counts as a parent |
 | F | Frame the selection, or everything |
-| Tab | A search popup at the cursor, the search field focused: type words (any order, ignoring case, over the name and its category: `fk` lists FkChain and FkHierarchy) to filter every Add entry across Modules, Constraints, Solvers, Remaps and Comments. Up and Down move the highlight (the top match is highlighted), Enter or a click adds it, Escape closes. The new node lands at the cursor. The Add menu of the menu bar is unchanged |
+| Tab | A search popup at the cursor, the search field focused: type words (any order, ignoring case, over the name and its category: `fk` lists FkChain and FkHierarchy) to filter every Add entry across Modules, Constraints, Solvers, Remaps and Comments. Up and Down move the highlight (the top match is highlighted), Enter or a click adds it, Escape closes. Tab does what Enter does when the filter leaves exactly one entry shown (with several shown it does nothing). The new node lands at the cursor. The Add menu of the menu bar is unchanged |
 | Delete | Remove only the selected modules, entries or connections ([Delete](#delete)) |
 | Ctrl+Z, Ctrl+Shift+Z | Undo and redo |
 | Ctrl+O, Ctrl+S, Ctrl+Shift+S | Open a template, save the template and its layout together, save both as another file |

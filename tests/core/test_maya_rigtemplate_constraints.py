@@ -51,11 +51,13 @@ class ConstraintEditTest(unittest.TestCase):
         template = self.template()
         name = edit.add_constraint(template, "Parent")
         edit.set_constraint_target(template, name, "arm_00_L_MOD.start")
+        name = template["constraints"][-1]["name"]   # the untouched default name follows the side of the target
         self.assertEqual(constraint(template, name)["target"], "arm_00_L_MOD.start")
         edit.set_constraint_target(template, name, ["Left", "lowerArm"])
         self.assertNotIn("target", constraint(template, name))
         self.assertEqual(constraint(template, name)["targetControl"], ["Left", "lowerArm"])
         edit.set_constraint_target(template, name, "neck_00_M_MOD.start")
+        name = template["constraints"][-1]["name"]
         self.assertNotIn("targetControl", constraint(template, name))
 
     def test_an_empty_target_changes_nothing_and_a_target_without_a_plug_is_refused(self):
@@ -78,7 +80,36 @@ class ConstraintEditTest(unittest.TestCase):
             edit.add_constraint(template, "Parent", target="arm_00_L_MOD.settings")
         self.assertEqual(template, before)
         edit.set_constraint_target(template, name, ["Left", "armPole"])   # its control is the way in
-        self.assertEqual(constraint(template, name)["targetControl"], ["Left", "armPole"])
+        self.assertEqual(template["constraints"][-1]["targetControl"], ["Left", "armPole"])
+
+    def test_a_constraint_takes_its_targets_side_in_the_default_name(self):
+        template = self.template()
+        self.assertEqual(edit.add_constraint(template, "Parent", "arm_00_L_MOD.start"), "space_00_L_CON")
+        self.assertEqual(edit.add_constraint(template, "Parent", "neck_00_M_MOD.start"), "space_00_M_CON")
+        self.assertEqual(edit.add_constraint(template, "Parent", "arm_00_L_MOD.start"), "space_01_L_CON")   # unique per side letter
+        template["rigModules"].append(base.entry("leg_00_R_MOD", "FkChain", side="Right"))
+        self.assertEqual(edit.add_constraint(template, "Parent", "leg_00_R_MOD.start"), "space_00_R_CON")
+        self.assertEqual(edit.add_constraint(template, "Parent"), "space_01_M_CON")   # no target yet: M
+
+    def test_setting_the_target_later_renames_only_an_untouched_default_name(self):
+        template = self.template()
+        name = edit.add_constraint(template, "Parent")
+        edit.set_constraint_target(template, name, "arm_00_L_MOD.start")
+        self.assertEqual(template["constraints"][-1]["name"], "space_00_L_CON")
+        edit.set_constraint_target(template, "space_00_L_CON", ["Right", "j_01"])
+        self.assertEqual(template["constraints"][-1]["name"], "space_00_R_CON")
+        edit.set_constraint_target(template, "space_00_R_CON", "arm_00_L_MOD.start")
+        edit.rename_entry(template, "constraints", "space_00_L_CON", "armFollow_00_L_CON")
+        edit.set_constraint_target(template, "armFollow_00_L_CON", "neck_00_M_MOD.start")
+        self.assertEqual(template["constraints"][-1]["name"], "armFollow_00_L_CON")   # a name the user typed stays
+        self.assertEqual(template["constraints"][0]["name"], "shoulderSpace_00_L_CON")   # an existing template is never renamed
+
+    def test_a_default_name_that_is_taken_gets_the_next_index_on_its_new_side(self):
+        template = self.template()
+        edit.add_constraint(template, "Parent", "arm_00_L_MOD.start")
+        name = edit.add_constraint(template, "Parent")
+        edit.set_constraint_target(template, name, "arm_00_L_MOD.start")
+        self.assertEqual([c["name"] for c in template["constraints"]], ["shoulderSpace_00_L_CON", "space_00_L_CON", "space_01_L_CON"])
 
     def test_drivers_keep_only_what_the_user_set(self):
         template = self.template()
@@ -274,10 +305,31 @@ class ConstraintFormTest(unittest.TestCase):
         slot = next(text for text in labels if text.startswith("clavicle_00_L_MOD") and "(slot)" in text)
         chooser.combo.set_value(slot)
         chooser.combo.committed.emit(slot)
-        written = self.template_constraint("space_00_M_CON")
+        written = self.template_constraint("space_00_L_CON")   # the default name follows the Left module
         self.assertNotIn("target", written)
         self.assertEqual(written["targetControl"], ["Left", "j_01"])
         self.assertFalse(any(text.endswith("(derived)") for text in labels))
+
+    def test_the_control_chooser_fills_the_form_row_and_shows_the_whole_label(self):
+        from bmaya.maya_ui import templatefields
+        self.window.resize(1500, 800)
+        self.window.add_constraint("Parent")
+        page = self.window.inspector.widget()
+        chooser = page.findChildren(templatefields.ControlField)[0]
+        name_edit = page.findChildren(templatefields.NameEdit)[0]
+        QtWidgets.QApplication.processEvents()
+        self.assertEqual(chooser.combo.sizePolicy().horizontalPolicy(), QtWidgets.QSizePolicy.Policy.Expanding)
+        self.assertEqual(chooser.width(), name_edit.width())   # as wide as the Name field above it
+        longest = max(chooser._choices, key=len)
+        chooser.set_value("", None)
+        chooser.combo.set_value(longest)
+        edit_widget = chooser.combo.lineEdit()
+        self.assertEqual(edit_widget.cursorPosition(), 0)   # the label starts in view, not its end
+        self.assertGreaterEqual(chooser.combo.view().minimumWidth(), chooser.combo.fontMetrics().horizontalAdvance(longest))
+        edit_widget.setFixedWidth(40)   # a row narrower than the label: the tip has all of it
+        chooser.combo.set_value("")
+        chooser.combo.set_value(longest)
+        self.assertEqual(chooser.combo.toolTip(), longest)
 
     def test_a_plug_control_stored_as_a_target_control_still_shows_its_choice(self):
         from bmaya.maya_ui import templatefields
@@ -319,7 +371,7 @@ class ConstraintFormTest(unittest.TestCase):
         chooser = self.window.inspector.widget().findChildren(templatefields.ControlField)[0]
         chooser.combo.set_value("Left, hipTwist")
         chooser.combo.committed.emit("Left, hipTwist")
-        self.assertEqual(self.template_constraint("space_00_M_CON")["targetControl"], ["Left", "hipTwist"])
+        self.assertEqual(self.template_constraint("space_00_L_CON")["targetControl"], ["Left", "hipTwist"])
 
     def test_adding_a_driver_row_and_choosing_its_socket_writes_the_driver(self):
         from bmaya.maya_ui import filtercombo, templatefields
