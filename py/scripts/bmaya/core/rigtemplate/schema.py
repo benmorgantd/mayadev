@@ -46,6 +46,7 @@ class Port:
     role: str                       # chain, control, bind, ik, aim, matrix or other: the colour in the graph
     tag: str                        # a word or two for what it is: `ik control`, `bind joint 3`
     matrix_only: bool = False       # a plug with no control, which only says where a matrix comes from
+    owned: str = ""                 # not empty for a plug whose control has its module's own space (the pole, the settings control): why its own module cannot drive it
 
 
 @dataclasses.dataclass(frozen=True)
@@ -191,7 +192,7 @@ def _ports(module_type: str, args_text: str) -> tuple[Port, ...]:
     except (AttributeError, RuntimeError, ValueError):
         return ()
     return tuple(Port(str(port["name"]), port.get("side") == "socket", str(port.get("role", "other")), str(port.get("tag", "")),
-                      bool(port.get("matrixOnly", False))) for port in listed)
+                      bool(port.get("matrixOnly", False)), str(port.get("owned", ""))) for port in listed)
 
 
 def ports(module_type: str, module_args: dict | None = None) -> tuple[Port, ...]:

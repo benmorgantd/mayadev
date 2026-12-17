@@ -156,9 +156,18 @@ def ref_choices(template: dict) -> tuple[list[str], list[str]]:
         if not isinstance(entry, dict) or not entry.get("name"):
             continue
         module_plugs, module_sockets = schema.port_names(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {})
-        plugs += [f"{entry['name']}.{plug}" for plug in module_plugs if not is_controlless(entry, plug)]
+        owned = owned_plugs(entry)   # a plug whose control has its module's own space is a Target control, not a Target plug
+        plugs += [f"{entry['name']}.{plug}" for plug in module_plugs if not is_controlless(entry, plug) and plug not in owned]
         sockets += [f"{entry['name']}.{socket}" for socket in module_sockets]
     return plugs, sockets
+
+
+def owned_plugs(entry: dict) -> dict[str, str]:
+    """{child plug: why its own module cannot drive it} for the plugs of one module entry whose control has the module's own space (a
+    TwoBoneIk's pole and settings control). Their controls take the user's drivers on top of that space, through `targetControl`. Empty
+    with no schema."""
+    return {port.name: port.owned for port in schema.ports(str(entry.get("moduleType", "")), entry.get("moduleArgs") or {})
+            if port.owned and not port.outgoing}
 
 
 def default_target(template: dict, module_id: str) -> str:
@@ -230,7 +239,7 @@ def build_graph(template: dict) -> Graph:
             graph.edges.append(Edge(DAG, LAYOUT_ID, "end", node.id, "start", implicit=True))
 
     for index, entry in enumerate(template.get("constraints", []) or []):
-        _add_pill(graph, mirrored, entry, CONSTRAINT, str(entry.get("type", "Parent")), base + index)
+        _add_pill(graph, mirrored, entry, CONSTRAINT, str(entry.get("type", "Parent")), base + index, modules)
     for index, entry in enumerate(template.get("poseSolvers", []) or []):
         _add_pill(graph, mirrored, entry, SOLVER, "PoseSolver", base + 1000 + index)
     for index, entry in enumerate(template.get("remaps", []) or []):
@@ -325,19 +334,45 @@ def _drivers_of(entry: dict) -> list[Driver]:
     return drivers
 
 
-def _add_pill(graph: Graph, mirrored: dict[str, str], entry: object, kind: str, type_name: str, index: int) -> None:
+def control_module(modules: list[dict], selector: object) -> str:
+    """The module a `targetControl` `[side, usage]` names, found from the template alone: a module that lists the pair as a joint, or one
+    on that side whose `controlName` the usage starts with (a TwoBoneIk's `armPole` is `arm` plus `Pole`). "" when none or several match:
+    RigModules says which control it is when the template is validated, so nothing is reported here."""
+    if not isinstance(selector, (list, tuple)) or len(selector) != 2:
+        return ""
+    side, usage = str(selector[0]), str(selector[1]).strip()
+    found: list[str] = []
+    for entry in modules:
+        args = entry.get("moduleArgs") or {}
+        joints = args.get("joints") if isinstance(args.get("joints"), list) else []
+        listed = any(isinstance(joint, (list, tuple)) and len(joint) == 2 and str(joint[0]) == side and str(joint[1]) == usage for joint in joints)
+        prefix = str(args.get("controlName") or "")
+        named = bool(prefix) and str(entry.get("side", "Center")) == side and usage.startswith(prefix)
+        if (listed or named) and str(entry.get("name", "")) not in found:
+            found.append(str(entry.get("name", "")))
+    return found[0] if len(found) == 1 else ""
+
+
+def _add_pill(graph: Graph, mirrored: dict[str, str], entry: object, kind: str, type_name: str, index: int, modules: list[dict] | None = None) -> None:
     if not isinstance(entry, dict):
         return
     name = str(entry.get("name", ""))
     if name in graph.nodes:
         _problem(graph, name, "Two nodes have this name.")
         return
-    raw_targets = entry.get("targets") if kind == SOLVER else [entry.get("target") or entry.get("targetControl")]
+    control_target = entry.get("targetControl") if kind == CONSTRAINT and not entry.get("target") else None
+    if kind == SOLVER:
+        raw_targets = entry.get("targets")
+    elif control_target:
+        module = control_module(modules or [], control_target)   # `[side, usage]` is not a `module.plug` string
+        raw_targets = [f"{module}.{str(control_target[1]).strip()}"] if module else []   # the usage stands where a plug name would
+    else:
+        raw_targets = [entry.get("target")]
     targets = [str(target) for target in (raw_targets or []) if target]
     node = Node(name, kind, type_name, index=index, targets=targets, drivers=_drivers_of(entry), mirror=bool(entry.get("mirror", False)))
     graph.nodes[name] = node
     _check_name(graph, node, "CON")
-    if not targets:
+    if not targets and not control_target:
         _problem(graph, name, "It has no target.")
     for target in targets:
         module, plug = split_ref(target)
@@ -376,7 +411,12 @@ def _check_constraint(graph: Graph, node: Node, entry: dict) -> None:
     for label in sorted({label for label in labels if labels.count(label) > 1}):
         _problem(graph, node.id, f"Two drivers are called {label!r}: a label is unique within the constraint.")
     if entry.get("target"):   # a `target` plug takes drivers from other modules only; a `targetControl` may follow its own module's earlier control
-        own = split_ref(str(entry["target"]))[0]
+        own, plug = split_ref(str(entry["target"]))
+        owner = graph.nodes.get(own)
+        port = owner.port_info.get((False, plug)) if owner is not None else None
+        if port is not None and port.owned:
+            _problem(graph, node.id, f"{plug} has its module's own space, so it takes no plug constraint. Use Target control: your drivers then "
+                                     f"apply on top of that space.")
         for driver in node.drivers:
             if split_ref(driver.ref)[0] == own:
                 _problem(graph, node.id, f"A module cannot drive its own child plug: {driver.ref} is on {own}.")

@@ -115,6 +115,43 @@ class ConstraintGraphTest(unittest.TestCase):
         self.assertNotIn(name, [pill.id for pill in graph.pills_for(rig_graph.LAYOUT_ID)])
         self.assertEqual(graph.nodes[name].errors, [])
 
+    def graph_of(self, modules, **changes):
+        template = {"rigModules": modules, "constraints": [dict({"name": "space_00_M_CON", "drivers": [{"driver": "layout_00_M_MOD.end"}]}, **changes)]}
+        return rig_graph.build_graph(template)
+
+    def test_the_pole_and_settings_are_owned_and_not_offered_as_target_plugs(self):
+        entry = next(module for module in base.TEMPLATE["rigModules"] if module["name"] == "arm_00_L_MOD")
+        owned = rig_graph.owned_plugs(entry)
+        self.assertEqual(sorted(owned), ["pole", "settings"])
+        self.assertIn("Ik space", owned["pole"])
+        plugs = rig_graph.ref_choices(base.TEMPLATE)[0]
+        self.assertNotIn("arm_00_L_MOD.pole", plugs)
+        self.assertNotIn("arm_00_L_MOD.settings", plugs)
+        self.assertIn("arm_00_L_MOD.ik", plugs)   # the ik control has no owned space
+
+    def test_a_plug_target_on_an_owned_control_points_to_target_control(self):
+        graph, name = self.build(target="arm_00_L_MOD.pole", drivers=[{"driver": "layout_00_M_MOD.end"}])
+        self.assertTrue(any("Use Target control" in error for error in graph.nodes[name].errors), graph.nodes[name].errors)
+
+    def test_a_target_control_sits_on_the_module_that_lists_its_joint(self):
+        modules = [{"moduleType": "FkChain", "name": "a_00_M_MOD", "moduleArgs": {"joints": [["Center", "a_00"], ["Center", "a_01"]]}},
+                   {"moduleType": "FkChain", "name": "b_00_M_MOD", "moduleArgs": {"joints": [["Center", "b_00"]]}}]
+        graph = self.graph_of(modules, targetControl=["Center", "b_00"])
+        self.assertEqual([pill.id for pill in graph.pills_for("b_00_M_MOD")], ["space_00_M_CON"])
+        self.assertEqual(graph.nodes["space_00_M_CON"].errors, [])   # it was an error, "names no module", from the list turned into text
+
+    def test_an_owned_control_is_found_by_the_modules_control_name(self):
+        modules = [{"moduleType": "TwoBoneIk", "name": "arm_00_L_MOD", "side": "Left",
+                    "moduleArgs": {"controlName": "arm", "joints": [["Left", "upperArm"], ["Left", "lowerArm"], ["Left", "hand"]]}}]
+        graph = self.graph_of(modules, targetControl=["Left", "armPole"])
+        self.assertEqual([pill.id for pill in graph.pills_for("arm_00_L_MOD")], ["space_00_M_CON"])
+        self.assertEqual(graph.nodes["space_00_M_CON"].errors, [])
+
+    def test_a_target_control_the_template_cannot_place_is_left_for_the_validator(self):
+        graph, name = self.build(targetControl=["Center", "j_01"], drivers=[{"driver": "layout_00_M_MOD.end"}])   # several modules list it
+        self.assertNotIn("It has no target.", graph.nodes[name].errors)
+        self.assertFalse(any("names no module" in error for error in graph.nodes[name].errors))
+
     def test_a_module_cannot_drive_its_own_plug_but_a_target_control_may_follow_its_own_module(self):
         graph, name = self.build(target="neck_00_M_MOD.start", drivers=[{"driver": "neck_00_M_MOD.end"}])
         self.assertTrue(any("cannot drive its own child plug" in error for error in graph.nodes[name].errors))

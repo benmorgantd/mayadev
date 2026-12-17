@@ -209,6 +209,9 @@ class Inspector(QtWidgets.QScrollArea):
         control.changed.connect(lambda value: self._emit(f"Set target control of {name_of}", functools.partial(
             edit.set_constraint_target, name=name_of, target=value)))
         form.addRow("Target control", control)
+        note = self._owned_note(template, node)
+        if note is not None:
+            form.addRow("", note)
         mirror = QtWidgets.QCheckBox("Mirror to the other side")
         mirror.setChecked(bool(entry.get("mirror", False)))
         mirror.setToolTip("Builds the same constraint on the other side. The target must be on a Left or Right module.")
@@ -230,6 +233,22 @@ class Inspector(QtWidgets.QScrollArea):
         self.update_problems(node)
         page.settle()
         self.shown_id = node.id
+
+    def _owned_note(self, template: dict, node: rig_graph.Node) -> QtWidgets.QLabel | None:
+        """What a module-owned control is, when the constraint's module has one (a TwoBoneIk's pole or settings control): it keeps its own
+        space and takes your drivers on top, and is chosen with Target control, never as a Target plug."""
+        module = rig_graph.split_ref(node.targets[0])[0] if node.targets else ""
+        try:
+            owned = rig_graph.owned_plugs(edit.find_entry(template, "rigModules", module)) if module else {}
+        except edit.EditError:
+            return None
+        if not owned:
+            return None
+        lines = [f"{plug}: has its module's own space, which your drivers sit on top of. An own-module driver is refused ({reason})." for plug, reason in owned.items()]
+        label = QtWidgets.QLabel("This module has controls with their own space.\n" + "\n".join(lines))
+        label.setWordWrap(True)
+        label.setToolTip("Choose such a control with Target control (side, usage), not Target. The weights of your drivers are space_<label> channels beside the module's own space channel. A control with locked channels is not held when a weight changes.")
+        return label
 
     def show_solver(self, template: dict, node: rig_graph.Node) -> None:
         """A pose solver: the plugs it corrects, what drives it and how its poses are blended. The poses themselves are in the pose file."""
