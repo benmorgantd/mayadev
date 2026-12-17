@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_maya_rigtemplate_editor_view as base
 from test_maya_rigtemplate_editor_view import setUpModule  # noqa: F401  (unittest runs it)
 
-from bmaya.core.rigtemplate import edit, graph as rig_graph
+from bmaya.core.rigtemplate import edit, graph as rig_graph, schema
 
 try:
     from PySide6 import QtWidgets
@@ -95,6 +95,45 @@ class ConstraintEditTest(unittest.TestCase):
         self.assertIn("spine_00_M_MOD.end", sockets)
 
 
+ARM = {"moduleType": "TwoBoneIk", "name": "arm_00_L_MOD", "side": "Left",
+       "moduleArgs": {"controlName": "arm", "joints": [["Left", "upperArm"], ["Left", "lowerArm"], ["Left", "hand"]]}}
+
+
+class ControlChoiceTest(unittest.TestCase):
+    def test_the_choices_list_each_control_with_its_kind_and_leave_out_derived_ones(self):
+        choices = {choice.usage: choice for choice in rig_graph.control_choices({"rigModules": [ARM]}) if choice.side}
+        self.assertEqual(choices["armPole"].kind, "owned")
+        self.assertEqual(choices["armSettings"].kind, "owned")
+        self.assertEqual(choices["armPole"].target, ["Left", "armPole"])
+        self.assertEqual(choices["lowerArm"].kind, "slot")
+        self.assertEqual(choices["armIK"].kind, "plug")
+        self.assertEqual(choices["armIK"].target, "arm_00_L_MOD.ik")
+        self.assertIn("arm_00_L_MOD · armPole  (owned)", [choice.label for choice in rig_graph.control_choices({"rigModules": [ARM]})])
+
+    def test_a_ribbons_tweakers_are_drivers_and_not_choices(self):
+        ribbon = {"moduleType": "Ribbon", "name": "spine_00_M_MOD", "moduleArgs": {"controlName": "spine", "joints": [["Center", f"s_{n:02}"] for n in range(5)]}}
+        usages = [choice.usage for choice in rig_graph.control_choices({"rigModules": [ribbon]})]
+        self.assertNotIn("spineTweak_03", usages)
+        self.assertIn("spine_00_M_MOD.spineTweak_03_M", rig_graph.driver_choices({"rigModules": [ribbon]}))
+
+    def test_the_driver_choices_hold_the_catalog_names_and_the_sockets(self):
+        drivers = rig_graph.driver_choices({"rigModules": [ARM]})
+        self.assertIn("layout_00_M_MOD.end", drivers)
+        self.assertIn("arm_00_L_MOD.armPole_00_L", drivers)   # a control, not a socket
+        self.assertIn("arm_00_L_MOD.index_0", drivers)
+        self.assertEqual(len(drivers), len(set(drivers)))
+
+    def test_a_target_control_is_placed_on_the_module_the_schema_lists_it_on(self):
+        self.assertEqual(rig_graph.control_module([ARM], ["Left", "armSettings"]), "arm_00_L_MOD")
+        self.assertEqual(rig_graph.control_module([ARM], ["Left", "nothing"]), "")
+
+    def test_an_fk_hierarchy_says_its_control_list_is_not_complete(self):
+        hierarchy = {"moduleType": "FkHierarchy", "name": "tail_00_M_MOD", "moduleArgs": {"root": ["Center", "tail_00"]}}
+        self.assertFalse(schema.controls_complete("FkHierarchy", hierarchy["moduleArgs"]))
+        self.assertEqual(rig_graph.control_module([hierarchy], ["Center", "tail_00"]), "tail_00_M_MOD")
+        self.assertEqual(rig_graph.control_module([hierarchy], ["Center", "tail_05"]), "")
+
+
 class ConstraintGraphTest(unittest.TestCase):
     def build(self, **changes):
         template = copy.deepcopy(base.TEMPLATE)
@@ -131,7 +170,7 @@ class ConstraintGraphTest(unittest.TestCase):
 
     def test_a_plug_target_on_an_owned_control_points_to_target_control(self):
         graph, name = self.build(target="arm_00_L_MOD.pole", drivers=[{"driver": "layout_00_M_MOD.end"}])
-        self.assertTrue(any("Use Target control" in error for error in graph.nodes[name].errors), graph.nodes[name].errors)
+        self.assertTrue(any("Pick its control as an owned control" in error for error in graph.nodes[name].errors), graph.nodes[name].errors)
 
     def test_a_target_control_sits_on_the_module_that_lists_its_joint(self):
         modules = [{"moduleType": "FkChain", "name": "a_00_M_MOD", "moduleArgs": {"joints": [["Center", "a_00"], ["Center", "a_01"]]}},
@@ -183,16 +222,36 @@ class ConstraintFormTest(unittest.TestCase):
         self.assertEqual([entry["name"] for entry in self.window.template["constraints"]], ["shoulderSpace_00_L_CON"])
 
     def test_picking_the_target_in_the_form_moves_the_pill_onto_that_module(self):
-        from bmaya.maya_ui import filtercombo
+        from bmaya.maya_ui import templatefields
         self.window.add_constraint("Parent")
-        combos = self.window.inspector.widget().findChildren(filtercombo.FilterCombo)
-        target = next(combo for combo in combos if combo.lineEdit().placeholderText() == "module.childPlug")
-        self.assertIn("neck_00_M_MOD.start", target.items())
-        target.set_value("neck_00_M_MOD.start")
-        target.committed.emit("neck_00_M_MOD.start")
+        chooser = self.window.inspector.widget().findChildren(templatefields.ControlField)[0]
+        label = next(text for text in chooser.combo.items() if text.startswith("neck_00_M_MOD") and "(plug)" in text)
+        chooser.combo.set_value(label)
+        chooser.combo.committed.emit(label)
         self.assertEqual(self.template_constraint("space_00_M_CON")["target"], "neck_00_M_MOD.start")
         self.assertEqual([pill.node.id for pill in self.scene.nodes["neck_00_M_MOD"].pill_items], ["space_00_M_CON"])
         self.assertEqual(self.window.inspector.shown_id, "space_00_M_CON")
+
+    def test_one_chooser_lists_plug_slot_and_owned_controls_and_writes_each_the_way_it_is_reached(self):
+        from bmaya.maya_ui import templatefields
+        self.window.add_constraint("Parent")
+        chooser = self.window.inspector.widget().findChildren(templatefields.ControlField)[0]
+        labels = chooser.combo.items()
+        slot = next(text for text in labels if text.startswith("clavicle_00_L_MOD") and "(slot)" in text)
+        chooser.combo.set_value(slot)
+        chooser.combo.committed.emit(slot)
+        written = self.template_constraint("space_00_M_CON")
+        self.assertNotIn("target", written)
+        self.assertEqual(written["targetControl"], ["Left", "j_01"])
+        self.assertFalse(any(text.endswith("(derived)") for text in labels))
+
+    def test_a_control_the_schema_does_not_list_can_be_typed(self):
+        from bmaya.maya_ui import templatefields
+        self.window.add_constraint("Parent")
+        chooser = self.window.inspector.widget().findChildren(templatefields.ControlField)[0]
+        chooser.combo.set_value("Left, hipTwist")
+        chooser.combo.committed.emit("Left, hipTwist")
+        self.assertEqual(self.template_constraint("space_00_M_CON")["targetControl"], ["Left", "hipTwist"])
 
     def test_adding_a_driver_row_and_choosing_its_socket_writes_the_driver(self):
         from bmaya.maya_ui import filtercombo, templatefields

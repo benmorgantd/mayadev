@@ -322,6 +322,52 @@ class RefField(QtWidgets.QWidget):
         self.combo.set_value(str(text or ""))
 
 
+class ControlField(QtWidgets.QWidget):
+    """One searchable chooser of the control a constraint sits on, from every control of the template's modules, each with its kind (plug,
+    slot, owned). `changed` sends what `edit.set_constraint_target` takes: `module.plug` for a plug control, `[side, usage]` for any other.
+    Typed text that is not in the list is read as `module.plug`, or as `side, usage`, so a control the schema does not list can be typed."""
+
+    changed = QtCore.Signal(object)
+
+    def __init__(self, choices: Iterable[object] = (), placeholder: str = "", parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._choices = {choice.label: choice for choice in choices}
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.combo = filtercombo.FilterCombo(self._choices)
+        self.combo.lineEdit().setPlaceholderText(placeholder)
+        fixed_height(self.combo)
+        row.addWidget(self.combo)
+        self.combo.committed.connect(lambda _text: self._send())
+        self.combo.lineEdit().editingFinished.connect(self._send)
+
+    def _send(self) -> None:
+        target = self.value()
+        if target:
+            self.changed.emit(target)
+
+    def value(self) -> object:
+        """The target the text means, or "" when it means none."""
+        text = self.combo.value().strip()
+        choice = self._choices.get(text)
+        if choice is not None:
+            return choice.target
+        if "," in text:
+            side, _comma, usage = text.partition(",")
+            return [side.strip(), usage.strip()] if side.strip() and usage.strip() else ""
+        return text
+
+    def set_value(self, target: str, control: object = None) -> None:
+        """Shows the chosen control: the label of the choice that `target` (`module.plug`) or `control` (`[side, usage]`) is, else the raw text."""
+        wanted = control if isinstance(control, (list, tuple)) and len(control) == 2 else None
+        for label, choice in self._choices.items():
+            if (wanted is not None and choice.kind != "plug" and [choice.side, choice.usage] == [str(wanted[0]), str(wanted[1])]) or (
+                    target and choice.kind == "plug" and choice.target == target):
+                self.combo.set_value(label)
+                return
+        self.combo.set_value(str(target or "") if target else (f"{wanted[0]}, {wanted[1]}" if wanted else ""))
+
+
 class RefList(ListField):
     def __init__(self, choices: Iterable[str], placeholder: str, add_text: str, add_tip: str, remove_tip: str,
                  parent: QtWidgets.QWidget | None = None) -> None:

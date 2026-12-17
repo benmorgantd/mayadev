@@ -73,7 +73,7 @@ def use(schema: dict | None) -> None:
     """Replaces the schema, for a test. None forgets it, so the next read asks the plugin again."""
     global _schema
     _schema = schema
-    _ports.cache_clear()
+    _info.cache_clear()
 
 
 def reset() -> None:
@@ -181,28 +181,81 @@ def missing_required(module_type: str, args: dict) -> list[str]:
     return [spec.key for spec in spec_for(module_type) if spec.required and spec.key not in args]
 
 
+@dataclasses.dataclass(frozen=True)
+class Control:
+    """One control a module has with some arguments, from getRigTemplateSchema."""
+    side: str
+    usage: str
+    kind: str                       # plug (on a child plug of its own), slot (no plug, takes drivers on its module), owned (a plug whose space the module owns) or derived (a driver only)
+    plug: str = ""                  # the child plug of a plug or owned control
+    driver: str = ""                # its name in the module's driver catalog
+    driver_from_joint: bool = False  # the build names it from a joint's name in the skeleton, so `driver` is the name the joint's usage gives
+
+
+@dataclasses.dataclass(frozen=True)
+class ModuleInfo:
+    """What the plugin says a module of one type and args has: its ports, controls and driver catalog names. `controls` and `drivers` are None
+    for a plugin that does not list them."""
+    ports: tuple[Port, ...] = ()
+    controls: tuple[Control, ...] | None = None
+    controls_complete: bool = True   # False when the module has more controls than listed (an FkHierarchy has one per joint under its root)
+    drivers: tuple[str, ...] | None = None
+
+
 @functools.lru_cache(maxsize=_PORT_CACHE_SIZE)
-def _ports(module_type: str, args_text: str) -> tuple[Port, ...]:
+def _info(module_type: str, args_text: str) -> ModuleInfo:
     if module_type not in _read().get("modules", {}):
-        return ()
+        return ModuleInfo()
     if _schema_command is None:
-        return ()
+        return ModuleInfo()
     try:
-        listed = json.loads(_schema_command(module_type, args_text)).get("ports", [])
-    except (AttributeError, RuntimeError, ValueError):
-        return ()
-    return tuple(Port(str(port["name"]), port.get("side") == "socket", str(port.get("role", "other")), str(port.get("tag", "")),
-                      bool(port.get("matrixOnly", False)), str(port.get("owned", ""))) for port in listed)
+        result = json.loads(_schema_command(module_type, args_text))
+        listed = result.get("ports", [])
+        found = tuple(Port(str(port["name"]), port.get("side") == "socket", str(port.get("role", "other")), str(port.get("tag", "")),
+                           bool(port.get("matrixOnly", False)), str(port.get("owned", ""))) for port in listed)
+        controls = None
+        if isinstance(result.get("controls"), list):
+            controls = tuple(Control(str(item["side"]), str(item["usage"]), str(item.get("kind", "derived")), str(item.get("plug", "")),
+                                     str(item.get("driver", "")), bool(item.get("driverFromJoint", False))) for item in result["controls"])
+        drivers = tuple(str(name) for name in result["drivers"]) if isinstance(result.get("drivers"), list) else None
+        return ModuleInfo(found, controls, bool(result.get("controlsComplete", True)), drivers)
+    except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
+        return ModuleInfo()
+
+
+def _args_text(module_args: dict | None) -> str:
+    try:
+        return json.dumps(module_args if isinstance(module_args, dict) else {}, sort_keys=True)
+    except (TypeError, ValueError):
+        return "{}"
 
 
 def ports(module_type: str, module_args: dict | None = None) -> tuple[Port, ...]:
     """Every child plug and socket a module of this type has with these arguments, plugs first, in the module's own order. The plugin
     works them out, because they follow the arguments (a Ribbon's form, a chain's joint count)."""
-    try:
-        text = json.dumps(module_args if isinstance(module_args, dict) else {}, sort_keys=True)
-    except (TypeError, ValueError):
-        text = "{}"
-    return _ports(module_type, text)
+    return _info(module_type, _args_text(module_args)).ports
+
+
+def controls(module_type: str, module_args: dict | None = None) -> tuple[Control, ...]:
+    """The controls a module of this type has with these arguments, in the plugin's order. Empty with no schema, or when the plugin does
+    not list them; `controls_complete` says whether the list is all of them."""
+    return _info(module_type, _args_text(module_args)).controls or ()
+
+
+def controls_listed(module_type: str, module_args: dict | None = None) -> bool:
+    """True when the plugin lists this module's controls at all, so the graph need not guess where a control sits."""
+    return _info(module_type, _args_text(module_args)).controls is not None
+
+
+def controls_complete(module_type: str, module_args: dict | None = None) -> bool:
+    """False when the module has controls the list leaves out (an FkHierarchy's, which follow the skeleton), so a control may be typed."""
+    return _info(module_type, _args_text(module_args)).controls_complete
+
+
+def drivers(module_type: str, module_args: dict | None = None) -> tuple[str, ...] | None:
+    """The names a constraint may follow on this module (`module.name`): every control's catalog name, then every socket. None when the
+    plugin does not list them. A control's name is a guess when its `driver_from_joint` is set."""
+    return _info(module_type, _args_text(module_args)).drivers
 
 
 @dataclasses.dataclass(frozen=True)

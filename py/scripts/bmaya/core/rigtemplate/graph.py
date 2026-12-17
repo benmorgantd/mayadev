@@ -162,6 +162,58 @@ def ref_choices(template: dict) -> tuple[list[str], list[str]]:
     return plugs, sockets
 
 
+@dataclasses.dataclass(frozen=True)
+class ControlChoice:
+    """One control a constraint can sit on: a plug control is written as `target` (`module.plug`), a slot or owned one as `targetControl`
+    (`[side, usage]`)."""
+    module: str
+    side: str
+    usage: str
+    kind: str                       # plug, slot or owned
+    plug: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"{self.module} · {self.usage}  ({self.kind})"
+
+    @property
+    def target(self) -> str | list[str]:
+        return f"{self.module}.{self.plug}" if self.kind == "plug" and self.plug else [self.side, self.usage]
+
+
+def control_choices(template: dict) -> list[ControlChoice]:
+    """Every control of the template's modules that a constraint can move, each with how it is reached, for the control chooser. A plug
+    that has a control but that no listed control sits on (a plugin that lists no controls) is offered as a plug control by its name."""
+    choices: list[ControlChoice] = []
+    for entry in template.get("rigModules", []) or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        module, module_type, args = str(entry["name"]), str(entry.get("moduleType", "")), entry.get("moduleArgs") or {}
+        listed = [control for control in schema.controls(module_type, args) if control.kind != "derived"]
+        choices += [ControlChoice(module, control.side, control.usage, control.kind, control.plug) for control in listed]
+        covered = {control.plug for control in listed if control.plug}
+        owned = owned_plugs(entry)
+        module_plugs, _sockets = schema.port_names(module_type, args)
+        choices += [ControlChoice(module, "", plug, "plug", plug) for plug in module_plugs
+                    if plug not in covered and plug not in owned and not is_controlless(entry, plug)]
+    return choices
+
+
+def driver_choices(template: dict) -> list[str]:
+    """`module.name` of everything a constraint may follow: the layout's end, then each module's controls, bind joints and parent sockets
+    (RigModules' driver catalog). A plugin that lists no catalog gives the sockets alone."""
+    names: list[str] = [f"{LAYOUT_ID}.end"]
+    for entry in template.get("rigModules", []) or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        module_type, args = str(entry.get("moduleType", "")), entry.get("moduleArgs") or {}
+        listed = schema.drivers(module_type, args)
+        if listed is None:
+            listed = tuple(schema.port_names(module_type, args)[1])
+        names += [f"{entry['name']}.{name}" for name in listed]
+    return names
+
+
 def owned_plugs(entry: dict) -> dict[str, str]:
     """{child plug: why its own module cannot drive it} for the plugs of one module entry whose control has the module's own space (a
     TwoBoneIk's pole and settings control). Their controls take the user's drivers on top of that space, through `targetControl`. Empty
@@ -335,19 +387,24 @@ def _drivers_of(entry: dict) -> list[Driver]:
 
 
 def control_module(modules: list[dict], selector: object) -> str:
-    """The module a `targetControl` `[side, usage]` names, found from the template alone: a module that lists the pair as a joint, or one
-    on that side whose `controlName` the usage starts with (a TwoBoneIk's `armPole` is `arm` plus `Pole`). "" when none or several match:
-    RigModules says which control it is when the template is validated, so nothing is reported here."""
+    """The module a `targetControl` `[side, usage]` names. RigModules' schema lists each module's controls, so the module that lists the
+    pair is the answer. A module whose controls the schema does not list (an older plugin, or an FkHierarchy's, which follow the skeleton)
+    is found from the template alone: a module that lists the pair as a joint, or one on that side whose `controlName` the usage starts
+    with (a TwoBoneIk's `armPole` is `arm` plus `Pole`). "" when none or several match: RigModules says which control it is when the
+    template is validated, so nothing is reported here."""
     if not isinstance(selector, (list, tuple)) or len(selector) != 2:
         return ""
     side, usage = str(selector[0]), str(selector[1]).strip()
     found: list[str] = []
     for entry in modules:
         args = entry.get("moduleArgs") or {}
-        joints = args.get("joints") if isinstance(args.get("joints"), list) else []
-        listed = any(isinstance(joint, (list, tuple)) and len(joint) == 2 and str(joint[0]) == side and str(joint[1]) == usage for joint in joints)
+        module_type = str(entry.get("moduleType", ""))
+        listed = any(control.side == side and control.usage == usage for control in schema.controls(module_type, args))
+        if not listed and (not schema.controls_listed(module_type, args) or not schema.controls_complete(module_type, args)):
+            joints = args.get("joints") if isinstance(args.get("joints"), list) else []
+            listed = any(isinstance(joint, (list, tuple)) and len(joint) == 2 and str(joint[0]) == side and str(joint[1]) == usage for joint in joints)
         prefix = str(args.get("controlName") or "")
-        named = bool(prefix) and str(entry.get("side", "Center")) == side and usage.startswith(prefix)
+        named = not schema.controls_listed(module_type, args) and bool(prefix) and str(entry.get("side", "Center")) == side and usage.startswith(prefix)
         if (listed or named) and str(entry.get("name", "")) not in found:
             found.append(str(entry.get("name", "")))
     return found[0] if len(found) == 1 else ""
@@ -415,8 +472,8 @@ def _check_constraint(graph: Graph, node: Node, entry: dict) -> None:
         owner = graph.nodes.get(own)
         port = owner.port_info.get((False, plug)) if owner is not None else None
         if port is not None and port.owned:
-            _problem(graph, node.id, f"{plug} has its module's own space, so it takes no plug constraint. Use Target control: your drivers then "
-                                     f"apply on top of that space.")
+            _problem(graph, node.id, f"{plug} has its module's own space, so it takes no plug constraint. Pick its control as an owned control: your "
+                                     f"drivers then apply on top of that space.")
         for driver in node.drivers:
             if split_ref(driver.ref)[0] == own:
                 _problem(graph, node.id, f"A module cannot drive its own child plug: {driver.ref} is on {own}.")

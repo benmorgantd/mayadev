@@ -176,7 +176,6 @@ class Inspector(QtWidgets.QScrollArea):
         name_of = node.id
         page, form = self._new_page(f"{node.type} constraint")
         layout = page.layout()
-        plug_refs, socket_refs = rig_graph.ref_choices(template)
         name = templatefields.NameEdit()
         name.set_value(node.id)
         name.setToolTip("The constraint's name: <camelCaseName>_##_<L|R|M>_CON. Unique among constraints, solvers and remaps.")
@@ -195,20 +194,15 @@ class Inspector(QtWidgets.QScrollArea):
             value=None if kind.currentText() == default_type else kind.currentText())))
         form.addRow("Type", kind)
 
-        target = filtercombo.FilterCombo(plug_refs)
-        target.set_value(str(entry.get("target") or ""))
-        target.lineEdit().setPlaceholderText("module.childPlug")
-        target.setToolTip("The child plug whose control gets the spaces. A plug takes one constraint, and the plug needs a control.")
-        target.committed.connect(lambda value: self._emit(f"Set target of {name_of}", functools.partial(edit.set_constraint_target, name=name_of, target=value)))
-        target.lineEdit().editingFinished.connect(lambda: self._emit(f"Set target of {name_of}", functools.partial(
-            edit.set_constraint_target, name=name_of, target=target.value())))
-        form.addRow("Target", target)
-        control = templatefields.JointSelector()
-        control.set_value(entry.get("targetControl") or [])
-        control.setToolTip("Instead of a plug: a control that has no child plug, such as an FkChain control after the first. Setting one clears the other.")
-        control.changed.connect(lambda value: self._emit(f"Set target control of {name_of}", functools.partial(
+        control = templatefields.ControlField(rig_graph.control_choices(template), "module · control")
+        control.set_value(str(entry.get("target") or ""), entry.get("targetControl"))
+        control.setToolTip("The control that gets the spaces, from every control of the template's modules. plug: a control on a child plug of its "
+                           "own, which takes one constraint. slot: a control with no child plug, such as an FkChain control after the first. owned: "
+                           "a control that keeps its module's own space (a TwoBoneIk's pole and settings) and takes your drivers on top. "
+                           "A control that is not listed can be typed as module.childPlug or as side, usage.")
+        control.changed.connect(lambda value: self._emit(f"Set target of {name_of}", functools.partial(
             edit.set_constraint_target, name=name_of, target=value)))
-        form.addRow("Target control", control)
+        form.addRow("Control", control)
         note = self._owned_note(template, node)
         if note is not None:
             form.addRow("", note)
@@ -220,7 +214,7 @@ class Inspector(QtWidgets.QScrollArea):
         form.addRow("", mirror)
 
         drivers = widgets.CollapsibleSection("Drivers")
-        driver_list = templatefields.DriverList(socket_refs)
+        driver_list = templatefields.DriverList(rig_graph.driver_choices(template))
         driver_list.set_value(entry.get("drivers") or [])
         driver_list.changed.connect(lambda rows: self._emit(f"Set drivers of {name_of}", functools.partial(
             edit.set_constraint_drivers, name=name_of, drivers=rows)))
@@ -247,7 +241,7 @@ class Inspector(QtWidgets.QScrollArea):
         lines = [f"{plug}: has its module's own space, which your drivers sit on top of. An own-module driver is refused ({reason})." for plug, reason in owned.items()]
         label = QtWidgets.QLabel("This module has controls with their own space.\n" + "\n".join(lines))
         label.setWordWrap(True)
-        label.setToolTip("Choose such a control with Target control (side, usage), not Target. The weights of your drivers are space_<label> channels beside the module's own space channel. A control with locked channels is not held when a weight changes.")
+        label.setToolTip("Such a control is written as a side and usage, never as a child plug. The weights of your drivers are space_<label> channels beside the module's own space channel. A control with locked channels is not held when a weight changes.")
         return label
 
     def show_solver(self, template: dict, node: rig_graph.Node) -> None:
