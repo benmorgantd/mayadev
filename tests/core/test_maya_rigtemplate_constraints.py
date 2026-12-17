@@ -68,6 +68,18 @@ class ConstraintEditTest(unittest.TestCase):
         with self.assertRaises(edit.EditError):
             edit.set_constraint_target(template, name, "arm_00_L_MOD")
 
+    def test_a_plug_whose_control_has_its_modules_own_space_is_refused_as_a_target(self):
+        template = self.template()
+        name = edit.add_constraint(template, "Parent")
+        before = copy.deepcopy(template)
+        with self.assertRaisesRegex(edit.EditError, "own space"):
+            edit.set_constraint_target(template, name, "arm_00_L_MOD.pole")
+        with self.assertRaises(edit.EditError):
+            edit.add_constraint(template, "Parent", target="arm_00_L_MOD.settings")
+        self.assertEqual(template, before)
+        edit.set_constraint_target(template, name, ["Left", "armPole"])   # its control is the way in
+        self.assertEqual(constraint(template, name)["targetControl"], ["Left", "armPole"])
+
     def test_drivers_keep_only_what_the_user_set(self):
         template = self.template()
         name = edit.add_constraint(template, "Parent")
