@@ -332,6 +332,7 @@ class ControlField(QtWidgets.QWidget):
     def __init__(self, choices: Iterable[object] = (), placeholder: str = "", parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self._choices = {choice.label: choice for choice in choices}
+        self._sent: object = ""   # the target last shown or sent, so the same one is not sent twice
         row = QtWidgets.QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         self.combo = filtercombo.FilterCombo(self._choices)
@@ -355,16 +356,18 @@ class ControlField(QtWidgets.QWidget):
         edit = self.combo.lineEdit()
         cut = edit.fontMetrics().horizontalAdvance(text) > edit.width() - 8
         self.combo.setToolTip(text if cut else "")   # empty: the row's own tip shows
-        if not self.combo.lineEdit().hasFocus():
-            self.combo.lineEdit().setCursorPosition(0)
+        if not edit.hasFocus():
+            edit.setCursorPosition(0)
 
     def _send(self) -> None:
+        """Sends the target once: Enter and the focus loss that follows it, or a popup pick and its focus loss, mean the same text."""
         target = self.value()
-        if target:
+        if target and target != self._sent:
+            self._sent = target
             self.changed.emit(target)
 
     def value(self) -> object:
-        """The target the text means, or "" when it means none."""
+        """The target the text means, or "" when it means none (text with neither a `.` nor a `,` is half typed, so it is not sent)."""
         text = self.combo.value().strip()
         choice = self._choices.get(text)
         if choice is not None:
@@ -372,17 +375,20 @@ class ControlField(QtWidgets.QWidget):
         if "," in text:
             side, _comma, usage = text.partition(",")
             return [side.strip(), usage.strip()] if side.strip() and usage.strip() else ""
-        return text
+        return text if "." in text else ""
 
     def set_value(self, target: str, control: object = None) -> None:
         """Shows the chosen control: the label of the choice that `target` (`module.plug`) or `control` (`[side, usage]`) is, else the raw text."""
         wanted = control if isinstance(control, (list, tuple)) and len(control) == 2 else None
-        for label, choice in self._choices.items():
-            if (wanted is not None and [choice.side, choice.usage] == [str(wanted[0]), str(wanted[1])]) or (
-                    target and choice.kind == "plug" and choice.target == target):
-                self.combo.set_value(label)
-                return
+        found = [label for label, choice in self._choices.items()
+                 if (wanted is not None and [choice.side, choice.usage] == [str(wanted[0]), str(wanted[1])])
+                 or (target and choice.kind == "plug" and choice.target == target)]
+        if len(found) == 1:   # `[side, usage]` names no module: with several matches the raw text is the honest answer
+            self._sent = self._choices[found[0]].target
+            self.combo.set_value(found[0])
+            return
         self.combo.set_value(str(target or "") if target else (f"{wanted[0]}, {wanted[1]}" if wanted else ""))
+        self._sent = self.value()
 
 
 class RefList(ListField):

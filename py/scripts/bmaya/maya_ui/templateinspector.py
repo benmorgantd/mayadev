@@ -213,22 +213,19 @@ class Inspector(QtWidgets.QScrollArea):
         drivers = widgets.CollapsibleSection("Drivers")
         driver_list = templatefields.DriverList(rig_graph.driver_choices(template))
         driver_list.set_value(entry.get("drivers") or [])
-        driver_list.changed.connect(lambda rows: self._emit(f"Set drivers of {name_of}", functools.partial(
-            edit.set_constraint_drivers, name=name_of, drivers=rows)))
         weights = QtWidgets.QLabel()
         weights.setWordWrap(True)
         weights.setObjectName("weightsNote")
 
         def show_weights(*_args) -> None:
-            """Says where the weights live for the control's kind and the rows now in the list: the kind comes from the template as it is, the rows
-            from the list, so the line follows a driver being added before the edit is applied."""
-            chosen = control.value()
-            picked = {"target": chosen if isinstance(chosen, str) else "", "targetControl": chosen if isinstance(chosen, list) else None}
-            weights.setText(rig_graph.weights_note(rig_graph.control_kind(template, picked), driver_list.value()))
+            """Says where the weights live for the rows now in the list, so the line follows a driver being added before the edit is applied."""
+            weights.setText(rig_graph.weights_note(driver_list.value()))
 
         show_weights()
+        # Connected before the edit: applying it rebuilds this page, and the slot must reach the widgets before they are replaced.
         driver_list.changed.connect(show_weights)
-        control.changed.connect(show_weights)
+        driver_list.changed.connect(lambda rows: self._emit(f"Set drivers of {name_of}", functools.partial(
+            edit.set_constraint_drivers, name=name_of, drivers=rows)))
         drivers.content_layout.addWidget(weights)
         drivers.content_layout.addWidget(driver_list)
         drivers.setToolTip("The spaces the control can follow. With one driver its weight is rig data; with several, each is a keyable space_<label> channel.")

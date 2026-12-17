@@ -83,6 +83,7 @@ class Node:
     targets: list[str] = dataclasses.field(default_factory=list)    # constraint and solver: module.plug ids
     drivers: list[Driver] = dataclasses.field(default_factory=list)
     errors: list[str] = dataclasses.field(default_factory=list)
+    control: tuple[str, str, str] | None = None   # a constraint on a `targetControl`: (module, side, usage), which `targets` can only approximate
 
     @property
     def title(self) -> str:
@@ -209,15 +210,15 @@ def control_kind(template: dict, entry: dict) -> str:
         return found[0].kind if found else "plug"
     if isinstance(selector, (list, tuple)) and len(selector) == 2:
         side, usage = str(selector[0]), str(selector[1]).strip()
-        found = [choice for choice in control_choices(template) if choice.side == side and choice.usage == usage]
-        return found[0].kind if found else ""
+        kinds = {choice.kind for choice in control_choices(template) if choice.side == side and choice.usage == usage}
+        return kinds.pop() if len(kinds) == 1 else ""   # the selector names no module: two modules of different kinds leave it open
     return ""
 
 
-def weights_note(kind: str, rows: list) -> str:
+def weights_note(rows: list) -> str:
     """Where the drivers' weights live, for the constraint form. A plug or slot control with one driver keeps its weight as rig data: the
     animator cannot key it. With several drivers each is a keyable `space_<label>` channel on the control, which is the animator's space switch.
-    `kind` is the control's kind; the note is the same for every kind. `rows` is a constraint's `drivers` list. "" with no drivers."""
+    The note is the same for every kind. `rows` is a constraint's `drivers` list. "" with no drivers."""
     drivers = _drivers_of({"drivers": rows})
     if not drivers:
         return ""
@@ -453,6 +454,8 @@ def _add_pill(graph: Graph, mirrored: dict[str, str], entry: object, kind: str, 
         raw_targets = [entry.get("target")]
     targets = [str(target) for target in (raw_targets or []) if target]
     node = Node(name, kind, type_name, index=index, targets=targets, drivers=_drivers_of(entry), mirror=bool(entry.get("mirror", False)))
+    if control_target and targets:
+        node.control = (module, str(control_target[0]), str(control_target[1]).strip())
     graph.nodes[name] = node
     _check_name(graph, node, "CON")
     if not targets and not control_target:
@@ -461,10 +464,12 @@ def _add_pill(graph: Graph, mirrored: dict[str, str], entry: object, kind: str, 
         module, plug = split_ref(target)
         if module not in graph.nodes or graph.nodes[module].kind != MODULE:
             _problem(graph, name, f"The target {target!r} names no module.")
-    seen = {split_ref(t) for other in graph.of_kind(CONSTRAINT) if other.id != name for t in other.targets}
-    for target in targets:
-        if kind == CONSTRAINT and split_ref(target) in seen:
-            _problem(graph, name, f"Another constraint already targets {target}.")
+    def keys(constraint: Node) -> set[tuple]:
+        """What a constraint sits on: its (module, side, usage) for a `targetControl`, whose usage is not a plug name, else its `module.plug`s."""
+        return {("control",) + constraint.control} if constraint.control else {split_ref(t) for t in constraint.targets}
+    seen = set().union(*(keys(other) for other in graph.of_kind(CONSTRAINT) if other.id != name))
+    if kind == CONSTRAINT and keys(node) & seen:
+        _problem(graph, name, f"Another constraint already targets {node.targets[0] if node.targets else 'this control'}.")
     if kind == CONSTRAINT:
         _check_constraint(graph, node, entry)
     if kind == SOLVER:

@@ -164,13 +164,13 @@ class ControlChoiceTest(unittest.TestCase):
     def test_the_weights_note_says_where_the_weights_live(self):
         one = [{"driver": "spine_00_M_MOD.end", "label": "Chest"}]
         two = one + [{"driver": "layout_00_M_MOD.end", "label": "World"}]
-        self.assertEqual(rig_graph.weights_note("plug", []), "")
-        self.assertIn("rig data", rig_graph.weights_note("slot", one))
-        self.assertNotIn("space_", rig_graph.weights_note("slot", one))
-        several = rig_graph.weights_note("slot", two)
+        self.assertEqual(rig_graph.weights_note([]), "")
+        self.assertIn("rig data", rig_graph.weights_note(one))
+        self.assertNotIn("space_", rig_graph.weights_note(one))
+        several = rig_graph.weights_note(two)
         self.assertIn("keyable", several)
         self.assertIn("space_Chest, space_World", several)
-        self.assertIn("space_spine_00_M_MOD.end", rig_graph.weights_note("plug", ["spine_00_M_MOD.end", "layout_00_M_MOD.end"]))   # the label defaults to the id
+        self.assertIn("space_spine_00_M_MOD.end", rig_graph.weights_note(["spine_00_M_MOD.end", "layout_00_M_MOD.end"]))   # the label defaults to the id
 
     def test_a_ribbons_tweakers_are_drivers_and_not_choices(self):
         ribbon = {"moduleType": "Ribbon", "name": "spine_00_M_MOD", "moduleArgs": {"controlName": "spine", "joints": [["Center", f"s_{n:02}"] for n in range(5)]}}
@@ -261,6 +261,18 @@ class ConstraintGraphTest(unittest.TestCase):
         graph, name = self.build(targetControl=["Center", "j_01"], drivers=[{"driver": "neck_00_M_MOD.end"}])
         self.assertFalse(any("own child plug" in error for error in graph.nodes[name].errors))
 
+    def test_two_constraints_on_one_target_control_are_reported_and_two_on_different_ones_are_not(self):
+        template = copy.deepcopy(base.TEMPLATE)
+        template["rigModules"] = [module for module in template["rigModules"] if module["name"] != "arm_00_L_MOD"] + [copy.deepcopy(ARM)]
+        drivers = [{"driver": "layout_00_M_MOD.end"}]
+        template["constraints"] = [{"name": "a_00_L_CON", "targetControl": ["Left", "armPole"], "drivers": drivers},
+                                   {"name": "b_00_L_CON", "targetControl": ["Left", "armPole"], "drivers": drivers},
+                                   {"name": "c_00_L_CON", "targetControl": ["Left", "armSettings"], "drivers": drivers}]
+        graph = rig_graph.build_graph(template)
+        self.assertTrue(any("already targets" in error for error in graph.nodes["b_00_L_CON"].errors), graph.nodes["b_00_L_CON"].errors)
+        self.assertFalse(any("already targets" in error for error in graph.nodes["c_00_L_CON"].errors))
+        self.assertEqual(graph.nodes["c_00_L_CON"].control, ("arm_00_L_MOD", "Left", "armSettings"))
+
     def test_two_drivers_with_one_label_are_reported(self):
         graph, name = self.build(target="neck_00_M_MOD.start",
                                  drivers=[{"driver": "layout_00_M_MOD.end", "label": "A"}, {"driver": "spine_00_M_MOD.end", "label": "A"}])
@@ -309,6 +321,29 @@ class ConstraintFormTest(unittest.TestCase):
         self.assertEqual(written["targetControl"], ["Left", "j_01"])
         self.assertFalse(any(text.endswith("(derived)") for text in labels))
 
+    def test_the_control_chooser_sends_a_target_once_and_nothing_for_half_typed_text(self):
+        from bmaya.maya_ui import templatefields
+        self.window.add_constraint("Parent")
+        chooser = self.window.inspector.widget().findChildren(templatefields.ControlField)[0]
+        sent = []
+        chooser.changed.connect(sent.append)
+        chooser.combo.set_value("arm")   # no module.plug and no side, usage
+        self.assertEqual(chooser.value(), "")
+        chooser._send()
+        self.assertEqual(sent, [])
+        label = next(text for text in chooser.combo.items() if "(plug)" in text)
+        chooser.combo.set_value(label)
+        chooser.combo.committed.emit(label)
+        chooser.combo.lineEdit().editingFinished.emit()   # the focus loss after the pick
+        self.assertEqual(len(sent), 1)
+
+    def test_a_side_and_usage_that_several_controls_share_shows_as_the_raw_text(self):
+        from bmaya.maya_ui import templatefields
+        self.window.add_constraint("Parent")
+        chooser = self.window.inspector.widget().findChildren(templatefields.ControlField)[0]
+        chooser.set_value("", ["Center", "j_01"])   # several modules list it: the pair does not say which
+        self.assertEqual(chooser.combo.value(), "Center, j_01")
+
     def test_the_control_chooser_fills_the_form_row_and_shows_the_whole_label(self):
         from bmaya.maya_ui import templatefields
         self.window.resize(1500, 800)
@@ -334,7 +369,8 @@ class ConstraintFormTest(unittest.TestCase):
         from bmaya.maya_ui import templatefields
         self.window.add_constraint("Parent")
         chooser = self.window.inspector.widget().findChildren(templatefields.ControlField)[0]
-        plug = next(choice for choice in chooser._choices.values() if choice.kind == "plug")
+        pairs = [(choice.side, choice.usage) for choice in chooser._choices.values()]
+        plug = next(choice for choice in chooser._choices.values() if choice.kind == "plug" and pairs.count((choice.side, choice.usage)) == 1)
         chooser.set_value("", [plug.side, plug.usage])
         self.assertEqual(chooser.combo.value(), plug.label)
 

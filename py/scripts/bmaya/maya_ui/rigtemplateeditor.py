@@ -406,13 +406,15 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                 return False
         self._say(f"Building {rig}...")
         QtWidgets.QApplication.processEvents()
+        cleared = False
         try:
             if self.force_new_scene_check.isChecked():
                 self.source.new_scene()
+                cleared = True
             rig_root = self.source.build_rig(asset_id, rig)
         except Exception as error:   # the build raises asset, plugin and Maya errors; each says what is wrong
             bmaya.core.log.error(f"Build Rig of {asset_id} rig {rig} failed: {error}")
-            self._say(f"The build failed: {error}")
+            self._say(f"The build failed: {error}" + (" The scene was cleared first." if cleared else ""))
             return False
         self._say(f"Built {rig}: {rig_root}")
         return True
