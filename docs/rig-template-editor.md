@@ -23,6 +23,8 @@ A node's collapse mode is Minimal (title only), Partial (the plugs and sockets t
 
 **Header and files.** Opening a template (the Asset Editor's Template row, Load Template, Open Recent) sets the asset and rig combos to the asset and rig whose `template.json` it is; a file no asset owns leaves them as they were. Opening does not load twice, and an editor with unsaved edits is still raised and left alone.
 
+**Where a constraint's weights live.** Under the Control chooser, the Drivers section says it in one line, from the control's `kind` in the schema and the rows in the list, and updates as either changes. A plug or slot control with one driver: the weight is rig data, not keyable. With several drivers: each weight is a keyable `space_<label>` channel on the control (the label defaults to the driver id). An owned control (a TwoBoneIk's pole or settings): the module's own space stays and each of your drivers is a `space_<label>` channel on top of it. The line is empty with no drivers.
+
 **New constraint.** Add > Constraints with a module selected (or one of its constraints) targets that module's first child plug that has a control and that no constraint targets yet, so the pill lands on the module at once; change the plug or add drivers in the sidebar. With nothing selected it has no target and sits on the layout, as before.
 
 ### What a port is for

@@ -274,6 +274,53 @@ class RigPanelView(unittest.TestCase):
         panel.weight_sliders[2].setValue(50)
         self.assertEqual(session.calls, [("set_weights", (0.4, 0.6, 0.5), False)])
 
+    def owned_space(self, session, current=1, weights=(0.0, 0.0)):
+        """A TwoBoneIk pole: its module's own `space` (Parent, Ik) with the user's drivers (Chest, Prop) layered on top."""
+        import bmaya.maya.rigpanel
+        import rigmodules.query
+        layers = (rigmodules.query.SpaceLayer("owned", ("Parent", "Ik"), current=current),
+                  rigmodules.query.SpaceLayer("drivers", ("Chest", "Prop"), weights=weights))
+        session.space = bmaya.maya.rigpanel.SpaceState("hero:armPole_ctrl_l", "", ("Parent", "Ik"), current, (), "hero:arm_00_L_MOD", layers)
+        session.spaces_changed.emit()
+        self.settle()
+
+    def test_an_owned_control_shows_its_own_space_as_buttons_and_its_drivers_as_sliders(self):
+        session = FakeSession([make_rig("hero:rigRoot", "hero")])
+        panel = self.panel(session)
+        self.owned_space(session, current=1, weights=(0.0, 0.0))
+        self.assertEqual([button.text() for button in panel.space_buttons], ["Parent", "Ik"])
+        self.assertEqual([button.isChecked() for button in panel.space_buttons], [False, True])
+        self.assertEqual([slider.value() for slider in panel.weight_sliders], [0, 0])
+        self.assertEqual(panel.driver_label.text(), "Space: Ik. Your drivers are at 0, so it follows the module's space.")
+        self.assertFalse(panel.add_driver_button.isVisible())   # adding a driver to an owned control is a template edit
+        self.owned_space(session, current=1, weights=(1.0, 0.0))
+        self.assertEqual(panel.driver_label.text(), "Space: Ik. Chest 1.00 overrides it.")
+        self.assertEqual([slider.value() for slider in panel.weight_sliders], [100, 0])
+        self.owned_space(session, current=0, weights=(0.0, 0.5))
+        self.assertEqual(panel.driver_label.text(), "Space: Parent. Prop 0.50 blends with it.")
+
+    def test_an_owned_controls_slider_sets_the_drivers_weights_and_a_button_the_owned_space(self):
+        session = FakeSession([make_rig("hero:rigRoot", "hero")])
+        panel = self.panel(session)
+        self.owned_space(session)
+        panel.weight_sliders[1].setValue(25)
+        self.assertEqual(session.calls, [("set_weights", (0.0, 0.25), False)])
+        self.click(panel.space_buttons[0])
+        self.assertEqual(session.calls[-1], ("set_space", "Parent", False))
+
+    def test_an_owned_control_with_no_drivers_shows_only_its_own_space(self):
+        import bmaya.maya.rigpanel
+        import rigmodules.query
+        session = FakeSession([make_rig("hero:rigRoot", "hero")])
+        panel = self.panel(session)
+        session.space = bmaya.maya.rigpanel.SpaceState("hero:armPole_ctrl_l", "", ("Parent", "Ik"), 0, (), "hero:arm_00_L_MOD",
+                                                       (rigmodules.query.SpaceLayer("owned", ("Parent", "Ik"), current=0),))
+        session.spaces_changed.emit()
+        self.settle()
+        self.assertEqual([button.text() for button in panel.space_buttons], ["Parent", "Ik"])
+        self.assertEqual(panel.weight_sliders, [])
+        self.assertFalse(panel.driver_label.isVisible())
+
     def test_remove_last_needs_two_drivers(self):
         session = FakeSession([make_rig("hero:rigRoot", "hero")])
         panel = self.panel(session)
@@ -407,6 +454,71 @@ class RigPanelView(unittest.TestCase):
         self.assertEqual(self.labels(panel), [])
         self.assertTrue(panel.empty_label.isVisible())
         self.assertEqual(session.calls, [])
+
+
+class OwnedSpaceSession(unittest.TestCase):
+    """RigPanelSession over a module-owned control, with RigModules' answers faked: refresh_space keeps the `layers` key, and set_weights
+    writes the user drivers' weights through the control (a slot override), not through a constraint node."""
+
+    POLE = "hero:armPole_00_L_CTRL"
+
+    def session(self, layers):
+        import bmaya.core.observable
+        import bmaya.maya.rigpanel
+        import rigmodules.query
+        session = bmaya.maya.rigpanel.RigPanelSession.__new__(bmaya.maya.rigpanel.RigPanelSession)
+        session.spaces_changed = bmaya.core.observable.Event()
+        session.space = None
+        found = rigmodules.query.ControlSpace("", ("Parent", "Ik"), 1, "hero:arm_00_L_MOD", (), layers)
+        patches = [mock.patch("maya.cmds.ls", return_value=[self.POLE]),
+                   mock.patch("rigmodules.query.find_control_space", return_value=found),
+                   mock.patch("maya.cmds.undoInfo"),
+                   mock.patch("rigmodules.pose.key_controls")]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return session
+
+    def layers(self, weights):
+        import rigmodules.query
+        return (rigmodules.query.SpaceLayer("owned", ("Parent", "Ik"), current=1),
+                rigmodules.query.SpaceLayer("drivers", ("Chest", "Prop"), weights=weights))
+
+    def test_refresh_space_keeps_both_layers(self):
+        session = self.session(self.layers((0.0, 1.0)))
+        session.refresh_space()
+        self.assertEqual(session.space.module, "hero:arm_00_L_MOD")
+        self.assertEqual([layer.kind for layer in session.space.layers], ["owned", "drivers"])
+        self.assertEqual(session.space.user_drivers.labels, ("Chest", "Prop"))
+        self.assertEqual(session.space.user_drivers.weights, (0.0, 1.0))
+        self.assertFalse(session.space.blendable)
+
+    def test_a_constraint_space_has_no_user_drivers_of_its_own(self):
+        import bmaya.maya.rigpanel
+        import rigmodules.query
+        space = bmaya.maya.rigpanel.SpaceState("c", "c_space", ("World", "Chest"), 0, (1.0, 0.0), "",
+                                               (rigmodules.query.SpaceLayer("drivers", ("World", "Chest"), weights=(1.0, 0.0)),))
+        self.assertIsNone(space.user_drivers)
+        self.assertEqual(space.driver_note, "")
+
+    def test_set_weights_goes_through_the_control_and_leaves_the_owned_space_alone(self):
+        session = self.session(self.layers((0.0, 0.0)))
+        session.refresh_space()
+        with mock.patch("rigmodules.constraint.set_weights") as set_weights:
+            session.set_weights([1.0, 0.0])
+            set_weights.assert_called_once_with(self.POLE, [1.0, 0.0])
+        with mock.patch("rigmodules.constraint.set_weights") as set_weights:
+            session.set_weights([0.0, 0.0])   # what the control already has changes nothing
+            set_weights.assert_not_called()
+        with self.assertRaises(RuntimeError):
+            session.set_weights([1.0])
+
+    def test_set_space_on_an_owned_control_switches_its_own_space(self):
+        session = self.session(self.layers((0.0, 0.0)))
+        session.refresh_space()
+        with mock.patch("maya.cmds.setRigControlSpace", create=True) as switch:
+            session.set_space("Parent")
+            switch.assert_called_once_with(self.POLE, label="Parent")
 
 
 class PanelOverARealRig(unittest.TestCase):

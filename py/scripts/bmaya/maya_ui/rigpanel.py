@@ -246,13 +246,17 @@ class RigPanel(QtWidgets.QWidget):
         if space is None:
             return
         self.space_label.setText(bmaya.core.nodenames.leaf_name(space.control))
-        self.driver_label.setText(driver_text(space))
-        self.driver_label.setVisible(space.blendable)
+        # A module-owned control with user drivers: the owned space's buttons below, the drivers as sliders, and a line that
+        # says how the two combine. Adding and removing those drivers is a template edit, so the buttons stay hidden.
+        user = space.user_drivers
+        self.driver_label.setText(space.driver_note if user is not None else driver_text(space))
+        self.driver_label.setVisible(space.blendable or user is not None)
         self.add_driver_button.setVisible(space.blendable)
         self.remove_driver_button.setVisible(space.blendable)
         self.remove_driver_button.setEnabled(len(space.labels) > 1)
-        if space.blendable:
-            for label, weight in zip(space.labels, space.weights):
+        if space.blendable or user is not None:
+            labels, weights = (space.labels, space.weights) if user is None else (user.labels, user.weights)
+            for label, weight in zip(labels, weights):
                 slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
                 slider.setRange(0, SLIDER_STEPS)
                 slider.setValue(round(weight * SLIDER_STEPS))

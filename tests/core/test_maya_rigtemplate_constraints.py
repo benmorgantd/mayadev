@@ -110,6 +110,28 @@ class ControlChoiceTest(unittest.TestCase):
         self.assertEqual(choices["armIK"].target, "arm_00_L_MOD.ik")
         self.assertIn("arm_00_L_MOD · armPole  (owned)", [choice.label for choice in rig_graph.control_choices({"rigModules": [ARM]})])
 
+    def test_the_kind_of_a_constraints_control_comes_from_the_schema(self):
+        template = {"rigModules": [ARM]}
+        self.assertEqual(rig_graph.control_kind(template, {"target": "arm_00_L_MOD.ik"}), "plug")
+        self.assertEqual(rig_graph.control_kind(template, {"targetControl": ["Left", "armPole"]}), "owned")
+        self.assertEqual(rig_graph.control_kind(template, {"targetControl": ["Left", "lowerArm"]}), "slot")
+        self.assertEqual(rig_graph.control_kind(template, {"targetControl": ["Left", "typedByHand"]}), "")
+        self.assertEqual(rig_graph.control_kind(template, {}), "")
+
+    def test_the_weights_note_says_where_the_weights_live(self):
+        one = [{"driver": "spine_00_M_MOD.end", "label": "Chest"}]
+        two = one + [{"driver": "layout_00_M_MOD.end", "label": "World"}]
+        self.assertEqual(rig_graph.weights_note("plug", []), "")
+        self.assertIn("rig data", rig_graph.weights_note("slot", one))
+        self.assertNotIn("space_", rig_graph.weights_note("slot", one))
+        several = rig_graph.weights_note("slot", two)
+        self.assertIn("keyable", several)
+        self.assertIn("space_Chest, space_World", several)
+        owned = rig_graph.weights_note("owned", one)   # an owned control keeps its own space, so one driver is still a channel beside it
+        self.assertIn("own space stays", owned)
+        self.assertIn("space_Chest", owned)
+        self.assertIn("space_spine_00_M_MOD.end", rig_graph.weights_note("plug", ["spine_00_M_MOD.end", "layout_00_M_MOD.end"]))   # the label defaults to the id
+
     def test_a_ribbons_tweakers_are_drivers_and_not_choices(self):
         ribbon = {"moduleType": "Ribbon", "name": "spine_00_M_MOD", "moduleArgs": {"controlName": "spine", "joints": [["Center", f"s_{n:02}"] for n in range(5)]}}
         usages = [choice.usage for choice in rig_graph.control_choices({"rigModules": [ribbon]})]
@@ -244,6 +266,32 @@ class ConstraintFormTest(unittest.TestCase):
         self.assertNotIn("target", written)
         self.assertEqual(written["targetControl"], ["Left", "j_01"])
         self.assertFalse(any(text.endswith("(derived)") for text in labels))
+
+    def test_the_form_says_where_the_weights_live_as_the_control_and_drivers_change(self):
+        from PySide6 import QtWidgets as widgets
+        from bmaya.maya_ui import templatefields
+        self.window.template["rigModules"].append(copy.deepcopy(ARM))   # the editor's own template has no TwoBoneIk
+        self.window.add_constraint("Parent")
+        page = self.window.inspector.widget()
+        note = page.findChild(widgets.QLabel, "weightsNote")
+        chooser = page.findChildren(templatefields.ControlField)[0]
+        driver_list = page.findChildren(templatefields.DriverList)[0]
+        self.assertEqual(note.text(), "")   # no drivers yet
+        for ref, label in (("spine_00_M_MOD.end", "Spine"), ("layout_00_M_MOD.end", "World")):
+            driver_list.add_button.click()
+            row = driver_list.findChildren(templatefields.DriverRow)[-1]
+            row.ref.set_value(ref)
+            row.ref.committed.emit(ref)
+            row.label.set_value(label)
+            row.label.changed.emit(label)
+            if label == "Spine":
+                self.assertIn("rig data", note.text())
+        self.assertIn("space_Spine, space_World", note.text())
+        owned = [text for text in chooser.combo.items() if text.endswith("(owned)")]
+        self.assertTrue(owned, "the editor's template has no module with an owned control")
+        chooser.combo.set_value(owned[0])
+        chooser.combo.committed.emit(owned[0])
+        self.assertIn("own space stays", note.text())
 
     def test_a_control_the_schema_does_not_list_can_be_typed(self):
         from bmaya.maya_ui import templatefields

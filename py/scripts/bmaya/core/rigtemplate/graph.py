@@ -199,6 +199,37 @@ def control_choices(template: dict) -> list[ControlChoice]:
     return choices
 
 
+def control_kind(template: dict, entry: dict) -> str:
+    """How the constraint `entry`'s control is reached, from RigModules' schema: "plug", "slot" or "owned", or "" when the entry names no control
+    the schema lists (an older plugin, or a control typed by hand). A `target` of `module.plug` is a plug control whatever the schema says of it."""
+    target, selector = entry.get("target"), entry.get("targetControl")
+    if target:
+        module, plug = split_ref(str(target))
+        found = [choice for choice in control_choices(template) if choice.module == module and choice.plug == plug]
+        return found[0].kind if found else "plug"
+    if isinstance(selector, (list, tuple)) and len(selector) == 2:
+        side, usage = str(selector[0]), str(selector[1]).strip()
+        found = [choice for choice in control_choices(template) if choice.side == side and choice.usage == usage]
+        return found[0].kind if found else ""
+    return ""
+
+
+def weights_note(kind: str, rows: list) -> str:
+    """Where the drivers' weights live, for the constraint form. A plug or slot control with one driver keeps its weight as rig data: the
+    animator cannot key it. With several drivers each is a keyable `space_<label>` channel on the control, which is the animator's space switch.
+    An owned control (a TwoBoneIk's pole or settings) keeps its module's own `space` and takes your drivers on top, each as a `space_<label>`
+    channel. `rows` is a constraint's `drivers` list. "" with no drivers."""
+    drivers = _drivers_of({"drivers": rows})
+    if not drivers:
+        return ""
+    channels = ", ".join(f"space_{driver.label or driver.ref}" for driver in drivers)
+    if kind == "owned":
+        return f"Owned control: its module's own space stays, and your drivers sit on top of it. Weight channels: {channels}."
+    if len(drivers) == 1:
+        return "One driver: its weight is rig data (the weight field), not keyable. A second driver gives the control keyable space channels."
+    return f"{len(drivers)} drivers: each weight is a keyable channel on the control: {channels}."
+
+
 def driver_choices(template: dict) -> list[str]:
     """`module.name` of everything a constraint may follow: the layout's end, then each module's controls, bind joints and parent sockets
     (RigModules' driver catalog). A plugin that lists no catalog gives the sockets alone."""
