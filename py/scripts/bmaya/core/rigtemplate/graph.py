@@ -18,7 +18,7 @@ import re
 from bmaya.core.rigtemplate import ramp, schema
 
 LAYOUT_ID = "layout_00_M_MOD"
-MODULE, CONSTRAINT, SOLVER, COLLISION, REMAP, LAYOUT = "module", "constraint", "solver", "collision", "remap", "layout"
+MODULE, CONSTRAINT, SOLVER, REMAP, LAYOUT = "module", "constraint", "solver", "remap", "layout"
 DAG, MATRIX, DRIVER = "dag", "matrix", "driver"
 SIDE_LETTERS = {"Left": "L", "Right": "R", "Center": "M"}
 _SIDE_TOKEN = re.compile(r"_([LR])_")
@@ -67,7 +67,7 @@ class Driver:
 @dataclasses.dataclass
 class Node:
     id: str
-    kind: str                                   # MODULE, CONSTRAINT, SOLVER, COLLISION, REMAP or LAYOUT
+    kind: str                                   # MODULE, CONSTRAINT, SOLVER, REMAP or LAYOUT
     type: str                                   # the moduleType, constraint type, or the kind's own name
     index: int = 0                              # place in the template, for stable ordering
     side: str = "Center"
@@ -120,7 +120,7 @@ class Graph:
 
     def placed_nodes(self) -> list[Node]:
         """The nodes that are boxes in the graph: everything but the pills (constraints and solvers)."""
-        return self.of_kind(LAYOUT, MODULE, COLLISION, REMAP)
+        return self.of_kind(LAYOUT, MODULE, REMAP)
 
     def pills_for(self, module_id: str) -> list[Node]:
         """The constraints and solvers that sit on a plug of this module, in template order. The layout node also carries the ones whose
@@ -233,8 +233,6 @@ def build_graph(template: dict) -> Graph:
         _add_pill(graph, mirrored, entry, CONSTRAINT, str(entry.get("type", "Parent")), base + index)
     for index, entry in enumerate(template.get("poseSolvers", []) or []):
         _add_pill(graph, mirrored, entry, SOLVER, "PoseSolver", base + 1000 + index)
-    for index, entry in enumerate(template.get("collisions", []) or []):
-        _add_standalone(graph, entry, COLLISION, str(entry.get("type", "PushOut")), base + 2000 + index)
     for index, entry in enumerate(template.get("remaps", []) or []):
         _add_standalone(graph, entry, REMAP, "Remap", base + 3000 + index)
     _check_loops(graph)
@@ -244,7 +242,7 @@ def build_graph(template: dict) -> Graph:
 
 def _mark_used(graph: Graph) -> None:
     """Records on each node which of its ports the template uses, and for what: a parent edge uses its two ends as DAG or MATRIX, a driver
-    uses its socket, and a constraint, solver or push out target uses its plug."""
+    uses its socket, and a constraint or solver target uses its plug."""
     def mark(node_id: str, outgoing: bool, port: str, use: str) -> None:
         node = graph.nodes.get(node_id)
         if node is not None:
@@ -257,7 +255,7 @@ def _mark_used(graph: Graph) -> None:
         mark(edge.source, True, edge.source_port, use)
         if edge.kind != DRIVER:
             mark(edge.target, False, edge.target_port, use)
-    for node in graph.of_kind(CONSTRAINT, SOLVER, COLLISION):
+    for node in graph.of_kind(CONSTRAINT, SOLVER):
         for target in node.targets:
             module, plug = split_ref(target)
             mark(module, False, plug, CONSTRAINT)
@@ -417,13 +415,9 @@ def _check_solver(graph: Graph, node: Node, entry: dict) -> None:
 def _add_standalone(graph: Graph, entry: object, kind: str, type_name: str, index: int) -> None:
     if isinstance(entry, dict) and str(entry.get("name", "")) not in graph.nodes:
         name = str(entry.get("name", ""))
-        node = Node(name, kind, type_name, index=index, summary=summarize_args({k: v for k, v in entry.items() if k not in ("name", "type")}),
-                    targets=[str(entry["target"])] if kind == COLLISION and entry.get("target") else [])
+        node = Node(name, kind, type_name, index=index, summary=summarize_args({k: v for k, v in entry.items() if k not in ("name", "type")}))
         graph.nodes[name] = node
-        if kind == COLLISION:
-            _check_name(graph, node, "CON")
-            _check_collision(graph, node, entry)
-        elif kind == REMAP:
+        if kind == REMAP:
             _check_name(graph, node, "CON")
             _check_remap(graph, node, entry)
 
@@ -463,30 +457,6 @@ def _check_remap(graph: Graph, node: Node, entry: dict) -> None:
         for key in ("source", "connectTo"):
             if key in channel and not (isinstance(channel[key], str) and "." in channel[key].strip(".")):
                 _problem(graph, node.id, f"{where}: {key} is written node.attribute.")
-
-
-def _check_collision(graph: Graph, node: Node, entry: dict) -> None:
-    """What RigModules' docs/push-out.md says about a push out and the template alone can show."""
-    target = str(entry.get("target") or "")
-    if not target:
-        _problem(graph, node.id, "It has no target.")
-    elif split_ref(target)[0] not in graph.nodes or graph.nodes[split_ref(target)[0]].kind != MODULE:
-        _problem(graph, node.id, f"The target {target!r} names no module.")
-    capsule = entry.get("capsule")
-    if not isinstance(capsule, dict):
-        _problem(graph, node.id, "It has no capsule.")
-        return
-    follow = capsule.get("follow")
-    if not (isinstance(follow, list) and len(follow) == 2 and all(isinstance(part, str) and part for part in follow)):
-        _problem(graph, node.id, "The capsule follows no joint: give a side and a usage.")
-    if not isinstance(capsule.get("radius"), (int, float)) or capsule["radius"] <= 0:
-        _problem(graph, node.id, "The capsule's radius must be above 0.")
-    if "halfLength" in capsule and (not isinstance(capsule["halfLength"], (int, float)) or capsule["halfLength"] < 0):
-        _problem(graph, node.id, "The capsule's halfLength must be 0 or more.")
-    if target:
-        for other in graph.of_kind(COLLISION):
-            if other.id != node.id and other.index < node.index and target in other.targets:
-                _problem(graph, node.id, f"Another push out already targets {target}.")
 
 
 def _check_loops(graph: Graph) -> None:

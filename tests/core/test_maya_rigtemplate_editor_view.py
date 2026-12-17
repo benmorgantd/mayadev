@@ -47,6 +47,18 @@ class FakeSource:
     def active_rig(self):
         return ("game\\proj\\character\\hero", "default")
 
+    built = None
+    build_error = None
+
+    def can_build(self):
+        return True
+
+    def build_rig(self, asset_id, rig):
+        self.built = (asset_id, rig)
+        if self.build_error:
+            raise RuntimeError(self.build_error)
+        return "hero_default:rig_root"
+
 
 def entry(name, module_type="FkChain", side="Center", mirror=False, parents=None):
     data = {"moduleType": module_type, "name": name, "side": side, "moduleArgs": {"joints": [[side, "j_00"], [side, "j_01"]]}}
@@ -102,6 +114,44 @@ class EditorTest(unittest.TestCase):
 
     def shown_edges(self, kind):
         return {(e.edge.source, e.edge.target) for e in self.scene.edges if e.edge.kind == kind and e.isVisible()}
+
+    # ---- Build Rig -------------------------------------------------------------------------
+
+    def test_build_rig_builds_the_chosen_rigs_saved_files_and_says_the_rig_root(self):
+        self.window.use_active_rig()
+        self.window.build_button.click()
+        self.assertEqual(self.window.source.built, ("game\\proj\\character\\hero", "default"))
+        self.assertIn("hero_default:rig_root", self.window.message_label.text())
+        self.assertEqual(self.prompter.asked, [])   # nothing unsaved: nothing to ask
+
+    def test_build_rig_asks_to_save_unsaved_changes_first(self):
+        self.window.use_active_rig()
+        self.window.add_constraint("Parent")
+        self.assertFalse(self.window.undo_stack.isClean())
+        self.prompter._answers = [False]
+        self.assertFalse(self.window.build_rig())
+        self.assertIsNone(self.window.source.built)
+        self.assertFalse(self.window.undo_stack.isClean())
+        self.prompter._answers = [True]
+        self.assertTrue(self.window.build_rig())
+        self.assertTrue(self.window.undo_stack.isClean())
+        self.assertEqual(self.window.source.built, ("game\\proj\\character\\hero", "default"))
+        with open(self.path, encoding="utf-8") as stream:
+            names = [constraint["name"] for constraint in json.load(stream)["constraints"]]
+        self.assertEqual(names, ["shoulderSpace_00_L_CON", "space_00_M_CON"])   # the build reads what was saved: the new constraint is in the file
+
+    def test_build_rig_refuses_a_template_that_is_not_the_chosen_rigs(self):
+        self.window.use_active_rig()
+        self.window.source.path = os.path.join(self.folder.name, "elsewhere.json")
+        self.assertFalse(self.window.build_rig())
+        self.assertIsNone(self.window.source.built)
+        self.assertIn("not the template of", self.window.message_label.text())
+
+    def test_a_failed_build_says_why_on_the_status_line(self):
+        self.window.use_active_rig()
+        self.window.source.build_error = "The skeleton has no file."
+        self.assertFalse(self.window.build_rig())
+        self.assertIn("The build failed: The skeleton has no file.", self.window.message_label.text())
 
     def test_open_recent_lists_files_newest_first_and_opens_one(self):
         other = os.path.join(self.folder.name, "other.json")
@@ -660,7 +710,7 @@ class EditorTest(unittest.TestCase):
             self.assertIn(f"{name}  (Modules)", shown)
         for name in schema.constraint_types():
             self.assertIn(f"{name}  (Constraints)", shown)
-        for name, category in (("Pose Solver", "Solvers"), ("Push Out", "Collisions"), ("Remap", "Remaps")):
+        for name, category in (("Pose Solver", "Solvers"), ("Remap", "Remaps")):
             self.assertIn(f"{name}  ({category})", shown)
         self.assertEqual(popup.results.currentRow(), 0)   # the top match is highlighted from the start
 
@@ -874,7 +924,7 @@ class EditorTest(unittest.TestCase):
         titles = [action.text() for action in self.window.menu_bar.actions()]
         self.assertEqual(titles, ["File", "Edit", "Add", "View", "Validate", "Help"])
         add = next(a for a in self.window.menu_bar.actions() if a.text() == "Add").menu()
-        self.assertEqual([a.text() for a in add.actions()], ["Modules", "Constraints", "Solvers", "Collisions", "Remaps", "", "Comment", "Comment Frame"])
+        self.assertEqual([a.text() for a in add.actions()], ["Modules", "Constraints", "Solvers", "Remaps", "", "Comment", "Comment Frame"])
         modules = add.actions()[0].menu()
         from bmaya.core.rigtemplate import schema
         self.assertEqual([a.text() for a in modules.actions()], list(schema.module_types()))   # the plugin's own list
@@ -884,7 +934,7 @@ class EditorTest(unittest.TestCase):
         self.assertEqual([a.text() for a in constraints.actions()], list(schema.constraint_types()))
         self.assertEqual(constraints.actions()[0].text(), "Parent")
         self.assertTrue(all(a.isEnabled() for a in constraints.actions()))
-        for title in ("Solvers", "Collisions", "Remaps"):
+        for title in ("Solvers", "Remaps"):
             entries = next(a for a in add.actions() if a.text() == title).menu().actions()
             self.assertTrue(entries and all(a.isEnabled() for a in entries), title)
 

@@ -1,6 +1,6 @@
 """The Rig Template Editor window (RigModules `docs/templates.md`). A floating window, not a dockable one.
 
-Top to bottom: the menu bar (File, Edit, Add, View, Validate, Help), the header (asset, rig, Use Active Rig, the module filter),
+Top to bottom: the menu bar (File, Edit, Add, View, Validate, Help), the header (asset, rig, Use Active Rig, Build Rig, the module filter),
 the graph (about two thirds) beside the properties sidebar, the graph's navigator in its bottom right corner, and the status line
 (modules, constraints, errors; the errors' list opens from the icon). Modules are nodes, parent structure is edges, a constraint or
 solver is a pill on its target module.
@@ -23,6 +23,7 @@ import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.asset
+import bmaya.core.log
 import bmaya.core.prompts
 from bmaya.core import usage
 from bmaya.core.rigtemplate import edit, jsonfmt, layout, schema
@@ -187,7 +188,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.setToolTip("Dims every node whose name or type does not match. Enter selects and frames the matches.")
         self.filter_edit.setMaximumWidth(220)
-        for control in (QtWidgets.QLabel("Rig root"), self.asset_combo, self.rig_combo, self.use_active_button):
+        self.build_button = QtWidgets.QPushButton("Build Rig")
+        self.build_button.setToolTip("Build the rig of this asset from its saved files in the open scene (the template, skeleton, shapes and "
+                                     "default look). Unsaved changes to the template are saved first.")
+        for control in (QtWidgets.QLabel("Rig root"), self.asset_combo, self.rig_combo, self.use_active_button, self.build_button):
             row.addWidget(control, 1 if control is self.asset_combo else 0)
         row.addStretch(1)
         row.addWidget(self.filter_edit)
@@ -198,6 +202,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.rig_combo.activated.connect(lambda index: usage.call("rig_template_editor.pick_rig", self._load_rig))
         self.use_active_button.clicked.connect(lambda *args: usage.call("rig_template_editor.use_active_rig",
                                                                          self.use_active_rig))
+        self.build_button.clicked.connect(lambda *args: usage.call("rig_template_editor.build_rig", self.build_rig))
         self.filter_edit.textChanged.connect(self.scene.set_filter)
         self.filter_edit.returnPressed.connect(self._select_filtered)
         return row
@@ -260,7 +265,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         add_menu = self.add_menu = helpmenu.add_menu(bar, "Add")
         # The module and constraint types are the plugin's: with none loaded those two menus are empty.
         for title, names in {"Modules": schema.module_types(), "Constraints": schema.constraint_types(), "Solvers": ("Pose Solver",),
-                             "Collisions": ("Push Out",), "Remaps": ("Remap",)}.items():
+                             "Remaps": ("Remap",)}.items():
             sub = QtWidgets.QMenu(title, add_menu)
             add_menu.addMenu(sub)
             for name in names:
@@ -276,10 +281,6 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                     helpmenu.add_action(sub, name, lambda: self.add_solver(),
                                         "Add a pose solver with no targets and no drivers. Pick them in the sidebar; until a target is set it sits on the layout.",
                                         usage_id="rig_template_editor.add_solver")
-                elif title == "Collisions":
-                    helpmenu.add_action(sub, name, lambda: self.add_collision(),
-                                        "Add a push out at the centre of the view (Tab in the graph: at the cursor): a sphere of radius 1 with no target and no joint to follow. Fill them in the sidebar.",
-                                        usage_id="rig_template_editor.add_collision")
                 else:
                     helpmenu.add_action(sub, name, lambda: self.add_remap(),
                                         "Add a remap at the centre of the view (Tab in the graph: at the cursor), with one channel. Set its source, ranges and curve in the sidebar.",
@@ -380,6 +381,33 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             self.load_path(path)
         else:
             self._say(f"{asset_id} rig {rig} has no template at {path}.")
+
+    def build_rig(self) -> bool:
+        """Builds the rig of the chosen asset in the open scene, from its saved files. The open template must be that rig's own file, and
+        unsaved changes are saved first (asked), because the build reads the file. True when the rig was built; the reason is on the
+        status line when it was not."""
+        asset_id, rig = self.asset_combo.value(), self.rig_combo.currentText()
+        if not self.template or not asset_id or not rig or not self.source.can_build():
+            self._say("Choose an asset and rig with a template to build." if self.source.can_build() else "Building needs Maya.")
+            return False
+        if os.path.normcase(os.path.normpath(self.source.template_path(asset_id, rig))) != os.path.normcase(os.path.normpath(self.path)):
+            self._say(f"The open template is not the template of {asset_id} rig {rig}. Choose that rig above to build it.")
+            return False
+        if not self.undo_stack.isClean():
+            if not self.prompter().confirm("Build Rig", "The build reads the saved template. Save your changes and build?", "Save and Build"):
+                return False
+            if not self.save_template():
+                return False
+        self._say(f"Building {rig}...")
+        QtWidgets.QApplication.processEvents()
+        try:
+            rig_root = self.source.build_rig(asset_id, rig)
+        except Exception as error:   # the build raises asset, plugin and Maya errors; each says what is wrong
+            bmaya.core.log.error(f"Build Rig of {asset_id} rig {rig} failed: {error}")
+            self._say(f"The build failed: {error}")
+            return False
+        self._say(f"Built {rig}: {rig_root}")
+        return True
 
     def use_active_rig(self) -> None:
         active = self.source.active_rig()
@@ -622,12 +650,8 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.apply_edit("Add remap", edit.add_remap, selection=RESULT, place=True)
         self._say("Added a remap with one channel. Set its source, ranges and curve in the sidebar.")
 
-    def add_collision(self) -> None:
-        self.apply_edit("Add push out", edit.add_collision, selection=RESULT, place=True)
-        self._say("Added a push out. Pick its target plug and the joint its capsule follows in the sidebar.")
-
     def delete_selected(self) -> None:
-        """Removes the selected modules, constraints, solvers, collisions and remaps, and disconnects the selected edges. Only the selected
+        """Removes the selected modules, constraints, solvers and remaps, and disconnects the selected edges. Only the selected
         items go: what referred to a deleted module stays as written and the graph marks it as a problem, and no node moves. Undo
         brings back the template and the positions as they were."""
         edges = self.scene.selected_edges()

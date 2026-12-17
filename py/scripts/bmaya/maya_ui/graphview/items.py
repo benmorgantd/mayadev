@@ -332,7 +332,7 @@ class PillItem(QtWidgets.QGraphicsItem):
 
 
 class NodeItem(QtWidgets.QGraphicsObject):
-    """A module, the layout module, a collision or a remap. Ports show per collapse mode: minimal none (edges join the title bar),
+    """A module, the layout module or a remap. Ports show per collapse mode: minimal none (edges join the title bar),
     partial the plugs and sockets the template connects, full those and the moduleArgs."""
 
     def __init__(self, node: rig_graph.Node, mode: str, pills: list[rig_graph.Node], override: tuple[float, float] | None = None,

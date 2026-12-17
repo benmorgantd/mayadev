@@ -248,8 +248,6 @@ class InspectorTest(unittest.TestCase):
     def test_every_view_and_check_copes_with_references_to_a_deleted_module(self):
         extra = copy.deepcopy(self.window.template)
         extra["poseSolvers"] = [{"name": "pose_00_L_CON", "targets": ["arm_00_L_MOD.start"], "drivers": [{"source": "spine_00_M_MOD.end"}]}]
-        extra["collisions"] = [{"name": "push_00_L_CON", "type": "PushOut", "target": "arm_00_L_MOD.start",
-                                "capsule": {"follow": ["Left", "arm"], "radius": 1.0}}]
         extra["remaps"] = [{"name": "remap_00_L_CON", "channels": [{"name": "bend", "source": "arm_00_L_MOD.start.rotateX"}]}]
         extra["rigModules"][4]["matrixParentStructure"] = {"start": "arm_00_L_MOD.end"}
         self.write(extra)

@@ -1,4 +1,4 @@
-"""The Rig Template Editor's link to Maya: the active rig."""
+"""The Rig Template Editor's link to Maya: the active rig, and building a rig."""
 
 from __future__ import annotations
 
@@ -35,5 +35,14 @@ def _active_rig() -> tuple[str, str] | None:
     return (rig.asset_id, rig.rig_name) if rig.asset_id and rig.rig_name else None
 
 
+def _build_rig(asset_id: str, rig: str) -> str:
+    """Builds the rig of the asset in the open scene (the asset's default look, when it has one) and selects its rig root."""
+    import bmaya.maya.assettools   # here: it pulls in the whole asset layer
+
+    rig_root = bmaya.maya.assettools.build_rig(asset_id, rig)
+    cmds.select(rig_root, replace=True)
+    return rig_root
+
+
 def make_source() -> bmaya.core.rigtemplate.source.AssetSource:
-    return bmaya.core.rigtemplate.source.AssetSource(active_rig=_active_rig)
+    return bmaya.core.rigtemplate.source.AssetSource(active_rig=_active_rig, build_rig=_build_rig)

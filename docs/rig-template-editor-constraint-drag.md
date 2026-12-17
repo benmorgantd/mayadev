@@ -82,7 +82,7 @@ Order of hit testing in `finish_connect`: pill/card row first, then the module. 
 | Pill has no target yet | Added; the missing target is already a problem |
 | Dropped on a **solver** pill, mode `float` | Refused: "A float driver is control.channel." |
 | Dropped on a solver, matrix mode | Added as `source`, weight and space unset |
-| Dropped on a collision or remap | These are not pills and take no sockets: falls through to the module chooser as today |
+| Dropped on a remap | These are not pills and take no sockets: falls through to the module chooser as today |
 
 **A plug dropped on a pill**: refused, "Drag a socket to a pill. A plug takes its parent from a socket." The reverse of a parent drag, because a plug is never a driver.
 

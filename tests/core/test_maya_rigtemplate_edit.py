@@ -175,15 +175,12 @@ class AddRemoveTest(unittest.TestCase):
         built = graph.build_graph(data)
         self.assertIn(("headSpace_00_M_CON", "The driver 'pelvis_00_M_MOD.end' names no module."), {(p.node_id, p.message) for p in built.problems})
 
-    def test_a_collision_and_a_remap_that_name_the_module_are_kept(self):
+    def test_a_remap_that_names_the_module_is_kept(self):
         data = template()
-        data["collisions"] = [{"name": "kneePush_00_L_CON", "type": "PushOut", "target": "leg_00_L_MOD.start",
-                               "capsule": {"follow": ["Left", "calf"], "radius": 1.0}}]
         data["remaps"] = [{"name": "kneeRemap_00_L_CON", "channels": [{"name": "bend", "source": "leg_00_L_MOD.start.rotateX"}]}]
         edit.remove_module(data, "leg_00_L_MOD")
-        self.assertEqual((len(data["collisions"]), len(data["remaps"])), (1, 1))
+        self.assertEqual(len(data["remaps"]), 1)
         built = graph.build_graph(data)
-        self.assertIn(("kneePush_00_L_CON", "The target 'leg_00_L_MOD.start' names no module."), {(p.node_id, p.message) for p in built.problems})
         self.assertIn("kneeRemap_00_L_CON", built.nodes)
 
     def test_ref_choices_skips_a_missing_module(self):

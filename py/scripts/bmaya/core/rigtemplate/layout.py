@@ -344,7 +344,7 @@ def auto_layout(graph: rig_graph.Graph, size_of: Callable[[str], tuple[float, fl
     column_of = depths(graph)
     last = max(column_of.values(), default=0)
     for node in graph.placed_nodes():
-        if node.kind in (rig_graph.COLLISION, rig_graph.REMAP):
+        if node.kind == rig_graph.REMAP:
             column_of[node.id] = last + 1
     columns: dict[int, list[str]] = {}
     for node_id, column in column_of.items():

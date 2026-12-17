@@ -13,7 +13,7 @@ import re
 from bmaya.core.rigtemplate import graph as rig_graph, schema
 
 PARENT_KEYS = ("parentStructure", "matrixParentStructure")
-ENTRY_LISTS = ("rigModules", "constraints", "poseSolvers", "collisions", "remaps")   # every list whose entries have a name
+ENTRY_LISTS = ("rigModules", "constraints", "poseSolvers", "remaps")   # every list whose entries have a name
 SIDE_NAME_LETTER = re.compile(r"_[LRM]_")
 
 
@@ -109,12 +109,12 @@ def add_module(template: dict, module_type: str) -> str:
 
 
 def entry_names(template: dict) -> set[str]:
-    """The name of every module, constraint, solver, collision and remap of the template."""
+    """The name of every module, constraint, solver and remap of the template."""
     return {entry["name"] for key in ENTRY_LISTS for entry in template.get(key, []) or [] if isinstance(entry, dict) and entry.get("name")}
 
 
 def find_entry(template: dict, key: str, name: str) -> dict:
-    """An entry of one of the template's lists (`constraints`, `poseSolvers`, `collisions`, `remaps`) by name."""
+    """An entry of one of the template's lists (`constraints`, `poseSolvers`, `remaps`) by name."""
     for entry in template.get(key, []) or []:
         if isinstance(entry, dict) and entry.get("name") == name:
             return entry
@@ -122,7 +122,7 @@ def find_entry(template: dict, key: str, name: str) -> dict:
 
 
 def set_entry_field(template: dict, key: str, name: str, field: str, value: object) -> None:
-    """A field of a constraint, solver, collision or remap entry. None removes it."""
+    """A field of a constraint, solver or remap entry. None removes it."""
     entry = find_entry(template, key, name)
     if value is None:
         entry.pop(field, None)
@@ -131,7 +131,7 @@ def set_entry_field(template: dict, key: str, name: str, field: str, value: obje
 
 
 def rename_entry(template: dict, key: str, old: str, new: str) -> None:
-    """Renames a constraint, solver, collision or remap. Nothing in a template refers to one by name, so only the entry changes."""
+    """Renames a constraint, solver or remap. Nothing in a template refers to one by name, so only the entry changes."""
     new = new.strip()
     if not new:
         raise EditError("A name cannot be empty.")
@@ -263,51 +263,6 @@ def set_remap_channels(template: dict, name: str, channels: list) -> None:
     entry["channels"] = cleaned
 
 
-def add_collision(template: dict) -> str:
-    """Appends a push out with no target, a sphere of radius 1 that follows no joint yet, and returns its name. The graph reports what it
-    lacks until the sidebar fills it in."""
-    name = new_name(template, "push", kind="CON")
-    template.setdefault("collisions", []).append({"name": name, "type": "PushOut", "capsule": {"follow": ["Center", ""], "radius": 1.0}})
-    return name
-
-
-def set_collision_target(template: dict, name: str, target: str) -> None:
-    """The plug whose control is pushed, as `module.childPlug`. An empty value removes it."""
-    entry = find_entry(template, "collisions", name)
-    target = (target or "").strip()
-    if not target:
-        entry.pop("target", None)
-        return
-    if "." not in target or target.endswith("."):
-        raise EditError(f"Write the target as module.childPlug, not {target!r}.")
-    entry["target"] = target
-
-
-def set_capsule(template: dict, name: str, key: str, value: object) -> None:
-    """One key of a push out's capsule: `follow` (`[side, usage]`), `radius` or `halfLength`. None removes it."""
-    if key not in ("follow", "radius", "halfLength"):
-        raise EditError(f"{key!r} is not a capsule key.")
-    capsule = find_entry(template, "collisions", name).setdefault("capsule", {})
-    if value is None:
-        capsule.pop(key, None)
-    else:
-        capsule[key] = value
-
-
-def set_capsule_offset(template: dict, name: str, part: str, value: object) -> None:
-    """`translate` or `rotate` of the capsule's offset, `[x, y, z]`. None removes it, and the offset with it when it is left empty."""
-    if part not in ("translate", "rotate"):
-        raise EditError(f"{part!r} is not an offset key.")
-    capsule = find_entry(template, "collisions", name).setdefault("capsule", {})
-    offset = capsule.setdefault("offset", {})
-    if value is None:
-        offset.pop(part, None)
-    else:
-        offset[part] = [float(number) for number in value]
-    if not offset:
-        capsule.pop("offset")
-
-
 def connect(template: dict, target: str, plug: str, source: str, socket: str, matrix: bool = False) -> str:
     """Parents `target`'s child plug under `source`'s socket. A plug has one parent, so this replaces its entry. A plug with no control, or
     `matrix`, uses matrixParentStructure; the others parentStructure. Returns the structure written."""
@@ -329,7 +284,7 @@ def disconnect(template: dict, target: str, plug: str) -> None:
 
 
 def remove_entry(template: dict, name: str) -> None:
-    """Removes a constraint, pose solver, collision or remap. Nothing depends on one, so nothing else changes."""
+    """Removes a constraint, pose solver or remap. Nothing depends on one, so nothing else changes."""
     for key in ENTRY_LISTS[1:]:
         entries = template.get(key) or []
         for entry in entries:
@@ -341,7 +296,7 @@ def remove_entry(template: dict, name: str) -> None:
 
 def remove_module(template: dict, name: str) -> None:
     """Removes the module's entry and nothing else. What named it (parent entries, constraint targets and drivers, pose solver targets,
-    push outs, remaps, a foot's `ikFkDriver`) stays as written and now points at nothing: the graph marks each as a problem, so a swap-out
+    remaps, a foot's `ikFkDriver`) stays as written and now points at nothing: the graph marks each as a problem, so a swap-out
     can reconnect them. A mirrored module's other side is not an entry of its own, so it goes with the entry."""
     template["rigModules"].remove(find_module(template, name))
 
@@ -373,7 +328,7 @@ def rename_module(template: dict, old: str, new: str) -> int:
         raise EditError("A name cannot be empty.")
     if new == old:
         return 0
-    if new == rig_graph.LAYOUT_ID or any(isinstance(entry, dict) and entry.get("name") == new for key in ("rigModules", "constraints", "poseSolvers", "collisions", "remaps")
+    if new == rig_graph.LAYOUT_ID or any(isinstance(entry, dict) and entry.get("name") == new for key in ("rigModules", "constraints", "poseSolvers", "remaps")
                                          for entry in template.get(key, []) or []):
         raise EditError(f"The name {new!r} is already used.")
     entry = find_module(template, old)
@@ -403,7 +358,7 @@ def name_changes(before: dict, after: dict) -> dict[str, str]:
     same order. A list that gained or lost an entry is skipped: its entries no longer line up, and pairing them would hand a deleted
     node's place to its neighbour."""
     changes: dict[str, str] = {}
-    for key in ("rigModules", "constraints", "poseSolvers", "collisions", "remaps"):
+    for key in ("rigModules", "constraints", "poseSolvers", "remaps"):
         if len(before.get(key, []) or []) != len(after.get(key, []) or []):
             continue
         for old, new in zip(before.get(key, []) or [], after.get(key, []) or []):

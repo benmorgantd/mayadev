@@ -156,7 +156,7 @@ def name_form() -> str:
 
 
 def key_set(section: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """(required keys, optional keys) of a template section: `module`, `constraint`, `collision`, `remapChannel` and the others."""
+    """(required keys, optional keys) of a template section: `module`, `constraint`, `remapChannel` and the others."""
     keys = _read().get("keySets", {}).get(section, {})
     return tuple(keys.get("required", [])), tuple(keys.get("optional", []))
 
@@ -240,7 +240,7 @@ def is_matrix_only(module_type: str, module_args: dict | None, plug: str) -> boo
 
 def validate(template_text: str) -> list[Problem] | None:
     """RigModules' read-phase checks on a template's text, errors then warnings (a warning's message starts `warning: `). None when
-    the plugin is not loaded. It does not resolve joints or check constraints, collisions or loops, so a clean result is not a build."""
+    the plugin is not loaded. It does not resolve joints or check constraints or loops, so a clean result is not a build."""
     if not available() or _validate_command is None:
         return None
     try:

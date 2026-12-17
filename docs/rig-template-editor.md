@@ -1,6 +1,6 @@
 # Rig Template Editor
 
-A floating window for reading and editing a RigModules rig template (`template.json`): a node graph of the rig's modules, constraints, pose solvers, push outs and remaps, with a properties sidebar. The template format is RigModules' ([`templates.md`](https://github.com/benmorgantd/cpp-rigmodules/blob/main/docs/templates.md)); this page is about the editor.
+A floating window for reading and editing a RigModules rig template (`template.json`): a node graph of the rig's modules, constraints, pose solvers and remaps, with a properties sidebar. The template format is RigModules' ([`templates.md`](https://github.com/benmorgantd/cpp-rigmodules/blob/main/docs/templates.md)); this page is about the editor.
 
 Code: `bmaya.maya_ui.rigtemplateeditor` (the window), `templateinspector` (the sidebar), `graphview/` (the graph), and `bmaya.core.rigtemplate` (Maya-free: `graph`, `edit`, `layout`, `schema`, `ramp`, `jsonfmt`, `source`).
 
@@ -46,7 +46,7 @@ A port the module has only when a bool argument is on (an fkStyle ribbon's `endF
 | 1, 2, 3 | Collapse the selected nodes to Minimal, Partial or Full |
 | L | Auto Layout: columns by parent depth, left to right. A loop is cut at the module that has a parent from outside it, and a matrix parent counts as a parent |
 | F | Frame the selection, or everything |
-| Tab | A search popup at the cursor, the search field focused: type words (any order, ignoring case, over the name and its category: `fk` lists FkChain and FkHierarchy) to filter every Add entry across Modules, Constraints, Solvers, Collisions, Remaps and Comments. Up and Down move the highlight (the top match is highlighted), Enter or a click adds it, Escape closes. The new node lands at the cursor. The Add menu of the menu bar is unchanged |
+| Tab | A search popup at the cursor, the search field focused: type words (any order, ignoring case, over the name and its category: `fk` lists FkChain and FkHierarchy) to filter every Add entry across Modules, Constraints, Solvers, Remaps and Comments. Up and Down move the highlight (the top match is highlighted), Enter or a click adds it, Escape closes. The new node lands at the cursor. The Add menu of the menu bar is unchanged |
 | Delete | Remove only the selected modules, entries or connections ([Delete](#delete)) |
 | Ctrl+Z, Ctrl+Shift+Z | Undo and redo |
 | Ctrl+O, Ctrl+S, Ctrl+Shift+S | Open a template, save the template and its layout together, save both as another file |
@@ -54,14 +54,14 @@ A port the module has only when a bool argument is on (an fkStyle ribbon's `endF
 ### Menus
 
 - **File.** Load Template, **Open Recent** (each entry shows the template's `rigTemplateName`; a file without one, or two with the same name, show the end of the path, widened until they differ; the full path is the tooltip), Save Template (the template and its layout, one command), Save Template As.
-- **Edit, Add, View.** Undo and redo, select all, group and ungroup, delete; one Add entry per module type and constraint type the plugin lists, plus Pose Solver, Push Out and Remap; collapse and layout commands, and what the graph draws.
-- **Validate.** *Check Template* checks what the template alone shows: names, references and parent loops. *Check With RigModules* sends the template's text to `cmds.validateRigTemplate` and lists its errors and warnings, each with its path. It does not resolve joints or run the constraint, collision or loop checks, so a clean result is not a build. `createRigFromTemplate` is the final word.
+- **Edit, Add, View.** Undo and redo, select all, group and ungroup, delete; one Add entry per module type and constraint type the plugin lists, plus Pose Solver and Remap; collapse and layout commands, and what the graph draws.
+- **Validate.** *Check Template* checks what the template alone shows: names, references and parent loops. *Check With RigModules* sends the template's text to `cmds.validateRigTemplate` and lists its errors and warnings, each with its path. It does not resolve joints or run the constraint or loop checks, so a clean result is not a build. `createRigFromTemplate` is the final word.
 
 ## Delete
 
 Delete is light, so a module can be swapped out: it removes the selected thing and nothing else.
 
-- **No cascade.** Deleting a module removes its entry only. The parent entries, constraint targets and drivers, pose solver targets, push outs, remaps and arguments such as a foot's `ikFkDriver` that named it stay in the template as written, and no confirmation is asked. Deleting a constraint, solver, push out or remap, or a connection, never touched anything else.
+- **No cascade.** Deleting a module removes its entry only. The parent entries, constraint targets and drivers, pose solver targets, remaps and arguments such as a foot's `ikFkDriver` that named it stay in the template as written, and no confirmation is asked. Deleting a constraint, solver or remap, or a connection, never touched anything else.
 - **Dangling references are errors.** Each shows as a problem on the node that holds it (`there is no module '...'`, `The target '...' names no module`, `The driver '...' names no module`), in the status line count and its list, and in Check Template. A constraint or solver whose target is gone sits on the layout node until it is given a new target. An edge to a missing module is not drawn. The status line says how many references the delete left pointing at nothing. A module name written in an argument (`ikFkDriver`) is plain text to the editor, so only *Check With RigModules* can report that one.
 - **No node moves.** The remaining nodes keep their positions, modes, sizes and groups; only the deleted node's entries are dropped from the layout (a group left with one member goes). Auto layout still places a node that has no saved position when a template loads, and runs on L and on a collapse-all, but never on delete. (The cause was `edit.name_changes`, which paired old and new entries by position: after a delete it read every later node as renamed and moved its saved position onto its neighbour.)
 - **Undo restores exactly** the template and the layout as they were, and redo repeats the delete.

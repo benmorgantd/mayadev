@@ -66,7 +66,7 @@ RADIUS = 4
 NODE_COLORS = {
     "Layout": "#3d6fa5", "FkChain": "#1f8a70", "FkHierarchy": "#4f8f3a", "SingleJoint": "#5f6670", "Aim": "#2e9fc4",
     "TwoBoneIk": "#c0613a", "Ribbon": "#6b5bc4", "ReverseFoot": "#b0507a",
-    "Constraint": "#b8862a", "PoseSolver": "#a0a838", "PushOut": "#cc5555", "Remap": "#4aa3a3", "Unknown": "#8a5a5a",
+    "Constraint": "#b8862a", "PoseSolver": "#a0a838", "Remap": "#4aa3a3", "Unknown": "#8a5a5a",
 }
 # A module type RigModules adds later has no entry above: it takes one of these by a hash of its name, so it still reads as a module.
 MODULE_FALLBACK_COLORS = ("#a5703d", "#3da58f", "#8f3d6f", "#6fa53d", "#3d4fa5")
@@ -846,23 +846,18 @@ def _layout_icon(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> Non
     _strokes(*[((x, y), (x + 5, y), (x + 5, y + 5), (x, y + 5), (x, y)) for x in (2, 9) for y in (2, 9)])(painter, size, color)
 
 
-def _push_out(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
-    k = size / 16
-    painter.drawRoundedRect(QtCore.QRectF(4.5 * k, 1.5 * k, 7 * k, 13 * k), 3.5 * k, 3.5 * k)   # a capsule
-
-
 def _remap(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
     _strokes(((2, 2), (2, 14), (14, 14)), ((3.5, 12.5), (7, 11.5), (9, 7), (11, 4), (14, 3.5)))(painter, size, color)
 
 
 _NODE_ICONS = {
     "Layout": _layout_icon, "FkChain": _fk_chain, "FkHierarchy": _fk_hierarchy, "SingleJoint": _single_joint, "Aim": _aim,
-    "TwoBoneIk": _two_bone_ik, "Ribbon": _ribbon, "ReverseFoot": _reverse_foot, "PushOut": _push_out, "Remap": _remap,
+    "TwoBoneIk": _two_bone_ik, "Ribbon": _ribbon, "ReverseFoot": _reverse_foot, "Remap": _remap,
 }
 
 
 def paint_node_icon(painter: QtGui.QPainter, type_name: str, rect: QtCore.QRectF, color: QtGui.QColor) -> None:
-    """The icon of a module (or collision, or remap) type, drawn in `rect` in `color`: a chain of joints for an FkChain, a tree for an
+    """The icon of a module (or remap) type, drawn in `rect` in `color`: a chain of joints for an FkChain, a tree for an
     FkHierarchy, a limb ending in a handle for a TwoBoneIk, and so on. A type with no icon of its own gets the module's cube."""
     painter.save()
     painter.translate(rect.topLeft())
