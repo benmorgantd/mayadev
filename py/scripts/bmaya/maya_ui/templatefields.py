@@ -22,6 +22,7 @@ from bmaya.core.rigtemplate import schema
 from bmaya.maya_ui import filtercombo, theme
 
 ICON_BUTTON = 22
+SEPARATOR_GAP = 7   # the room above and below the line between two rows of a list (a driver), in pixels
 
 
 def fixed_height(widget: QtWidgets.QWidget) -> None:
@@ -196,9 +197,13 @@ class ListField(QtWidgets.QWidget):
         layout.addWidget(remove)
         row.separator = None
         if self.separators:
-            row.separator = QtWidgets.QFrame()   # above the row; the first row's is hidden
-            row.separator.setObjectName("listSeparator")
-            row.separator.setFixedHeight(1)
+            row.separator = QtWidgets.QWidget()   # above the row; the first row's is hidden. The line has room above and below, so a row reads as one group
+            gap = QtWidgets.QVBoxLayout(row.separator)
+            gap.setContentsMargins(0, SEPARATOR_GAP, 0, SEPARATOR_GAP)
+            line = QtWidgets.QFrame()
+            line.setObjectName("listSeparator")
+            line.setFixedHeight(1)
+            gap.addWidget(line)
             row.separator.setVisible(bool(self._rows))
             self._rows_layout.addWidget(row.separator)
         self._rows_layout.addWidget(row)
@@ -398,7 +403,7 @@ class VectorField(QtWidgets.QWidget):
         row.setSpacing(2)
         self.spins = []
         for axis in "XYZ":
-            spin = QtWidgets.QDoubleSpinBox()
+            spin = TypingDoubleSpinBox()
             spin.setRange(-1e6, 1e6)
             spin.setDecimals(3)
             spin.setPrefix(axis + " ")
@@ -442,8 +447,38 @@ class VectorField(QtWidgets.QWidget):
         self.reset_button.setVisible(self._set)
 
 
+def _select_number_later(spin: QtWidgets.QAbstractSpinBox) -> None:
+    """Selects the number (not its prefix) once the click that focused the box has been handled: the click would otherwise put the cursor
+    in the middle of the old text, and typing `.5` would land inside `0.000`."""
+    QtCore.QTimer.singleShot(0, lambda: spin.selectAll() if spin.hasFocus() else None)
+
+
+class TypingSpinBox(QtWidgets.QSpinBox):
+    """A spin box that selects its number when it gets the focus, so typing replaces it. Enter or leaving the box commits."""
+
+    def focusInEvent(self, event: QtGui.QFocusEvent) -> None:
+        super().focusInEvent(event)
+        _select_number_later(self)
+
+
+class TypingDoubleSpinBox(QtWidgets.QDoubleSpinBox):
+    """The same for a float. `.5` is read as 0.5."""
+
+    def focusInEvent(self, event: QtGui.QFocusEvent) -> None:
+        super().focusInEvent(event)
+        _select_number_later(self)
+
+    def valueFromText(self, text: str) -> float:
+        body = text.removeprefix(self.prefix()).removesuffix(self.suffix()).strip()
+        try:
+            return float(body)
+        except ValueError:
+            return super().valueFromText(text)
+
+
 class NumberField(QtWidgets.QWidget):
-    """A number in a range. With a `default` the field is optional: until it is set it shows the default as a hint and `value` is None."""
+    """A number in a range. With a `default` the field is optional: until it is set it shows the default as a hint and `value` is None.
+    Clicking it selects the number, so typing replaces it (`.5` is 0.5); Enter or leaving the field commits."""
 
     changed = QtCore.Signal(object)
 
@@ -456,10 +491,10 @@ class NumberField(QtWidgets.QWidget):
         row.setSpacing(2)
         self.spin: QtWidgets.QSpinBox | QtWidgets.QDoubleSpinBox
         if integer:
-            self.spin = QtWidgets.QSpinBox()
+            self.spin = TypingSpinBox()
             self.spin.setRange(int(minimum), int(maximum))
         else:
-            self.spin = QtWidgets.QDoubleSpinBox()
+            self.spin = TypingDoubleSpinBox()
             self.spin.setRange(minimum, maximum)
             self.spin.setDecimals(3)
             self.spin.setSingleStep(step)

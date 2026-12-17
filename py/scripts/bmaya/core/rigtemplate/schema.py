@@ -204,6 +204,29 @@ def ports(module_type: str, module_args: dict | None = None) -> tuple[Port, ...]
     return _ports(module_type, text)
 
 
+@dataclasses.dataclass(frozen=True)
+class LockedPort:
+    """A port the module has once an argument is on: an fkStyle Ribbon's endFollow exists only with `fkStyle`."""
+    port: Port
+    arg: str
+
+
+def locked_ports(module_type: str, module_args: dict | None = None) -> tuple[LockedPort, ...]:
+    """The ports a module does not have with these arguments but gets when one of its bool arguments is turned on, each with that
+    argument. The plugin gives the ports of a set of arguments and nothing says why one is missing, so each unset bool is tried on."""
+    args = module_args if isinstance(module_args, dict) else {}
+    seen = {(port.outgoing, port.name) for port in ports(module_type, args)}
+    found: list[LockedPort] = []
+    for spec in spec_for(module_type):
+        if spec.kind != BOOL or args.get(spec.key):
+            continue
+        for port in ports(module_type, {**args, spec.key: True}):
+            if (port.outgoing, port.name) not in seen:
+                seen.add((port.outgoing, port.name))
+                found.append(LockedPort(port, spec.key))
+    return tuple(found)
+
+
 def port_names(module_type: str, module_args: dict | None = None) -> tuple[list[str], list[str]]:
     """(child plug names, socket names) of `ports`."""
     listed = ports(module_type, module_args)

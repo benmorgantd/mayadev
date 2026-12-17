@@ -16,10 +16,28 @@ With no plugin loaded the editor still opens a template: the Add menus for modul
 |---|---|
 | Header | The asset and rig, Use Active Rig, and the module filter |
 | Graph | Modules are nodes, `parentStructure` entries are edges (a dashed edge is a `matrixParentStructure` one), and a constraint or pose solver is a pill on the module its target plug sits on. Plugs are hollow circles on a node's left edge and sockets filled circles on its right, coloured by role (chain, control, bind, ik, aim, matrix) |
-| Sidebar | The rig's fields, or the selected module's or entry's: name, side, mirror, shape, arguments, parents. Each edit is one undo step |
+| Sidebar | The rig's fields, or the selected module's or entry's: name, side, mirror, shape, arguments, parents. Each edit is one undo step. A number box selects its number when clicked, so typing replaces it (`.5` is 0.5), and Enter or leaving the box commits. The drivers of a constraint or solver are divided by a line with room above and below it |
 | Status line | Modules, constraints and errors. The errors' list opens from the icon |
 
 A node's collapse mode is Minimal (title only), Partial (the plugs and sockets the template connects) or Full (every port the module has, with a word for what each is, and its arguments). Numbered ports (`index_<n>`, `bind_<n>`) fold under one row once a node has three or more. Dropping a wire on a node's body offers every port that fits, so a port that is not drawn can still be connected.
+
+**Header and files.** Opening a template (the Asset Editor's Template row, Load Template, Open Recent) sets the asset and rig combos to the asset and rig whose `template.json` it is; a file no asset owns leaves them as they were. Opening does not load twice, and an editor with unsaved edits is still raised and left alone.
+
+**New constraint.** Add > Constraints with a module selected (or one of its constraints) targets that module's first child plug that has a control and that no constraint targets yet, so the pill lands on the module at once; change the plug or add drivers in the sidebar. With nothing selected it has no target and sits on the layout, as before.
+
+### What a port is for
+
+Beside each port's name are up to two marks, drawn in the colour of the edge that use makes:
+
+| Mark | Means | Template key |
+|---|---|---|
+| Grey square | A DAG parent: a plug's control is reparented under the socket's control | `parentStructure` |
+| Blue outlined square | A matrix parent and nothing else: the port has no control (an `endFollow` or `ikTarget` plug, a ReverseFoot pivot) | `matrixParentStructure` |
+| Amber diamond | A constraint driver (a socket) or target (a plug with a control) | a constraint's `drivers` and `target` |
+
+A port with both marks does both: a plug with a control can be a DAG parent's child, take a matrix parent (hold Shift when connecting) and be a constraint's target, and a socket with a control can parent, drive and be a matrix source. A mark is bright when the template uses the port that way and quiet when it only could. The hover tip lists the same in words, and *View > Show Port Legend* keeps a key in the view's bottom left corner (the choice is remembered). The marks come from the schema's `matrixOnly` flag and the rules in RigModules `docs/templates.md`; the editor keeps no table of them.
+
+A port the module has only when a bool argument is on (an fkStyle ribbon's `endFollow`, `ikStart` and `fk_<n>`) is listed in Full mode with a quiet circle and the word `needs fkStyle`. Connecting to it, by a drop on the port or by the list a drop on the node offers, turns the argument on and makes the connection as one undo step. Which ports a bool unlocks is found by asking the plugin for the ports with each unset bool turned on; there is no table.
 
 ### Keys
 

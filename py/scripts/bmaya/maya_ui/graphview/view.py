@@ -22,6 +22,9 @@ NAVIGATION_HELP = ("Pan: right-drag, middle-drag, or Alt + left-drag.\nZoom: mou
                    "Drag the grip in a node's bottom right corner to make it larger.\n"
                    "Connect: drag from a socket (right) to a child plug (left), or the reverse. Drop on the other module itself, not on a port, to pick "
                    "the port from a list: it holds the ones that are not drawn, such as a ribbon's bind_3. Hold Shift for a matrix parent.\n"
+                   "A dim port that says 'needs <argument>' is one the module has with that argument on: connecting to it turns the argument on.\n"
+                   "The marks beside a port: grey square, a DAG parent; blue outlined square, a matrix parent only; amber diamond, a constraint driver or target. "
+                   "View > Show Port Legend keeps them in the corner.\n"
                    "Click a connection, then Delete, to remove it.")
 MODE_KEYS = {QtCore.Qt.Key.Key_1: "minimal", QtCore.Qt.Key.Key_2: "partial", QtCore.Qt.Key.Key_3: "full"}   # collapse the selected nodes
 KEYS = (QtCore.Qt.Key.Key_F, QtCore.Qt.Key.Key_L, QtCore.Qt.Key.Key_Tab, *MODE_KEYS)

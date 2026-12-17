@@ -17,6 +17,28 @@ MOVE_EPSILON = 0.01
 DIMMED = 0.18
 
 
+def port_use_lines(node: rig_graph.Node, outgoing: bool, name: str) -> list[str]:
+    """What a port can be used for, one line per use, for its tooltip. The marks beside the port say the same."""
+    lines: list[str] = []
+    locked = node.locked.get((outgoing, name))
+    if locked:
+        lines.append(f"The module has this only with {locked} on. Connecting to it turns {locked} on.")
+    port = node.port_info.get((outgoing, name))
+    if port is not None and port.matrix_only:
+        lines.append("It has no control, so it is a matrix, not a DAG parent." if outgoing else "It has no control: it only says where its matrix comes from.")
+    wording = {rig_graph.DAG: ("Grey square: a DAG parent (parentStructure).", "Grey square: takes a DAG parent (parentStructure)."),
+               rig_graph.MATRIX: ("Blue square: a matrix parent (matrixParentStructure; hold Shift to connect one).",
+                                  "Blue square: takes a matrix parent (matrixParentStructure; a plug with a control needs Shift)."),
+               rig_graph.CONSTRAINT: ("Amber diamond: a constraint driver (a constraint's drivers list).", "Amber diamond: a constraint target (the constraint's target).")}
+    uses = items.uses_of(node, outgoing, name)
+    for use in (rig_graph.DAG, rig_graph.MATRIX, rig_graph.CONSTRAINT):
+        if use in uses and not (use == rig_graph.MATRIX and rig_graph.DAG in uses):   # a port with a DAG parent is a matrix parent too: one line says it
+            lines.append(wording[use][0 if outgoing else 1])
+    if rig_graph.DAG in uses:
+        lines.append("Hold Shift when connecting for a matrix parent instead.")
+    return lines
+
+
 class GraphScene(QtWidgets.QGraphicsScene):
     userChanged = QtCore.Signal(str, object, object)   # text, old LayoutState, new LayoutState
     connectRequested = QtCore.Signal(str, str, str, str, bool)   # source module, its socket, target module, its plug, matrix (Shift held)
@@ -303,6 +325,9 @@ class GraphScene(QtWidgets.QGraphicsScene):
         """The tooltip of a port: what it is, and what the template connects to it."""
         lines = [f"{'Socket' if outgoing else 'Child plug'} {name} of {node_id}",
                  "Other modules take their parent from a socket." if outgoing else "A child plug takes its parent from the socket connected to it."]
+        node = self.graph.nodes.get(node_id)
+        if node is not None:
+            lines += port_use_lines(node, outgoing, name)
         for edge in self.graph.edges:
             kind = {rig_graph.DAG: "DAG parent", rig_graph.MATRIX: "matrix parent", rig_graph.DRIVER: "constraint driver"}[edge.kind]
             if outgoing and edge.source == node_id and edge.source_port == name and not edge.implicit:
