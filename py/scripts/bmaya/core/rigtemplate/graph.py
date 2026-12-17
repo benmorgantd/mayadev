@@ -46,6 +46,16 @@ def base_name(name: str) -> str:
     return parsed[0] if parsed else name
 
 
+def port_uses(port: schema.Port) -> tuple[str, ...]:
+    """What a port can be used for, in the words of the template (docs/templates.md): DAG (a `parentStructure` entry: the control is
+    reparented), MATRIX (a `matrixParentStructure` entry: only says where the matrix comes from) and CONSTRAINT (a socket is a constraint's
+    driver, a plug with a control is its target). A plug with no control has nothing to reparent or constrain, so it is MATRIX only; a socket
+    with no control is a driver and a matrix parent, never a DAG parent. Everything else serves all three, which is the overlap."""
+    if port.matrix_only:
+        return (MATRIX,) if not port.outgoing else (MATRIX, CONSTRAINT)
+    return (DAG, MATRIX, CONSTRAINT)
+
+
 @dataclasses.dataclass(frozen=True)
 class Driver:
     ref: str
@@ -67,6 +77,8 @@ class Node:
     plug_choices: list[str] = dataclasses.field(default_factory=list)     # every plug and socket the module can be connected through,
     socket_choices: list[str] = dataclasses.field(default_factory=list)   # for the menu a drop on its body offers (bind_3 of a ribbon)
     port_info: dict[tuple[bool, str], schema.Port] = dataclasses.field(default_factory=dict)   # (outgoing, name) -> the schema's port
+    locked: dict[tuple[bool, str], str] = dataclasses.field(default_factory=dict)   # (outgoing, name) of a port the module has only with a bool argument on -> that argument
+    port_used: dict[tuple[bool, str], set[str]] = dataclasses.field(default_factory=dict)      # (outgoing, name) -> the DAG, MATRIX and CONSTRAINT uses the template makes of it
     summary: list[str] = dataclasses.field(default_factory=list)    # moduleArgs as short lines, for the full collapse mode
     targets: list[str] = dataclasses.field(default_factory=list)    # constraint and solver: module.plug ids
     drivers: list[Driver] = dataclasses.field(default_factory=list)
@@ -149,6 +161,14 @@ def ref_choices(template: dict) -> tuple[list[str], list[str]]:
     return plugs, sockets
 
 
+def default_target(template: dict, module_id: str) -> str:
+    """The `module.plug` a new constraint on `module_id` targets: the module's first child plug that has a control and that no constraint
+    targets yet, else its first one. "" when the module has no such plug (or no schema says what its plugs are)."""
+    plugs = [plug for plug in ref_choices(template)[0] if split_ref(plug)[0] == module_id]
+    taken = {str(entry.get("target")) for entry in template.get("constraints", []) or [] if isinstance(entry, dict)}
+    return next((plug for plug in plugs if plug not in taken), plugs[0] if plugs else "")
+
+
 def summarize_args(args: dict) -> list[str]:
     """moduleArgs as short lines: a joint list as `first .. last (n)`, a scalar as `key: value`, a point list as a count."""
     lines: list[str] = []
@@ -185,6 +205,10 @@ def build_graph(template: dict) -> Graph:
         node.port_info = {(port.outgoing, port.name): port for port in listed}
         node.plug_choices = [port.name for port in listed if not port.outgoing]
         node.socket_choices = [port.name for port in listed if port.outgoing]
+        for locked in schema.locked_ports(node.type, entry.get("moduleArgs") or {}):   # after the real ones: drawn dim, and a drop on one turns its argument on
+            node.locked[(locked.port.outgoing, locked.port.name)] = locked.arg
+            node.port_info[(locked.port.outgoing, locked.port.name)] = locked.port
+            (node.socket_choices if locked.port.outgoing else node.plug_choices).append(locked.port.name)
         graph.nodes[name] = node
         if node.mirror:
             if node.side not in ("Left", "Right"):
@@ -214,7 +238,29 @@ def build_graph(template: dict) -> Graph:
     for index, entry in enumerate(template.get("remaps", []) or []):
         _add_standalone(graph, entry, REMAP, "Remap", base + 3000 + index)
     _check_loops(graph)
+    _mark_used(graph)
     return graph
+
+
+def _mark_used(graph: Graph) -> None:
+    """Records on each node which of its ports the template uses, and for what: a parent edge uses its two ends as DAG or MATRIX, a driver
+    uses its socket, and a constraint, solver or push out target uses its plug."""
+    def mark(node_id: str, outgoing: bool, port: str, use: str) -> None:
+        node = graph.nodes.get(node_id)
+        if node is not None:
+            node.port_used.setdefault((outgoing, port), set()).add(use)
+
+    for edge in graph.edges:
+        if edge.implicit:
+            continue
+        use = {DAG: DAG, MATRIX: MATRIX, DRIVER: CONSTRAINT}[edge.kind]
+        mark(edge.source, True, edge.source_port, use)
+        if edge.kind != DRIVER:
+            mark(edge.target, False, edge.target_port, use)
+    for node in graph.of_kind(CONSTRAINT, SOLVER, COLLISION):
+        for target in node.targets:
+            module, plug = split_ref(target)
+            mark(module, False, plug, CONSTRAINT)
 
 
 def check(graph: Graph) -> list[Problem]:

@@ -22,17 +22,19 @@ import os
 import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
+import bmaya.core.asset
 import bmaya.core.prompts
 from bmaya.core import usage
 from bmaya.core.rigtemplate import edit, jsonfmt, layout, schema
 from bmaya.core.rigtemplate import graph as rig_graph
 from bmaya.maya_ui import addsearch, filtercombo, helpmenu, host, templateinspector, theme, widgets
-from bmaya.maya_ui.graphview import items as graph_items, minimap, scene as graph_scene, view as graph_view
+from bmaya.maya_ui.graphview import items as graph_items, legend, minimap, scene as graph_scene, view as graph_view
 
 OBJECT_NAME = "bmayaRigTemplateEditor"
 DEFAULT_SIZE = (1400, 850)
 SETTING_IMPLICIT = "showImplicitParents"
 SETTING_CONSTRAINT_EDGES = "showConstraintEdges"
+SETTING_LEGEND = "showPortLegend"
 OPEN_FRAME_MS = 400  # after a load or opening, every resize re-frames everything until the window has been still this long
 TEMPLATE_FILTER = "Rig templates (*.json);;All files (*)"
 ORGANIZATION = "bmaya"
@@ -133,6 +135,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.view.addMenuRequested.connect(lambda *args: usage.call(
             "rig_template_editor.add_menu.canvas", lambda: self.show_add_menu(*args)))
         self.navigator = minimap.MiniMap(self.view)
+        self.legend = legend.PortLegend(self.view)
         self.scene.userChanged.connect(lambda *args: usage.call(
             "rig_template_editor.layout_change", lambda: self._on_user_changed(*args)))
         self.scene.connectRequested.connect(lambda *args: usage.call(
@@ -330,6 +333,11 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
                                                     "The overview in the bottom right corner.", checkable=True,
                                                     usage_id="rig_template_editor.toggle_navigator")
         self.navigator_action.setChecked(True)
+        self.legend_action = helpmenu.add_action(view_menu, "Show Port Legend", self._legend_changed,
+                                                 "What the marks beside a port's name mean: a DAG or matrix parent, a constraint driver or target.", checkable=True,
+                                                 usage_id="rig_template_editor.toggle_port_legend")
+        self.legend_action.setChecked(self.settings.value(SETTING_LEGEND, True, type=bool))
+        self.legend.setVisible(self.legend_action.isChecked())
 
         validate_menu = helpmenu.add_menu(bar, "Validate")
         helpmenu.add_action(validate_menu, "Check Template", self.check_template, "Check the names, references and parent loops that can be found from the file alone.",
@@ -391,6 +399,36 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             self._loading = False
         self._load_rig()
 
+    def follow_path(self, path: str) -> bool:
+        """Sets the asset and rig combos to the asset and rig whose template is the file at `path`, without loading anything. A file that
+        is no asset's template (a loose file, a copy elsewhere) leaves them as they are. True when they now name that rig."""
+        key = os.path.normcase(os.path.normpath(path))
+        found = None
+        for asset_id in self.asset_combo.items():
+            for rig in self.source.rigs(asset_id):
+                try:
+                    candidate = self.source.template_path(asset_id, rig)
+                except (bmaya.core.asset.AssetError, bmaya.core.asset.ProjectError, bmaya.core.asset.AssetIdError):
+                    continue
+                if candidate and os.path.normcase(os.path.normpath(candidate)) == key:
+                    found = (asset_id, rig)
+                    break
+            if found:
+                break
+        if found is None:
+            return False
+        asset_id, rig = found
+        self._loading = True   # the combos change without the picks that would load the rig again
+        try:
+            if self.asset_combo.value() != asset_id or not self.rig_combo.count():
+                self.asset_combo.set_value(asset_id)
+                self.rig_combo.clear()
+                self.rig_combo.addItems(self.source.rigs(asset_id))
+            self.rig_combo.setCurrentText(rig)
+        finally:
+            self._loading = False
+        return True
+
     # ---- files -----------------------------------------------------------------------------
 
     def load_dialog(self) -> None:
@@ -449,6 +487,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         else:
             state, warning = layout.read_state(path)
         self.path, self.template = path, template
+        self.follow_path(path)   # the header names the asset and rig this file belongs to, however it was opened
         self._remember(path)
         self._showing = True
         try:
@@ -552,9 +591,28 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.apply_edit(f"Add {module_type}", functools.partial(edit.add_module, module_type=module_type), selection=RESULT, place=True)
         self._say(f"Added a {module_type} module. Set its side and arguments in the sidebar, then connect its plugs.")
 
+    def selected_module(self) -> str:
+        """The module a new constraint belongs to: the selected module, or the module the selected constraint sits on. "" when there is none."""
+        for node_id in self.scene.selected_node_ids():
+            node = self.scene.graph.nodes.get(node_id)
+            if node is not None and node.kind == rig_graph.MODULE:
+                return node_id
+        for pill_id in self.scene.selected_pill_ids():
+            host = self.scene.pill_for[pill_id].parentItem().node
+            if host.kind == rig_graph.MODULE:
+                return host.id
+        return ""
+
     def add_constraint(self, constraint_type: str) -> None:
-        self.apply_edit(f"Add {constraint_type} constraint", functools.partial(edit.add_constraint, constraint_type=constraint_type), selection=RESULT)
-        self._say(f"Added a {constraint_type} constraint. It sits on the layout until you pick its target in the sidebar.")
+        """Adds a constraint. With a module selected it targets that module's first free child plug, so it sits on the module at once and the
+        user changes the plug (or the driver) in the sidebar; with nothing selected it has no target and sits on the layout."""
+        module = self.selected_module()
+        target = rig_graph.default_target(self.template, module) if module else ""
+        self.apply_edit(f"Add {constraint_type} constraint", functools.partial(edit.add_constraint, constraint_type=constraint_type, target=target),
+                        selection=RESULT)
+        self._say(f"Added a {constraint_type} constraint on {target}. Add its drivers in the sidebar, and change its target if it should sit on another plug."
+                  if target else
+                  f"Added a {constraint_type} constraint. It sits on the layout until you pick its target in the sidebar.")
 
     def add_solver(self) -> None:
         self.apply_edit("Add pose solver", edit.add_solver, selection=RESULT)
@@ -613,9 +671,19 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
 
     def _on_connect(self, source: str, socket: str, target: str, plug: str, matrix: bool) -> None:
         """A drag from a socket to a child plug: parents the plug under the socket, unless that would make a module its own ancestor."""
+        nodes = self.scene.graph.nodes
+        # A port the module has only with a bool argument on (an fkStyle ribbon's endFollow): connecting to it turns the argument on first.
+        locks = [(module, argument) for module, outgoing, port in ((source, True, socket), (target, False, plug))
+                 if module in nodes and (argument := nodes[module].locked.get((outgoing, port)))]
+
+        def connect(template: dict) -> None:
+            for module, argument in locks:
+                edit.set_arg(template, module, argument, True)
+            edit.connect(template, target, plug, source, socket, matrix)
+
         trial = copy.deepcopy(self.template)
         try:
-            edit.connect(trial, target, plug, source, socket, matrix)
+            connect(trial)
         except edit.EditError as error:
             self._say(str(error))
             return
@@ -623,8 +691,9 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         if loops(trial) > loops(self.template):
             self._say(f"Not connected: {source} is below {target}, so {target} would become its own parent.")
             return
-        self.apply_edit(f"Connect {source}.{socket} to {target}.{plug}",
-                        functools.partial(edit.connect, target=target, plug=plug, source=source, socket=socket, matrix=matrix), selection=target)
+        self.apply_edit(f"Connect {source}.{socket} to {target}.{plug}", connect, selection=target)
+        if locks:
+            self._say("Turned on " + ", ".join(f"{argument} of {module}" for module, argument in locks) + " for the connection.")
 
     def show_template(self, template: dict, state: layout.LayoutState, select: str) -> None:
         """Shows `template` with `state`, selecting `select` (a node id, or "" for the rig). The fields of the page already shown are
@@ -799,6 +868,10 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         if self._frame_on_show:
             self._frame_on_show = False
             self._frame_all_when_settled()
+
+    def _legend_changed(self) -> None:
+        self.legend.setVisible(self.legend_action.isChecked())
+        self.settings.setValue(SETTING_LEGEND, self.legend_action.isChecked())
 
     def _edge_options_changed(self) -> None:
         implicit, constraint_edges = self.implicit_action.isChecked(), self.constraint_edges_action.isChecked()

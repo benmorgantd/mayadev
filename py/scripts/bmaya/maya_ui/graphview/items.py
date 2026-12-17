@@ -27,7 +27,8 @@ PILL_H = 18.0
 PILL_GAP = 4.0
 PAD = 6.0
 PORT_R = 3.5
-RADIUS = 4.0       # a node's corner
+PIP = 5.0          # the marks beside a port's name that say what it can be used for (a DAG or matrix parent, a constraint driver or target)
+RADIUS = 4.0      # a node's corner
 STRIPE_W = 5.0     # the module-type stripe on a node's left edge
 PORT_GAP = 28.0       # between the longest plug name and the longest socket name on one row
 GRIP = 12.0
@@ -56,7 +57,7 @@ def color_of(node: rig_graph.Node) -> QtGui.QColor:
 
 BASE_FONT_HEIGHT = 16.0   # the line height of the theme's 9 pt font on a 96 dpi screen: the size the constants above are drawn for
 _BASE = {"MIN_W": MIN_W, "MAX_FIT_W": MAX_FIT_W, "HEADER_H": HEADER_H, "ROW_H": ROW_H, "SUMMARY_H": SUMMARY_H, "PILL_H": PILL_H, "PILL_GAP": PILL_GAP,
-         "PAD": PAD, "PORT_R": PORT_R, "STRIPE_W": STRIPE_W, "PORT_GAP": PORT_GAP, "GRIP": GRIP, "GROUP_W": GROUP_W, "GROUP_H": GROUP_H,
+         "PAD": PAD, "PORT_R": PORT_R, "PIP": PIP, "STRIPE_W": STRIPE_W, "PORT_GAP": PORT_GAP, "GRIP": GRIP, "GROUP_W": GROUP_W, "GROUP_H": GROUP_H,
          "COLUMN_GAP": COLUMN_GAP, "ROW_GAP": ROW_GAP}
 
 
@@ -87,6 +88,49 @@ def text_width(text: str) -> float:
 
 def TEXT_LEFT() -> float:   # noqa: N802  where a node's plug names and arguments start: clear of the stripe, at any scale
     return STRIPE_W + 6
+
+
+def marks_width() -> float:
+    """The room a port row keeps between its circle and its name for the two marks (parent, constraint), whether it has them or not, so the names line up."""
+    return 2 * PIP + 3 + 5
+
+
+def uses_of(node: rig_graph.Node, outgoing: bool, name: str) -> tuple[str, ...]:
+    """What the port can be used for (DAG, MATRIX, CONSTRAINT), from the schema. A port the schema does not list (a typed ref) says nothing."""
+    port = node.port_info.get((outgoing, name))
+    return rig_graph.port_uses(port) if port is not None else ()
+
+
+def paint_pip(painter: QtGui.QPainter, centre: QtCore.QPointF, use: str, bright: bool = True) -> None:
+    """One mark: a solid grey square for a DAG parent, an outlined blue square for a matrix parent that is only that, an amber diamond for a
+    constraint. `bright` is for one the template uses; the others are drawn quieter."""
+    color = QtGui.QColor(theme.PORT_USE_COLORS[use])
+    color.setAlpha(255 if bright else 105)
+    half = PIP / 2
+    if use == rig_graph.CONSTRAINT:
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        reach = half * 1.3
+        painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(centre.x(), centre.y() - reach), QtCore.QPointF(centre.x() + reach, centre.y()),
+                                             QtCore.QPointF(centre.x(), centre.y() + reach), QtCore.QPointF(centre.x() - reach, centre.y())]))
+    elif use == rig_graph.MATRIX:
+        painter.setPen(QtGui.QPen(color, 1.3))
+        painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+        painter.drawRect(QtCore.QRectF(centre.x() - half, centre.y() - half, PIP, PIP))
+    else:
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawRect(QtCore.QRectF(centre.x() - half, centre.y() - half, PIP, PIP))
+
+
+def paint_marks(painter: QtGui.QPainter, left: float, y: float, uses: tuple[str, ...], used: set[str]) -> None:
+    """The two marks of a port with its circle: first the parent one (a DAG parent when it can be, else a matrix-only one), then the
+    constraint one. A port that cannot be either leaves its place empty."""
+    parent = rig_graph.DAG if rig_graph.DAG in uses else (rig_graph.MATRIX if rig_graph.MATRIX in uses else "")
+    if parent:
+        paint_pip(painter, QtCore.QPointF(left + PIP / 2, y), parent, bool(used & {rig_graph.DAG, rig_graph.MATRIX}))
+    if rig_graph.CONSTRAINT in uses:
+        paint_pip(painter, QtCore.QPointF(left + PIP + 3 + PIP / 2, y), rig_graph.CONSTRAINT, rig_graph.CONSTRAINT in used)
 
 
 def icon_size() -> float:
@@ -190,6 +234,8 @@ def row_label(node: rig_graph.Node, row: Row, outgoing: bool, mode: str) -> tupl
     port = node.port_info.get((outgoing, row.name))
     if port is None:
         return row.name, ""
+    if (outgoing, row.name) in node.locked:
+        return row.name, f"needs {node.locked[(outgoing, row.name)]}"
     tag = MATRIX_ONLY_TAG if port.matrix_only and not outgoing else port.tag
     lead = row.name.lower() + " "
     return row.name, tag[len(lead):] if tag.lower().startswith(lead) else tag   # `settings` + `settings control` reads `settings control`
@@ -200,7 +246,9 @@ def row_text_width(node: rig_graph.Node, row: Row, outgoing: bool, mode: str) ->
     width = text_width(name) + (8 + text_width(tag) if tag else 0.0)
     if row.kind == "family":
         width += 16   # the arrow
-    return width + (FAMILY_INDENT if row.kind == "port" and FAMILY_PORT.match(row.name) else 0.0)
+    if row.kind == "port":
+        width += marks_width() + (FAMILY_INDENT if FAMILY_PORT.match(row.name) else 0.0)
+    return width
 
 
 def body_height(node: rig_graph.Node, mode: str, groups: dict[str, bool] | None = None) -> float:
@@ -490,27 +538,33 @@ class NodeItem(QtWidgets.QGraphicsObject):
                 role = port_role(self.node, outgoing, row.name)
                 hot = self._hover_port == port or self.drop_port == port or self.drag_port == port
                 point = QtCore.QPointF(self._w if outgoing else 0.0, y + ROW_H / 2)
+                locked = port in self.node.locked
+                painter.setOpacity(0.45 if locked else 1.0)   # a port the module has only with an argument on is drawn quiet
                 (self._paint_socket if outgoing else self._paint_plug)(painter, point, hot, role)
                 if detail <= 0.45:
+                    painter.setOpacity(1.0)
                     continue
                 name, tag = row_label(self.node, row, outgoing, self.mode)
                 indent = FAMILY_INDENT if FAMILY_PORT.match(row.name) else 0.0
                 flags = QtCore.Qt.AlignmentFlag.AlignVCenter | (QtCore.Qt.AlignmentFlag.AlignRight if outgoing else QtCore.Qt.AlignmentFlag.AlignLeft)
                 name_width = text_width(name)
-                if outgoing:   # the name sits against the socket and the word for it is inside
-                    right = self._w - 10 - indent
+                marks_left = (self._w - 5 - indent - marks_width()) if outgoing else (TEXT_LEFT() + indent)   # a socket's end up between its name and its circle
+                paint_marks(painter, marks_left, y + ROW_H / 2, uses_of(self.node, outgoing, row.name), self.node.port_used.get(port, set()))
+                if outgoing:   # the name sits against the marks and the word for it is inside
+                    right = self._w - 10 - indent - marks_width()
                     painter.setPen(muted)
                     painter.drawText(QtCore.QRectF(right - name_width - 2, y, name_width + 4, ROW_H), flags, name)
                     if tag:
                         painter.setPen(dim)
                         painter.drawText(QtCore.QRectF(right - name_width - 8 - text_width(tag) - 2, y, text_width(tag) + 4, ROW_H), flags, tag)
                 else:
-                    left = TEXT_LEFT() + indent
+                    left = TEXT_LEFT() + indent + marks_width()
                     painter.setPen(muted)
                     painter.drawText(QtCore.QRectF(left, y, name_width + 4, ROW_H), flags, name)
                     if tag:
                         painter.setPen(dim)
                         painter.drawText(QtCore.QRectF(left + name_width + 8, y, text_width(tag) + 4, ROW_H), flags, tag)
+                painter.setOpacity(1.0)
         if self.mode == layout.FULL and self.node.summary and detail > 0.45:
             top = top + count * ROW_H + 8
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))

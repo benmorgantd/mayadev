@@ -143,15 +143,18 @@ def rename_entry(template: dict, key: str, old: str, new: str) -> None:
     entry["name"] = new
 
 
-def add_constraint(template: dict, constraint_type: str) -> str:
-    """Appends a constraint with no target and no drivers and returns its name. The graph reports what it lacks until the sidebar fills it
-    in. `Parent`, the default type, is left out of the entry."""
+def add_constraint(template: dict, constraint_type: str, target: str = "") -> str:
+    """Appends a constraint with no drivers and returns its name. It has no target unless `target` (a `module.childPlug`) is given, which
+    puts it on that module at once. The graph reports what it lacks until the sidebar fills it in. `Parent`, the default type, is left
+    out of the entry."""
     types = schema.constraint_types()
     if constraint_type not in types:
         raise EditError(f"{constraint_type!r} is not a constraint type.")
     entry: dict = {"name": new_name(template, "space", kind="CON")}
     if constraint_type != types[0]:
         entry["type"] = constraint_type
+    if target:
+        entry["target"] = target
     entry["drivers"] = []
     template.setdefault("constraints", []).append(entry)
     return entry["name"]

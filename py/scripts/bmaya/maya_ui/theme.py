@@ -87,7 +87,10 @@ GRAPH_PORT_LINE = "#aeb2ba"
 # A port's colour says what it is: chain (start, mid, end), control (index_<n>), bind (bind_<n>), ik, aim, matrix (a plug with no control).
 PORT_ROLE_COLORS = {"chain": "#aeb2ba", "control": "#4d8fe0", "bind": "#6fbf73", "ik": "#e0875a", "aim": "#2e9fc4", "matrix": "#b07ad9",
                     "other": "#8b8f97"}
-GRAPH_PILL_FILL ="#3a2f17"    # a constraint or solver pill on its module
+# What a port can be used for, in the colour of the edge that use draws: a grey square (a DAG parent, and a matrix one with Shift held), a
+# blue outlined square (a matrix parent only), an amber diamond (a constraint's driver, or its target). Keys are rigtemplate.graph's DAG, MATRIX, CONSTRAINT.
+PORT_USE_COLORS = {"dag": GRAPH_EDGE, "matrix": GRAPH_EDGE_MATRIX, "constraint": EDGE_DRIVER}
+GRAPH_PILL_FILL ="#3a2f17"   # a constraint or solver pill on its module
 GRAPH_PILL_LINE = "#b8862a"
 GRAPH_PILL_SELECT = "#f0b94d"
 GRAPH_PILL_TEXT = "#f0c26a"
