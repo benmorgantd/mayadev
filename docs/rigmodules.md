@@ -55,7 +55,7 @@ Python `maya.cmds` calls, with the module that makes them.
 | `cmds.saveRigAnimation(*scope, file=, startFrame=, endFrame=, meta=)` | `assethandlers.ControlAnimHandler`, `AnimClipHandler` | Animations, and the ControlAnim beside a clip |
 | `cmds.loadRigAnimation(*scope, file=, offset=, mirror=)` | `assethandlers.ControlAnimHandler`, `posetools.load_animation` | Load animation, offset and optionally mirrored |
 | `cmds.zeroRigControls`, `cmds.mirrorRigPose(leftToRight=)`, `cmds.flipRigPose` | `posetools` | The pose tools |
-| `cmds.setRigControlSpace(control, label=)` | `rigpanel.RigPanelSession.set_space` | Switch the TwoBoneIk pole's space without moving it. A constraint's drivers are weighted instead (`constraint.set_weights`) |
+| `cmds.setRigControlSpace(control, label=)` | none (the panel's `RigPanelSession.set_space` weights the drivers through `constraint.set_weights`) | Switches a control's space by label without moving it, for a constraint or a slot override. The TwoBoneIk pole has no module space of its own, so it is refused there |
 | `cmds.setRigIkFkBlend(module, blend=)` | `rigpanel.RigPanelSession.set_ik_fk` | Switch a TwoBoneIk limb to IK (1) or FK (0), matched so the limb's joints stay put. A limb has seven controls (its IK start included), so the panel reads a selection of up to seven as a limb |
 | `query.find_ik_fk_limb(control)` | `rigpanel.RigPanelSession.refresh_limb` | The selected limb's module, six controls, settings control and `ikFkBlend` (RigModules D52) |
 | `cmds.poseRigFromJointPose(*scope, jointPose=)` | `assettools.pose_from_joint_pose_interactive` | Restore controls from a one-pose clip |

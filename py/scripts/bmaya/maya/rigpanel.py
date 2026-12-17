@@ -237,8 +237,8 @@ class RigPanelSession:
             self.spaces_changed.emit()
 
     def set_space(self, label: str, key: bool = False) -> None:
-        """Switches the selected control to the space labelled label. The control keeps its place in the world
-        (setRigControlSpace). With key, the control's channels are keyed on the previous frame first and on the
+        """Switches the selected control to the space labelled label: that driver's weight 1 and the others 0 (set_weights, which
+        is setRigConstraintWeights). The control keeps its place in the world. With key, the control's channels are keyed on the previous frame first and on the
         current frame after, so the animation holds the old space up to the cut. One undo reverts all of it."""
         space = self._space()
         if label not in space.labels:
