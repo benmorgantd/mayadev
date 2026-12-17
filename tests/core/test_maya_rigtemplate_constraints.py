@@ -279,6 +279,14 @@ class ConstraintFormTest(unittest.TestCase):
         self.assertEqual(written["targetControl"], ["Left", "j_01"])
         self.assertFalse(any(text.endswith("(derived)") for text in labels))
 
+    def test_a_plug_control_stored_as_a_target_control_still_shows_its_choice(self):
+        from bmaya.maya_ui import templatefields
+        self.window.add_constraint("Parent")
+        chooser = self.window.inspector.widget().findChildren(templatefields.ControlField)[0]
+        plug = next(choice for choice in chooser._choices.values() if choice.kind == "plug")
+        chooser.set_value("", [plug.side, plug.usage])
+        self.assertEqual(chooser.combo.value(), plug.label)
+
     def test_the_form_says_where_the_weights_live_as_the_control_and_drivers_change(self):
         from PySide6 import QtWidgets as widgets
         from bmaya.maya_ui import templatefields

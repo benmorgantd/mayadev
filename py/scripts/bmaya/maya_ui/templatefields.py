@@ -361,7 +361,7 @@ class ControlField(QtWidgets.QWidget):
         """Shows the chosen control: the label of the choice that `target` (`module.plug`) or `control` (`[side, usage]`) is, else the raw text."""
         wanted = control if isinstance(control, (list, tuple)) and len(control) == 2 else None
         for label, choice in self._choices.items():
-            if (wanted is not None and choice.kind != "plug" and [choice.side, choice.usage] == [str(wanted[0]), str(wanted[1])]) or (
+            if (wanted is not None and [choice.side, choice.usage] == [str(wanted[0]), str(wanted[1])]) or (
                     target and choice.kind == "plug" and choice.target == target):
                 self.combo.set_value(label)
                 return
