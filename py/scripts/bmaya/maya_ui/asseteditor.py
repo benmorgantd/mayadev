@@ -317,7 +317,19 @@ class AssetEditor(QtWidgets.QWidget):
         self.transform_form = MixedFieldForm(shapes.TRANSFORM_FIELDS)
         for form in (self.appearance_form, self.transform_form):
             form.field_edited.connect(self._edit_shape)
+            form.field_nudged.connect(self._nudge_shape)
             layout.addWidget(form)
+
+        copy_row = FlowBox()
+        self.copy_shape_button = QtWidgets.QPushButton("Copy Shape")
+        self.copy_shape_button.setToolTip("Copy the shape of the active (last selected) control: its type, placement, xray and alpha")
+        self.copy_shape_button.clicked.connect(lambda: self.run(self._copy_shape, "asset_editor.copy_shape"))
+        self.paste_shape_button = QtWidgets.QPushButton("Paste Shape")
+        self.paste_shape_button.setToolTip("Give every selected control the copied shape")
+        self.paste_shape_button.clicked.connect(lambda: self.run(self._paste_shape, "asset_editor.paste_shape"))
+        copy_row.addWidget(self.copy_shape_button)
+        copy_row.addWidget(self.paste_shape_button)
+        layout.addWidget(copy_row)
 
         row = FlowBox()
         self.mirror_buttons: dict[str, QtWidgets.QPushButton] = {}
@@ -525,6 +537,18 @@ class AssetEditor(QtWidgets.QWidget):
     def _edit_shape(self, name: str, value: object) -> None:
         mode = self.shape_mode_combo.currentData()
         self.run(lambda: self.session.shapes.set_field(name, value, mode), f"asset_editor.shape_set.{name}")
+
+    def _nudge_shape(self, name: str, amount: float) -> None:
+        mode = self.shape_mode_combo.currentData()
+        self.run(lambda: self.session.shapes.nudge_field(name, amount, mode), f"asset_editor.shape_nudge.{name}")
+
+    def _copy_shape(self) -> None:
+        copied = self.session.shapes.copy_shape()
+        self.status_label.setText(f"Copied the {copied['shapeType']} shape of {copied['control'].rsplit('|', 1)[-1]}")
+
+    def _paste_shape(self) -> None:
+        changed = self.session.shapes.paste_shape()
+        self.status_label.setText(f"Pasted the shape onto {len(changed)} control(s)")
 
     def _add_markup(self) -> None:
         values = self.add_form.values()
