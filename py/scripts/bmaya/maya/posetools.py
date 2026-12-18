@@ -21,9 +21,25 @@ import bmaya.core.log
 import bmaya.maya.activerig
 
 
+def get_controls(nodes: list[str] | None = None, long: bool = False, limit: int | None = None) -> list[str]:
+    """The rig controls among nodes, or among the selection when nodes is None. A rig control is a transform with a
+    controlMarkup attribute and has no node type of its own, so cmds.ls(type=...) cannot find one. More than limit
+    transforms are not checked (one query each) and give an empty list."""
+    transforms = (cmds.ls(nodes, long=long, type="transform") if nodes is not None
+                  else cmds.ls(selection=True, long=long, type="transform")) or []
+    if limit is not None and len(transforms) > limit:
+        return []
+    return [node for node in transforms if rigmodules.query.is_control(node)]
+
+
+def get_selected_controls(long: bool = False) -> list[str]:
+    """The selected rig controls, in selection order."""
+    return get_controls(long=long)
+
+
 def get_scope() -> list[str]:
     """What the pose commands act on: the selected rig controls, else the active rig's root."""
-    controls = cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE)
+    controls = get_selected_controls()
     return controls or [bmaya.maya.activerig.get_active_rig().rig_root]
 
 
@@ -166,7 +182,7 @@ def select_all_controls_interactive() -> None:
 
 def select_mirror_controls_interactive() -> None:
     """Selects the controls on the other side of the selected controls."""
-    controls = cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE)
+    controls = get_selected_controls()
     if not controls:
         raise RuntimeError("Select rig controls.")
     cmds.select([cmds.getRigMirrorControl(control) for control in controls], replace=True)
@@ -195,7 +211,7 @@ def select_module_controls(controls: list[str]) -> list[str]:
 
 def select_module_controls_interactive() -> None:
     """Selects all the controls of the modules of the selected controls."""
-    select_module_controls(cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE))
+    select_module_controls(get_selected_controls())
 
 
 def key_all_controls_interactive() -> None:

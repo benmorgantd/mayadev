@@ -60,6 +60,16 @@ def compose(translate: Sequence[float], rotate: Sequence[float], scale: Sequence
     return tuple(out)
 
 
+def transform_points(matrix: Sequence[float], points: Sequence[Sequence[float]]) -> list[tuple[float, float, float]]:
+    """The points a 16 number matrix (row-vector convention, as compose writes it) carries them to. A control's curve
+    points are edited this way, since the shape has no matrix of its own (RigModules D104)."""
+    if len(matrix) != 16:
+        raise ValueError(f"A matrix is 16 numbers, not {len(matrix)}.")
+    return [(x * matrix[0] + y * matrix[4] + z * matrix[8] + matrix[12],
+             x * matrix[1] + y * matrix[5] + z * matrix[9] + matrix[13],
+             x * matrix[2] + y * matrix[6] + z * matrix[10] + matrix[14]) for x, y, z in points]
+
+
 def _determinant(rows: list[list[float]]) -> float:
     a, b, c = rows
     return (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
