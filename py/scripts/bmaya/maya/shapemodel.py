@@ -82,7 +82,8 @@ class ShapeModel:
         self.fields: dict[str, FieldState] = {}
         self.enum_names: list[str] = []          # the shape types, in the library's order
         self.summary = ""
-        self.clipboard: dict = {}                # the shape copy_shape took, for paste_shape
+        self._scrubbing = False                  # a begin_scrub chunk is open
+        self.clipboard: dict = {}               # the shape copy_shape took, for paste_shape
         selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
@@ -194,6 +195,19 @@ class ShapeModel:
             # curves' control points are locked, so the plugin is the only way to change them.
             cmds.setRigControlShape(control, shapeTransform=list(shapemath.compose(translate, rotate, scale)))
         return transform
+
+    def begin_scrub(self) -> None:
+        """Opens one undo chunk that the nudges of a drag then share, so one undo takes the whole drag back. The chunk
+        the edits open inside it are folded into it by Maya. Does nothing when a drag is already open."""
+        if not self._scrubbing:
+            cmds.undoInfo(openChunk=True, chunkName="Scrub Control Shapes")
+            self._scrubbing = True
+
+    def end_scrub(self) -> None:
+        """Closes the chunk begin_scrub opened. Does nothing when none is open."""
+        if self._scrubbing:
+            self._scrubbing = False
+            cmds.undoInfo(closeChunk=True)
 
     def nudge_field(self, name: str, amount: float, mode: str = SET) -> list[str]:
         """Moves one number field by amount, as a drag on it does. In SET mode with every control agreeing on the value

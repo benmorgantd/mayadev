@@ -97,6 +97,8 @@ class ScrubLineEdit(QtWidgets.QLineEdit):
     and never changes the text itself, so the owner decides what a nudge means."""
 
     nudged = QtCore.Signal(float)
+    scrub_started = QtCore.Signal()    # the middle button went down: the owner can group the nudges that follow
+    scrub_finished = QtCore.Signal()   # and it came up, or the box lost the mouse or was hidden
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -107,6 +109,7 @@ class ScrubLineEdit(QtWidgets.QLineEdit):
         if event.button() == QtCore.Qt.MouseButton.MiddleButton:
             self._scrub_x, self._scrub_rest = int(event.position().x()), 0
             self.setCursor(QtCore.Qt.CursorShape.SizeHorCursor)
+            self.scrub_started.emit()
             event.accept()
             return
         super().mousePressEvent(event)
@@ -127,11 +130,20 @@ class ScrubLineEdit(QtWidgets.QLineEdit):
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
         if self._scrub_x is not None and event.button() == QtCore.Qt.MouseButton.MiddleButton:
-            self._scrub_x = None
-            self.unsetCursor()
+            self._end_scrub()
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    def hideEvent(self, event: QtGui.QHideEvent) -> None:
+        self._end_scrub()   # a tab switch mid-drag must not leave the owner's group open
+        super().hideEvent(event)
+
+    def _end_scrub(self) -> None:
+        if self._scrub_x is not None:
+            self._scrub_x = None
+            self.unsetCursor()
+            self.scrub_finished.emit()
 
 
 class MixedFieldForm(QtWidgets.QWidget):
@@ -143,6 +155,8 @@ class MixedFieldForm(QtWidgets.QWidget):
 
     field_edited = QtCore.Signal(str, object)
     field_nudged = QtCore.Signal(str, float)   # a float field was dragged with the middle button: (name, amount)
+    scrub_started = QtCore.Signal()            # a middle-button drag began on a float field
+    scrub_finished = QtCore.Signal()           # and it ended
 
     def __init__(self, specs: tuple[FieldSpec, ...], parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -190,6 +204,8 @@ class MixedFieldForm(QtWidgets.QWidget):
         edit.setValidator(QtGui.QDoubleValidator(edit))
         edit.editingFinished.connect(lambda name=name, edit=edit: self._emit_float(name, edit))
         edit.nudged.connect(lambda amount, name=name: self.field_nudged.emit(name, amount))
+        edit.scrub_started.connect(self.scrub_started)
+        edit.scrub_finished.connect(self.scrub_finished)
         return edit
 
     def _emit_bool(self, name: str, box: QtWidgets.QCheckBox) -> None:

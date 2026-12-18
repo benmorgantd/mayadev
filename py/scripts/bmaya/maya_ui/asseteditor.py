@@ -318,6 +318,8 @@ class AssetEditor(QtWidgets.QWidget):
         for form in (self.appearance_form, self.transform_form):
             form.field_edited.connect(self._edit_shape)
             form.field_nudged.connect(self._nudge_shape)
+            form.scrub_started.connect(self.session.shapes.begin_scrub)
+            form.scrub_finished.connect(self.session.shapes.end_scrub)
             layout.addWidget(form)
 
         copy_row = FlowBox()

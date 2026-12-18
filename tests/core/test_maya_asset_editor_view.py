@@ -212,6 +212,8 @@ class FakeShapes:
     def set_active(self, active): self.active.append(active)
     def set_field(self, name, value, mode="set"): self._record("set_field", name, value, mode)
     def nudge_field(self, name, amount, mode="set"): self._record("nudge_field", name, amount, mode)
+    def begin_scrub(self): self._record("begin_scrub")
+    def end_scrub(self): self._record("end_scrub")
     def copy_shape(self):
         self._record("copy_shape")
         return {"shapeType": "Sphere", "control": "|a"}
@@ -1020,6 +1022,9 @@ class EditorView(unittest.TestCase):
         drag(-8, ctrl)
         self.assertEqual([call[1:] for call in session.shapes.calls if call[0] == "nudge_field"],
                          [("translateY", 2.0, "set"), ("translateY", -0.1, "set")])
+        self.assertEqual([call[0] for call in session.shapes.calls],
+                         ["begin_scrub", "nudge_field", "end_scrub", "begin_scrub", "nudge_field", "end_scrub"],
+                         "each drag is one group, opened on the press and closed on the release")
 
     def test_copy_and_paste_shape_buttons_call_the_model(self):
         session = FakeSession(self.root)
