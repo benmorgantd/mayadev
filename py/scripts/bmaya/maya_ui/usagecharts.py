@@ -100,7 +100,17 @@ class LineGraph(QtWidgets.QWidget):
         return list(self._days)
 
     def _plot(self) -> QtCore.QRectF:
-        return QtCore.QRectF(34.0, 20.0, max(10.0, self.width() - 46.0), max(10.0, self.height() - 44.0))
+        """The plot area, inside margins sized to the font so the axis figures and dates are not cut off."""
+        metrics = QtGui.QFontMetricsF(_font(self))
+        left = metrics.horizontalAdvance("0000") + 10.0
+        if self._days:
+            top = nice_maximum(max([day.count for day in self._days] + [1]))
+            left = max(left, metrics.horizontalAdvance(f"{top:g}") + 10.0)
+        top_margin = metrics.height() + 6.0
+        bottom_margin = metrics.height() + 12.0
+        right = metrics.horizontalAdvance("0") + 6.0
+        return QtCore.QRectF(left, top_margin, max(10.0, self.width() - left - right),
+                             max(10.0, self.height() - top_margin - bottom_margin))
 
     def _x(self, index: int, plot: QtCore.QRectF) -> float:
         count = len(self._days)
@@ -139,12 +149,13 @@ class LineGraph(QtWidgets.QWidget):
             return
         top = nice_maximum(max(day.count for day in self._days))
         muted = QtGui.QColor(theme.GRAPH_TEXT_MUTED)
+        text_height = painter.fontMetrics().height()
         for fraction in (0.0, 0.5, 1.0):
             y = self._y(top * fraction, top, plot)
             painter.setPen(QtGui.QPen(QtGui.QColor(AXIS if fraction == 0.0 else GRID), 1.0))
             painter.drawLine(QtCore.QPointF(plot.left(), y), QtCore.QPointF(plot.right(), y))
             painter.setPen(muted)
-            painter.drawText(QtCore.QRectF(0, y - 8, plot.left() - 6, 16),
+            painter.drawText(QtCore.QRectF(0, y - text_height / 2.0, plot.left() - 6, text_height),
                              QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter,
                              f"{top * fraction:g}")
         points = [QtCore.QPointF(self._x(index, plot), self._y(day.count, top, plot))
@@ -171,9 +182,10 @@ class LineGraph(QtWidgets.QWidget):
         painter.setPen(line)
         painter.drawPolyline(QtGui.QPolygonF(points))
         painter.setPen(muted)
-        painter.drawText(QtCore.QRectF(plot.left() - 10, plot.bottom() + 6, 80, 16),
+        date_width = painter.fontMetrics().horizontalAdvance("May 30") + 12.0
+        painter.drawText(QtCore.QRectF(plot.left() - 10, plot.bottom() + 6, date_width, text_height),
                          QtCore.Qt.AlignmentFlag.AlignLeft, short_date(self._days[0].day))
-        painter.drawText(QtCore.QRectF(plot.right() - 70, plot.bottom() + 6, 80, 16),
+        painter.drawText(QtCore.QRectF(plot.right() + 10 - date_width, plot.bottom() + 6, date_width, text_height),
                          QtCore.Qt.AlignmentFlag.AlignRight, short_date(self._days[-1].day))
         marked = self._hover if self._hover >= 0 else len(self._days) - 1
         painter.setPen(QtGui.QPen(QtGui.QColor(PANEL), 2.0))
@@ -187,8 +199,10 @@ class LineGraph(QtWidgets.QWidget):
         painter.setPen(QtGui.QPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED), 1.0, QtCore.Qt.PenStyle.DashLine))
         painter.drawLine(QtCore.QPointF(point.x(), plot.top() - 4), QtCore.QPointF(point.x(), plot.bottom()))
         text = f"{short_date(day.day)} · {day.count}" + (f" · {day.errors} errors" if day.errors else "")
-        width = QtGui.QFontMetricsF(painter.font()).horizontalAdvance(text) + 14.0
-        box = QtCore.QRectF(min(max(point.x() - width / 2.0, 0.0), self.width() - width), 0.0, width, 16.0)
+        metrics = QtGui.QFontMetricsF(painter.font())
+        width = metrics.horizontalAdvance(text) + 14.0
+        box = QtCore.QRectF(min(max(point.x() - width / 2.0, 0.0), self.width() - width), 0.0, width,
+                            metrics.height() + 2.0)
         painter.setPen(QtGui.QPen(QtGui.QColor(PANEL_LINE), 1.0))
         painter.setBrush(QtGui.QColor(theme.GRAPH_NODE_BODY))
         painter.drawRoundedRect(box, 3.0, 3.0)
@@ -368,11 +382,12 @@ class Treemap(QtWidgets.QWidget):
             painter.setFont(bold)
             share = f"{counts[editor]:,} · {counts[editor] / total * 100:.0f}%"
             inner = rect.adjusted(8, 5, -8, -5)
-            if rect.height() >= 44:
+            title_height = painter.fontMetrics().height()
+            if rect.height() >= title_height * 2 + 16:
                 painter.drawText(inner, QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft,
                                  editor_label(editor))
                 painter.setFont(_font(self, 8))
-                painter.drawText(inner.adjusted(0, 16, 0, 0),
+                painter.drawText(inner.adjusted(0, title_height + 2, 0, 0),
                                  QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft, share)
             else:
                 painter.drawText(inner, QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,

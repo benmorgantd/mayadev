@@ -17,9 +17,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
 
 try:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
 except ImportError:
-    QtCore = QtWidgets = None
+    QtCore = QtGui = QtWidgets = None
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 
@@ -95,6 +95,28 @@ class Window(ViewerCase):
         self.assertEqual(window.count_label.text(), "5 of 5 tools")
         first = window.list.item(0)
         self.assertEqual((first.data(window_roles()[0]), first.data(window_roles()[1])), ("asset_editor.save.rig", 2))
+
+    def test_the_sidebar_is_resized_by_dragging_the_splitter(self):
+        self.write(SAMPLE)
+        window = self.window()
+        self.assertIs(window.splitter.widget(0), window.sidebar)
+        self.assertGreaterEqual(window.sidebar.minimumWidth(), window.sidebar_minimum())
+        self.assertNotEqual(window.sidebar.minimumWidth(), window.sidebar.maximumWidth())   # no longer fixed
+        window.resize(1800, 700)
+        window.show()
+        wide = window.sidebar_width() + 100
+        window.splitter.setSizes([wide, 1800 - wide])
+        self.assertEqual(window.sidebar.width(), wide)
+        window.splitter.setSizes([10, 1790])
+        self.assertEqual(window.sidebar.width(), window.sidebar.minimumWidth())
+
+    def test_a_sidebar_row_is_at_least_as_tall_as_its_text_and_bar(self):
+        import bmaya.maya_ui.usageviewer as usageviewer
+        delegate = usageviewer.ActionDelegate()
+        option = QtWidgets.QStyleOptionViewItem()
+        text = QtGui.QFontMetricsF(delegate._font(option.font)).height()
+        self.assertGreaterEqual(delegate.sizeHint(option, QtCore.QModelIndex()).height(), text + 18.0)
+
 
     def test_the_search_bar_filters_the_sidebar_by_every_word(self):
         self.write(SAMPLE)

@@ -26,6 +26,7 @@ DEFAULT_SIZE = (1100, 720)
 RANGES = (("7d", 7), ("30d", 30), ("All", None))
 DEFAULT_DAYS = 30
 SIDEBAR_WIDTH = 230
+SIDEBAR_MINIMUM = 140
 ROLE_ACTION = QtCore.Qt.ItemDataRole.UserRole.value
 ROLE_COUNT = ROLE_ACTION + 1
 ROLE_TAGS = ROLE_ACTION + 2
@@ -151,8 +152,15 @@ class ActionDelegate(QtWidgets.QStyledItemDelegate):
         self.query = ""
         self.maximum = 1
 
+    def _font(self, base: QtGui.QFont) -> QtGui.QFont:
+        font = QtGui.QFont(base)
+        font.setPointSize(9)
+        return font
+
     def sizeHint(self, option: QtWidgets.QStyleOptionViewItem, index: QtCore.QModelIndex) -> QtCore.QSize:
-        return QtCore.QSize(option.rect.width(), self.ROW_HEIGHT)
+        """A row is the text line plus the bar under it, so a large font grows the row instead of clipping."""
+        line = QtGui.QFontMetricsF(self._font(option.font)).height()
+        return QtCore.QSize(option.rect.width(), max(self.ROW_HEIGHT, round(line + 18.0)))
 
     def paint(self, painter: QtGui.QPainter, option: QtWidgets.QStyleOptionViewItem, index: QtCore.QModelIndex) -> None:
         painter.save()
@@ -166,24 +174,27 @@ class ActionDelegate(QtWidgets.QStyledItemDelegate):
             painter.fillRect(QtCore.QRectF(rect.left(), rect.top(), 3.0, rect.height()), QtGui.QColor(theme.GRAPH_SELECT))
         action, count = index.data(ROLE_ACTION), int(index.data(ROLE_COUNT) or 0)
         tags = index.data(ROLE_TAGS) or []
-        font = painter.font()
-        font.setPointSize(9)
+        font = self._font(painter.font())
         painter.setFont(font)
         metrics = QtGui.QFontMetricsF(font)
+        line = metrics.height()
         count_text = f"{count:,}"
+        count_width = metrics.horizontalAdvance(count_text) + 2.0
         right = rect.right() - 10.0
         painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))
-        painter.drawText(QtCore.QRectF(right - 60.0, rect.top() + 4.0, 60.0, 18.0),
+        painter.drawText(QtCore.QRectF(right - count_width, rect.top() + 4.0, count_width, line),
                          QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter, count_text)
-        right -= metrics.horizontalAdvance(count_text) + 8.0
+        right -= count_width + 8.0
         for tag in tags:
             small = QtGui.QFont(font)
             small.setPointSize(7)
             painter.setFont(small)
-            width = QtGui.QFontMetricsF(small).horizontalAdvance(tag) + 10.0
+            small_metrics = QtGui.QFontMetricsF(small)
+            width = small_metrics.horizontalAdvance(tag) + 10.0
             painter.setPen(QtGui.QPen(QtGui.QColor(usagecharts.PANEL_LINE), 1.0))
             painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-            tag_rect = QtCore.QRectF(right - width, rect.top() + 7.0, width, 13.0)
+            tag_height = small_metrics.height() + 2.0
+            tag_rect = QtCore.QRectF(right - width, rect.top() + 4.0 + (line - tag_height) / 2.0, width, tag_height)
             painter.drawRoundedRect(tag_rect, 6.0, 6.0)
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))
             painter.drawText(tag_rect, QtCore.Qt.AlignmentFlag.AlignCenter, tag)
@@ -192,7 +203,7 @@ class ActionDelegate(QtWidgets.QStyledItemDelegate):
         left = rect.left() + 12.0
         shown = metrics.elidedText(action, QtCore.Qt.TextElideMode.ElideMiddle, max(20.0, right - left))
         lit = highlight_ranges(shown, self.query)
-        x, baseline = left, QtCore.QRectF(left, rect.top() + 4.0, right - left, 18.0)
+        x, baseline = left, QtCore.QRectF(left, rect.top() + 4.0, right - left, line)
         position = 0
         for start, end in lit + [(len(shown), len(shown))]:
             for text, color in ((shown[position:start], theme.GRAPH_TEXT if selected else "#c9ccd2"),
@@ -632,17 +643,22 @@ class UsageViewerWindow(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self._build_top_bar())
-        split = QtWidgets.QHBoxLayout()
-        split.setSpacing(0)
-        split.addWidget(self._build_sidebar())
+        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setHandleWidth(4)
+        self.sidebar = self._build_sidebar()
+        self.splitter.addWidget(self.sidebar)
         self.tabs = QtWidgets.QTabWidget()
         self.overview_tab, self.pain_tab = OverviewTab(), PainTab()
         self.detail_tab, self.sessions_tab = DetailTab(), SessionsTab()
         for tab, name in ((self.overview_tab, "Overview"), (self.pain_tab, "Pain points"),
                           (self.detail_tab, "Tool detail"), (self.sessions_tab, "Sessions")):
             self.tabs.addTab(tab, name)
-        split.addWidget(self.tabs, 1)
-        layout.addLayout(split, 1)
+        self.splitter.addWidget(self.tabs)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([self.sidebar_width(), max(1, self.width() - self.sidebar_width())])
+        layout.addWidget(self.splitter, 1)
         self.status = make_label("", "muted")
         self.status.setContentsMargins(12, 4, 12, 4)
         layout.addWidget(self.status)
@@ -681,10 +697,18 @@ class UsageViewerWindow(QtWidgets.QWidget):
         row.addWidget(refresh)
         return bar
 
+    def sidebar_minimum(self) -> int:
+        """The narrowest the sidebar goes: room for a count and a few letters, scaled to the font."""
+        return max(SIDEBAR_MINIMUM, round(self.fontMetrics().averageCharWidth() * 16))
+
+    def sidebar_width(self) -> int:
+        """Where the sidebar starts: SIDEBAR_WIDTH, or wider when the font is large enough to clip a row."""
+        return max(SIDEBAR_WIDTH, round(self.fontMetrics().averageCharWidth() * 34))
+
     def _build_sidebar(self) -> QtWidgets.QWidget:
         side = QtWidgets.QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(SIDEBAR_WIDTH)
+        side.setMinimumWidth(self.sidebar_minimum())
         column = QtWidgets.QVBoxLayout(side)
         column.setContentsMargins(0, 8, 0, 4)
         column.setSpacing(4)
