@@ -82,6 +82,7 @@ class ShapeModel:
         self.fields: dict[str, FieldState] = {}
         self.enum_names: list[str] = []          # the shape types, in the library's order
         self.summary = ""
+        self.clipboard: dict = {}                # the shape copy_shape took, for paste_shape
         selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
@@ -193,6 +194,58 @@ class ShapeModel:
             # curves' control points are locked, so the plugin is the only way to change them.
             cmds.setRigControlShape(control, shapeTransform=list(shapemath.compose(translate, rotate, scale)))
         return transform
+
+    def nudge_field(self, name: str, amount: float, mode: str = SET) -> list[str]:
+        """Moves one number field by amount, as a drag on it does. In SET mode with every control agreeing on the value
+        the field becomes value + amount. In ADJUST mode, or when the controls disagree, each control's own value
+        changes by it (scale multiplies by 1 + amount, so a nudge never reaches 0). Returns the controls changed."""
+        if name not in _COMPONENTS and name not in ("scale", "wireframeAlpha"):
+            raise RuntimeError(f"{name!r} is not a number field.")
+        state = self.fields.get(name)
+        if mode == SET and state is not None and not state.mixed and state.value is not None:
+            return self.set_field(name, float(state.value) + amount, SET)
+        is_scale = name.startswith("scale")
+        if is_scale and 1.0 + amount <= 0.0:
+            raise RuntimeError("That would scale the shape to 0 or below.")
+        return self.set_field(name, 1.0 + amount if is_scale else amount, ADJUST)
+
+    def copy_shape(self) -> dict:
+        """Remembers the shape of the active control (the last one selected): its type, the matrix that places it, xray
+        and alpha. Returns the copy. Raises RuntimeError with no rig control selected."""
+        self.refresh()
+        if not self.controls:
+            raise RuntimeError("Select the rig control to copy the shape from.")
+        control = self.controls[-1]
+        curves = get_curve_shapes(control)
+        self.clipboard = {
+            "control": control,
+            "shapeType": cmds.getAttr(control + ".shapeType"),
+            "transform": list(get_shape_transform(control)),
+            "xray": bool(cmds.getAttr(curves[0] + "." + XRAY_ATTR)) if curves else True,
+            "alpha": float(cmds.getAttr(curves[0] + "." + ALPHA_ATTR)) if curves else 1.0,
+        }
+        return self.clipboard
+
+    def paste_shape(self) -> list[str]:
+        """Gives every selected rig control the copied shape: type, placement, xray and alpha, as one undo step. Raises
+        RuntimeError when nothing is copied or no rig control is selected. Returns the controls changed."""
+        if not self.clipboard:
+            raise RuntimeError("Copy a shape first.")
+        self.refresh()
+        if not self.controls:
+            raise RuntimeError("Select the rig controls to paste the shape onto.")
+        controls, copied = list(self.controls), self.clipboard
+        cmds.undoInfo(openChunk=True, chunkName="Paste Control Shape")
+        try:
+            cmds.setRigControlShape(*controls, shapeType=copied["shapeType"], shapeTransform=copied["transform"])
+            for control in controls:
+                for curve in get_curve_shapes(control):
+                    cmds.setAttr(curve + "." + XRAY_ATTR, copied["xray"])
+                    cmds.setAttr(curve + "." + ALPHA_ATTR, copied["alpha"])
+        finally:
+            cmds.undoInfo(closeChunk=True)
+        self.refresh()
+        return controls
 
     @staticmethod
     def _number(name: str, value: object) -> float:

@@ -211,6 +211,13 @@ class FakeShapes:
 
     def set_active(self, active): self.active.append(active)
     def set_field(self, name, value, mode="set"): self._record("set_field", name, value, mode)
+    def nudge_field(self, name, amount, mode="set"): self._record("nudge_field", name, amount, mode)
+    def copy_shape(self):
+        self._record("copy_shape")
+        return {"shapeType": "Sphere", "control": "|a"}
+    def paste_shape(self):
+        self._record("paste_shape")
+        return list(self.controls)
     def mirror(self, left_to_right, fallback_rig_root=None): self._record("mirror", left_to_right, fallback_rig_root)
     def select_module_controls(self): self._record("select_module_controls")
 
@@ -991,6 +998,36 @@ class EditorView(unittest.TestCase):
         window = self.window()
         self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())],
                          ["Files", "Markup", "Shapes", "Naming", "Guides", "Publishing"])
+
+    def test_a_middle_drag_on_a_shape_number_nudges_it_by_1_or_by_0_point_1_with_ctrl(self):
+        from PySide6 import QtCore, QtGui, QtTest
+        session = FakeSession(self.root)
+        window = self.window(session)
+        self.show_shapes(window)
+        edit = window.transform_form.editors["translateY"]
+        middle, left = QtCore.Qt.MouseButton.MiddleButton, QtCore.Qt.MouseButton.LeftButton
+        none, ctrl = QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.KeyboardModifier.ControlModifier
+
+        def drag(dx, modifier):
+            start = QtCore.QPointF(20, 5)
+            for kind, point, buttons in ((QtCore.QEvent.Type.MouseButtonPress, start, middle),
+                                         (QtCore.QEvent.Type.MouseMove, start + QtCore.QPointF(dx, 0), middle),
+                                         (QtCore.QEvent.Type.MouseButtonRelease, start + QtCore.QPointF(dx, 0), QtCore.Qt.MouseButton.NoButton)):
+                button = middle if kind != QtCore.QEvent.Type.MouseMove else left
+                event = QtGui.QMouseEvent(kind, point, QtCore.QPointF(edit.mapToGlobal(point.toPoint())), button, buttons, modifier)
+                edit.event(event)
+        drag(16, none)
+        drag(-8, ctrl)
+        self.assertEqual([call[1:] for call in session.shapes.calls if call[0] == "nudge_field"],
+                         [("translateY", 2.0, "set"), ("translateY", -0.1, "set")])
+
+    def test_copy_and_paste_shape_buttons_call_the_model(self):
+        session = FakeSession(self.root)
+        window = self.window(session)
+        self.show_shapes(window)
+        window.copy_shape_button.click()
+        window.paste_shape_button.click()
+        self.assertEqual([call[0] for call in session.shapes.calls], ["copy_shape", "paste_shape"])
 
     # ---- the Guides tab ----
 

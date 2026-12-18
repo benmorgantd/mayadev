@@ -86,6 +86,52 @@ class OwnerCombo(QtWidgets.QComboBox):
 
 MIXED_TEXT = "Mixed"
 PLACEHOLDER = "placeholder"   # the item data of a choice's Mixed or blank row
+SCRUB_PIXELS = 8      # a middle-button drag of this many pixels is one step
+SCRUB_STEP = 1.0      # what one step changes the value by
+SCRUB_FINE_STEP = 0.1  # and with Ctrl held
+
+
+class ScrubLineEdit(QtWidgets.QLineEdit):
+    """A number box that a middle-button drag nudges: left or right changes the value by SCRUB_STEP for every
+    SCRUB_PIXELS of drag, or SCRUB_FINE_STEP with Ctrl held. nudged emits the amount (negative for left) for each step
+    and never changes the text itself, so the owner decides what a nudge means."""
+
+    nudged = QtCore.Signal(float)
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._scrub_x: int | None = None
+        self._scrub_rest = 0
+
+    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() == QtCore.Qt.MouseButton.MiddleButton:
+            self._scrub_x, self._scrub_rest = int(event.position().x()), 0
+            self.setCursor(QtCore.Qt.CursorShape.SizeHorCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
+        if self._scrub_x is None:
+            super().mouseMoveEvent(event)
+            return
+        x = int(event.position().x())
+        self._scrub_rest += x - self._scrub_x
+        self._scrub_x = x
+        steps = int(self._scrub_rest / SCRUB_PIXELS)   # toward zero, so the remainder keeps its sign
+        if steps:
+            self._scrub_rest -= steps * SCRUB_PIXELS
+            fine = bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier)
+            self.nudged.emit(round(steps * (SCRUB_FINE_STEP if fine else SCRUB_STEP), 6))
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        if self._scrub_x is not None and event.button() == QtCore.Qt.MouseButton.MiddleButton:
+            self._scrub_x = None
+            self.unsetCursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class MixedFieldForm(QtWidgets.QWidget):
@@ -96,6 +142,7 @@ class MixedFieldForm(QtWidgets.QWidget):
     field that is blank or mixed."""
 
     field_edited = QtCore.Signal(str, object)
+    field_nudged = QtCore.Signal(str, float)   # a float field was dragged with the middle button: (name, amount)
 
     def __init__(self, specs: tuple[FieldSpec, ...], parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -138,10 +185,11 @@ class MixedFieldForm(QtWidgets.QWidget):
             box = QtWidgets.QCheckBox()
             box.clicked.connect(lambda checked=False, name=name, box=box: self._emit_bool(name, box))
             return box
-        edit = QtWidgets.QLineEdit()
+        edit = ScrubLineEdit()
         edit.setPlaceholderText(MIXED_TEXT)
         edit.setValidator(QtGui.QDoubleValidator(edit))
         edit.editingFinished.connect(lambda name=name, edit=edit: self._emit_float(name, edit))
+        edit.nudged.connect(lambda amount, name=name: self.field_nudged.emit(name, amount))
         return edit
 
     def _emit_bool(self, name: str, box: QtWidgets.QCheckBox) -> None:
