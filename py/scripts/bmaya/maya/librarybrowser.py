@@ -216,7 +216,7 @@ class LibrarySession:
     @staticmethod
     def _selected_controls(rig_root: str) -> list[str]:
         """The selected controls that belong to the rig."""
-        selected = cmds.ls(selection=True, long=True, type=rigmodules.query.RIG_CONTROL_TYPE)
+        selected = bmaya.maya.posetools.get_selected_controls(long=True)
         if not selected:
             return []
         belongs = set(cmds.ls([control.node for control in rigmodules.query.get_rig_controls(rig_root)], long=True))

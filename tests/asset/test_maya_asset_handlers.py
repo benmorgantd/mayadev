@@ -96,16 +96,16 @@ class MayaHandlers(unittest.TestCase):
         cmds = self.cmds
         rig_root = self.build_rig()
         control = "hero:spine1_00_M_CTRL"
-        self.assertEqual(cmds.getAttr(control + ".shapeType", asString=True), "Box")
+        self.assertEqual(cmds.getAttr(control + ".shapeType"), "Box")
 
         path = self.handlers.save(self.hero, "shapes", "game", rig_root=rig_root)
         self.assertEqual(path, self.hero.path("shapes", "game"))
         self.assertTrue(os.path.isfile(path))
 
-        cmds.setAttr(control + ".shapeType", 1)  # Sphere
+        cmds.setRigControlShape(control, shapeType="Sphere")
         loaded = self.handlers.load(self.hero, "shapes", "game", rig_root=rig_root)
         self.assertIn(control, [c.lstrip(":") for c in loaded])
-        self.assertEqual(cmds.getAttr(control + ".shapeType", asString=True), "Box")
+        self.assertEqual(cmds.getAttr(control + ".shapeType"), "Box")
 
         self.handlers.save(self.hero, "shapes", "game", rig_root=rig_root)
         from bmaya.core.asset import versions

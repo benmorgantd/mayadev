@@ -21,6 +21,7 @@ import bmaya.core.log
 import bmaya.core.observable
 import bmaya.core.prompts
 import bmaya.maya.assettools
+import bmaya.maya.posetools
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
 from bmaya.core.nodenames import namespace_of
 
@@ -71,7 +72,7 @@ class MarkupModel:
             self.changed.emit()
             return
         self.joints = cmds.ls(selected, type="joint", long=True) or []
-        control_nodes = cmds.ls(selected, type=rigmodules.query.RIG_CONTROL_TYPE, long=True) or []
+        control_nodes = bmaya.maya.posetools.get_controls(selected, long=True)
         self.controls_selected = len(control_nodes)
         self.controls = self._read_controls(control_nodes[:MAX_CONTROLS_LISTED])
         if self.joints:

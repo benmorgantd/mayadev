@@ -1,16 +1,23 @@
 """The Asset Editor's Shapes tab view-model: the shape of the selected rig controls, edited across all of them
-(RigModules design/asset-editor.md, D61).
+(RigModules design/asset-editor.md, D61, D104).
 
-No Qt. A view connects to changed and reads summary, fields and enum_names. A control's shape is plain attributes on its
-rigControlNode (RigModules D26): shapeType, shapeTransform (a matrix), filled, xray, and wireframeAlpha. The model shows the
-matrix as translate, rotate and scale, and sets them with setAttr, so RigModules changes nothing. An edit is either
-"set" (every selected control gets the value) or "adjust" (each control's own value is changed by it: translate,
-rotate and alpha add, scale multiplies), and is one undo step.
+No Qt. A view connects to changed and reads summary, fields and enum_names. A rig control is a transform with one
+native curve shape for each part of its shape (RigModules D104). Its `shapeType` attribute names the library shape the
+curves started from, and its `shapeState` attribute holds the matrix that took that library shape to the curves
+(translate, rotate and scale are read from it). The model changes the shape type with setRigControlShape, which places
+the new library shape through that same matrix. Translate, rotate and scale edits compute a new matrix and give it to
+setRigControlShape, which rebuilds the curves from the library shape about the control's origin. The plugin locks the
+curves' control points, so a hand edit in the viewport cannot leave the matrix out of date. Alpha is `overrideColorA`
+on the curves, and Xray is their `alwaysDrawOnTop`. An edit is either "set" (every selected control gets the value)
+or "adjust" (each control's own value changes by it: translate, rotate and alpha add, scale multiplies), and is one
+undo step.
 
 The model reads the scene only while it is active, which the window sets for the tab that is showing.
 """
 
 from __future__ import annotations
+
+import json
 
 import maya.cmds as cmds
 import rigmodules.query
@@ -23,6 +30,9 @@ from bmaya.core.fieldset import FieldSpec, FieldState, combine
 SET, ADJUST = "set", "adjust"
 AXES = ("X", "Y", "Z")
 MAX_CONTROLS = 2000   # a bigger selection is not read
+ALPHA_ATTR = "overrideColorA"
+XRAY_ATTR = "alwaysDrawOnTop"
+STATE_ATTR = "shapeState"
 
 
 def _transform_fields() -> tuple[FieldSpec, ...]:
@@ -32,16 +42,34 @@ def _transform_fields() -> tuple[FieldSpec, ...]:
     return tuple(specs)
 
 
-SHAPE_TYPE_FIELD = FieldSpec("shapeType", "Shape", "choice", tip="Its choices are the plugin's shape list: enum_names")
+SHAPE_TYPE_FIELD = FieldSpec("shapeType", "Shape", "choice",
+                             tip="Its choices are the plugin's shape list. Choosing one replaces the control's curves")
 APPEARANCE_FIELDS = (
     SHAPE_TYPE_FIELD,
-    FieldSpec("filled", "Filled", "bool", tip="Fill the shape at 0.75 of the wire's alpha"),
-    FieldSpec("xray", "Xray", "bool", tip="Let the shape draw through geometry"),
+    FieldSpec("xray", "Xray", "bool", tip="Let the shape draw in front of geometry"),
     FieldSpec("wireframeAlpha", "Alpha", "float", tip="0 to 1"),
 )
 TRANSFORM_FIELDS = _transform_fields()
 _COMPONENTS = {f"{group}{axis}": (group, index) for group in ("translate", "rotate", "scale")
                for index, axis in enumerate(AXES)}
+
+
+def get_curve_shapes(control: str) -> list[str]:
+    """The curve shapes of a rig control, as full paths."""
+    return cmds.listRelatives(control, shapes=True, type="nurbsCurve", fullPath=True) or []
+
+
+def get_shape_transform(control: str) -> tuple[float, ...]:
+    """The matrix that took the control's library shape to its curves, from its shapeState. The identity for a control
+    with none (a rig built before the attribute) or one that is not readable."""
+    if cmds.attributeQuery(STATE_ATTR, node=control, exists=True):
+        try:
+            matrix = json.loads(cmds.getAttr(f"{control}.{STATE_ATTR}") or "")["transform"]
+            if len(matrix) == 16:
+                return tuple(float(value) for value in matrix)
+        except (ValueError, KeyError, TypeError):
+            pass
+    return shapemath.IDENTITY
 
 
 class ShapeModel:
@@ -52,7 +80,7 @@ class ShapeModel:
         self.active = False
         self.controls: list[str] = []
         self.fields: dict[str, FieldState] = {}
-        self.enum_names: list[str] = []          # the shape types, in the order of the attribute's enum
+        self.enum_names: list[str] = []          # the shape types, in the library's order
         self.summary = ""
         selection_changed.connect(self._on_selection_changed)
 
@@ -72,31 +100,25 @@ class ShapeModel:
             self.summary = f"{len(selected)} objects are selected. Select fewer to see their shapes."
             self.changed.emit()
             return
-        self.controls = cmds.ls(selected, type=rigmodules.query.RIG_CONTROL_TYPE, long=True) or []
+        self.controls = bmaya.maya.posetools.get_controls(selected, long=True)
         if self.controls:
-            self.enum_names = self._enum_names(self.controls[0])
+            self.enum_names = list(cmds.getRigControlShapeTypes())
             self.fields = self._read_fields()
             self.summary = f"{len(self.controls)} rig control(s)"
         else:
             self.summary = "Select rig controls."
         self.changed.emit()
 
-    @staticmethod
-    def _enum_names(control: str) -> list[str]:
-        listed = cmds.attributeQuery("shapeType", node=control, listEnum=True) or [""]
-        return listed[0].split(":")
-
     def _read_fields(self) -> dict[str, FieldState]:
-        names = self.enum_names
-        values: dict[str, list] = {"shapeType": [], "filled": [], "wireframeAlpha": [], "scale": [], "xray" : []}
+        values: dict[str, list] = {"shapeType": [], "xray": [], "wireframeAlpha": [], "scale": []}
         for name in _COMPONENTS:
             values[name] = []
         for control in self.controls:
-            values["shapeType"].append(names[cmds.getAttr(control + ".shapeType")])
-            values["filled"].append(bool(cmds.getAttr(control + ".filled")))
-            values["xray"].append(bool(cmds.getAttr(control + ".xray")))
-            values["wireframeAlpha"].append(float(cmds.getAttr(control + ".wireframeAlpha")))
-            translate, rotate, scale = shapemath.decompose(cmds.getAttr(control + ".shapeTransform"))
+            values["shapeType"].append(cmds.getAttr(control + ".shapeType"))
+            curves = get_curve_shapes(control)
+            values["xray"].append(bool(cmds.getAttr(curves[0] + "." + XRAY_ATTR)) if curves else True)
+            values["wireframeAlpha"].append(float(cmds.getAttr(curves[0] + "." + ALPHA_ATTR)) if curves else 1.0)
+            translate, rotate, scale = shapemath.decompose(get_shape_transform(control))
             parts = {"translate": translate, "rotate": rotate, "scale": scale}
             for name, (group, index) in _COMPONENTS.items():
                 values[name].append(parts[group][index])
@@ -116,12 +138,17 @@ class ShapeModel:
         self.refresh()   # the scene may have changed since the last selection
         if not self.controls:
             raise RuntimeError("Select rig controls.")
-        edit = self._make_edit(name, value, mode)
         controls = list(self.controls)
         cmds.undoInfo(openChunk=True, chunkName="Set Control Shapes")
         try:
-            for control in controls:
-                edit(control)
+            if name == "shapeType":
+                if value not in self.enum_names:
+                    raise RuntimeError(f"{value!r} is not a shape. The shapes are: {', '.join(self.enum_names)}.")
+                cmds.setRigControlShape(*controls, shapeType=value)
+            else:
+                edit = self._make_edit(name, value, mode)
+                for control in controls:
+                    edit(control)
         finally:
             cmds.undoInfo(closeChunk=True)
         self.refresh()
@@ -129,25 +156,22 @@ class ShapeModel:
 
     def _make_edit(self, name: str, value: object, mode: str):
         """A function of a control that applies the edit. Every check is done here, before any control is touched."""
-        if name == "shapeType":
-            if value not in self.enum_names:
-                raise RuntimeError(f"{value!r} is not a shape. The shapes are: {', '.join(self.enum_names)}.")
-            index = self.enum_names.index(value)
-            return lambda control: cmds.setAttr(control + ".shapeType", index)
-        if name == "filled":
-            flag = bool(value)
-            return lambda control: cmds.setAttr(control + ".filled", flag)
         if name == "xray":
             flag = bool(value)
-            return lambda control: cmds.setAttr(control + ".xray", flag)
+
+            def xray(control):
+                for curve in get_curve_shapes(control):
+                    cmds.setAttr(curve + "." + XRAY_ATTR, flag)
+            return xray
         if name != "wireframeAlpha" and name != "scale" and name not in _COMPONENTS:
             raise RuntimeError(f"{name!r} is not a shape field.")
         number = self._number(name, value)
         if name == "wireframeAlpha":
             def alpha(control):
-                current = cmds.getAttr(control + ".wireframeAlpha")
-                new = current + number if mode == ADJUST else number
-                cmds.setAttr(control + ".wireframeAlpha", min(1.0, max(0.0, new)))
+                for curve in get_curve_shapes(control):
+                    current = cmds.getAttr(curve + "." + ALPHA_ATTR)
+                    new = current + number if mode == ADJUST else number
+                    cmds.setAttr(curve + "." + ALPHA_ATTR, min(1.0, max(0.0, new)))
             return alpha
 
         group, indexes = ("scale", (0, 1, 2)) if name == "scale" else (_COMPONENTS[name][0], (_COMPONENTS[name][1],))
@@ -155,8 +179,8 @@ class ShapeModel:
             raise RuntimeError("A scale of 0 flattens the shape. Use a small number.")
 
         def transform(control):
-            translate, rotate, scale = (list(part) for part in
-                                        shapemath.decompose(cmds.getAttr(control + ".shapeTransform")))
+            old = get_shape_transform(control)
+            translate, rotate, scale = (list(part) for part in shapemath.decompose(old))
             target = {"translate": translate, "rotate": rotate, "scale": scale}[group]
             for index in indexes:
                 if mode == SET:
@@ -165,7 +189,9 @@ class ShapeModel:
                     target[index] *= number
                 else:
                     target[index] += number
-            cmds.setAttr(control + ".shapeTransform", *shapemath.compose(translate, rotate, scale), type="matrix")
+            # The plugin rebuilds the curves from the library shape through the matrix and records it in shapeState. The
+            # curves' control points are locked, so the plugin is the only way to change them.
+            cmds.setRigControlShape(control, shapeTransform=list(shapemath.compose(translate, rotate, scale)))
         return transform
 
     @staticmethod

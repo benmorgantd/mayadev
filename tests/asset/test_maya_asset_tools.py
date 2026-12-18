@@ -293,12 +293,12 @@ class AssetTools(unittest.TestCase):
         cmds = self.cmds
         self.make_buildable_asset()
         rig_root = self.tools.build_rig(HERO, "game")
-        cmds.setAttr("hero_game:spine1_00_M_CTRL.shapeType", 1)  # Sphere
+        cmds.setRigControlShape("hero_game:spine1_00_M_CTRL", shapeType="Sphere")
         self.tools.save_control_shapes(rig_root)
 
         cmds.file(new=True, force=True)
         self.tools.build_rig(HERO, "game")
-        self.assertEqual(cmds.getAttr("hero_game:spine1_00_M_CTRL.shapeType", asString=True), "Sphere")
+        self.assertEqual(cmds.getAttr("hero_game:spine1_00_M_CTRL.shapeType"), "Sphere")
 
     def test_build_rig_passes_the_assets_markers_file(self):
         # RigModules D73: a template that selects markers needs createRigFromTemplate(markers=). The rig root carries the
@@ -344,9 +344,9 @@ class AssetTools(unittest.TestCase):
         rig_root = self.build_outside_the_asset(HERO)
         path = self.tools.save_control_shapes("hero:spine1_00_M_CTRL")   # no prompter: a question would raise
         self.assertEqual(path, self.hero.path("shapes", "game"))
-        cmds.setAttr("hero:spine1_00_M_CTRL.shapeType", 1)
+        cmds.setRigControlShape("hero:spine1_00_M_CTRL", shapeType="Sphere")
         self.tools.load_control_shapes(rig_root)
-        self.assertEqual(cmds.getAttr("hero:spine1_00_M_CTRL.shapeType", asString=True), "Box")
+        self.assertEqual(cmds.getAttr("hero:spine1_00_M_CTRL.shapeType"), "Box")
 
     def test_load_shapes_without_a_saved_file_fails(self):
         self.build_outside_the_asset(HERO)

@@ -184,8 +184,8 @@ class RigPanelSession:
         selection names a limb when it is one to MAX_LIMB_SELECTION rig controls that all belong to one TwoBoneIk
         module, so a limb's group button shows it. A bigger selection is not read: select all costs no query."""
         limb = None
-        controls = cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE, long=True)
-        if 0 < len(controls) <= MAX_LIMB_SELECTION:
+        controls = bmaya.maya.posetools.get_controls(long=True, limit=MAX_LIMB_SELECTION)
+        if controls:
             try:
                 found = rigmodules.query.find_ik_fk_limb(controls[0])
                 if found is not None and set(controls) <= set(cmds.ls(found.controls, long=True)):
@@ -222,7 +222,7 @@ class RigPanelSession:
         """Reads the space switch of the selected control, and emits spaces_changed when it differs from before.
         Exactly one selected rig control is read, with one query. Nothing else is."""
         space = None
-        controls = cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE)
+        controls = bmaya.maya.posetools.get_controls(limit=MAX_LIMB_SELECTION)
         if len(controls) == 1:
             try:
                 found = rigmodules.query.find_control_space(controls[0])
@@ -327,7 +327,7 @@ class RigPanelSession:
 
     def selected_controls(self) -> list[str]:
         """The rig controls selected in the viewport, in selection order."""
-        return cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE, long=False) or []
+        return bmaya.maya.posetools.get_selected_controls()
 
     def _rig_of(self, control: str) -> rigmodules.query.RigInfo:
         """The rig whose namespace the control carries, else the active rig."""
@@ -373,7 +373,7 @@ class RigPanelSession:
     def create_constraint(self, drivers: list[str], constraint_type: str = "Parent", weights: list[float] | None = None) -> None:
         """Makes a constraint on the one selected rig control from drivers (ids from candidates()), the first at weight 1 unless
         weights says otherwise. RuntimeError when the selection is not one rig control, or RigModules refuses."""
-        controls = cmds.ls(selection=True, type=rigmodules.query.RIG_CONTROL_TYPE)
+        controls = bmaya.maya.posetools.get_selected_controls()
         if len(controls) != 1:
             raise RuntimeError("Select one rig control to constrain.")
         rigmodules.constraint.create(controls[0], drivers, weights=weights, constraint_type=constraint_type)

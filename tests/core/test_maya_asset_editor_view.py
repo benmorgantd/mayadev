@@ -193,8 +193,8 @@ class FakeShapes:
         self.summary = "2 rig control(s)"
         self.controls = ["|a", "|b"]
         self.enum_names = ["Box", "Sphere", "Circle"]
-        self.fields = {"shapeType": FieldState("Sphere", False, 2), "filled": FieldState(None, True, 2),
-                       "wireframeAlpha": FieldState(0.5, False, 2), "scale": FieldState(2.0, False, 2),
+        self.fields = {"shapeType": FieldState("Sphere", False, 2), "xray": FieldState(False, False, 2),
+                       "wireframeAlpha": FieldState(None, True, 2), "scale": FieldState(2.0, False, 2),
                        "scaleX": FieldState(2.0, False, 2), "scaleY": FieldState(2.0, False, 2),
                        "scaleZ": FieldState(2.0, False, 2), "translateX": FieldState(None, True, 2),
                        "translateY": FieldState(0.0, False, 2), "translateZ": FieldState(0.0, False, 2),
@@ -1323,13 +1323,14 @@ class EditorView(unittest.TestCase):
         self.assertEqual(session.markup.active, [False, False, True, False])
 
     def test_the_shape_choices_come_from_the_model_and_the_fields_show_their_states(self):
-        from PySide6 import QtCore
         window = self.window()
         shape = window.appearance_form.editors["shapeType"]
         self.assertEqual([shape.itemText(i) for i in range(shape.count())], ["Box", "Sphere", "Circle"])
         self.assertEqual(shape.currentText(), "Sphere")
-        self.assertEqual(window.appearance_form.editors["filled"].checkState(), QtCore.Qt.CheckState.PartiallyChecked)
-        self.assertEqual(window.appearance_form.editors["wireframeAlpha"].text(), "0.5")
+        self.assertNotIn("filled", window.appearance_form.editors)
+        self.assertFalse(window.appearance_form.editors["xray"].isChecked())
+        self.assertEqual(window.appearance_form.editors["wireframeAlpha"].text(), "")
+        self.assertEqual(window.appearance_form.editors["wireframeAlpha"].placeholderText(), "Mixed")
         self.assertEqual(window.transform_form.editors["scale"].text(), "2")
         self.assertEqual(window.transform_form.editors["translateX"].text(), "")
         self.assertEqual(window.transform_form.editors["translateX"].placeholderText(), "Mixed")
@@ -1348,10 +1349,13 @@ class EditorView(unittest.TestCase):
         scale.setText("1.2")
         scale.setModified(True)
         scale.editingFinished.emit()
-        window.appearance_form.editors["filled"].click()
+        alpha = window.appearance_form.editors["wireframeAlpha"]
+        alpha.setText("0.25")
+        alpha.setModified(True)
+        alpha.editingFinished.emit()
         self.assertEqual(session.shapes.calls, [("set_field", "translateY", 1.5, "set"),
                                                 ("set_field", "scale", 1.2, "adjust"),
-                                                ("set_field", "filled", True, "adjust")])
+                                                ("set_field", "wireframeAlpha", 0.25, "adjust")])
 
     def test_picking_a_shape_sends_its_name(self):
         session = FakeSession(self.root)
@@ -1447,7 +1451,10 @@ class EditorView(unittest.TestCase):
         session = FakeSession(self.root)
         window = self.window(session)
         session.shapes.error = "A scale of 0 flattens the shape. Use a small number."
-        window.appearance_form.editors["filled"].click()
+        alpha = window.appearance_form.editors["wireframeAlpha"]
+        alpha.setText("0.25")
+        alpha.setModified(True)
+        alpha.editingFinished.emit()
         self.assertEqual(window.status_label.text(), "A scale of 0 flattens the shape. Use a small number.")
 
     # ---- the window's life ----
