@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
 
-from bmaya.core.shapemath import IDENTITY, compose, decompose, transform_points  # noqa: E402
+from bmaya.core.shapemath import IDENTITY, compose, decompose  # noqa: E402
 
 
 class Close(unittest.TestCase):
@@ -21,25 +21,6 @@ class Close(unittest.TestCase):
         self.assertEqual(len(actual), len(expected))
         for a, b in zip(actual, expected):
             self.assertAlmostEqual(a, b, places=places, msg=f"{actual} != {expected}")
-
-
-class TransformPoints(Close):
-
-    def test_the_identity_leaves_points_alone(self):
-        self.assertEqual(transform_points(IDENTITY, [(1, 2, 3)]), [(1, 2, 3)])
-
-    def test_scale_then_translate(self):
-        self.assertEqual(transform_points(compose((1, 2, 3), (0, 0, 0), (2, 3, 4)), [(1, 1, 1), (0, 0, 0)]),
-                         [(3, 5, 7), (1, 2, 3)])
-
-    def test_z_90_sends_x_onto_y_and_y_onto_minus_x(self):
-        out = transform_points(compose((0, 0, 0), (0, 0, 90), (1, 1, 1)), [(1, 0, 0), (0, 1, 0)])
-        self.assertAll(out[0], (0, 1, 0))
-        self.assertAll(out[1], (-1, 0, 0))
-
-    def test_a_matrix_that_is_not_16_numbers_is_refused(self):
-        with self.assertRaises(ValueError):
-            transform_points((1, 0, 0), [(0, 0, 0)])
 
 
 class Compose(Close):

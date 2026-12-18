@@ -193,7 +193,7 @@ class FakeShapes:
         self.summary = "2 rig control(s)"
         self.controls = ["|a", "|b"]
         self.enum_names = ["Box", "Sphere", "Circle"]
-        self.fields = {"shapeType": FieldState("Sphere", False, 2),
+        self.fields = {"shapeType": FieldState("Sphere", False, 2), "xray": FieldState(False, False, 2),
                        "wireframeAlpha": FieldState(None, True, 2), "scale": FieldState(2.0, False, 2),
                        "scaleX": FieldState(2.0, False, 2), "scaleY": FieldState(2.0, False, 2),
                        "scaleZ": FieldState(2.0, False, 2), "translateX": FieldState(None, True, 2),
@@ -1328,6 +1328,7 @@ class EditorView(unittest.TestCase):
         self.assertEqual([shape.itemText(i) for i in range(shape.count())], ["Box", "Sphere", "Circle"])
         self.assertEqual(shape.currentText(), "Sphere")
         self.assertNotIn("filled", window.appearance_form.editors)
+        self.assertFalse(window.appearance_form.editors["xray"].isChecked())
         self.assertEqual(window.appearance_form.editors["wireframeAlpha"].text(), "")
         self.assertEqual(window.appearance_form.editors["wireframeAlpha"].placeholderText(), "Mixed")
         self.assertEqual(window.transform_form.editors["scale"].text(), "2")

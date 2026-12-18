@@ -984,7 +984,7 @@ class RigFiles(EditorBase):
         control = self.all_controls()[0]
         curve = self.cmds.listRelatives(control, shapes=True, type="nurbsCurve", fullPath=True)[0]
         before = self.cmds.getAttr(curve + ".cv[*]")
-        self.cmds.setAttr(curve + ".cv[0]", 9, 9, 9)
+        self.cmds.setRigControlShape(control, shapeTransform=[9, 0, 0, 0, 0, 9, 0, 0, 0, 0, 9, 0, 0, 0, 0, 1])
         self.assertNotEqual(self.cmds.getAttr(curve + ".cv[*]"), before)
         files.load("shapes")
         self.assertEqual(self.cmds.getAttr(curve + ".cv[*]"), before)
@@ -1371,11 +1371,12 @@ MIRROR_TEMPLATE = {
 class Shapes(EditorBase):
 
     def rig_controls(self):
-        """A built hero and its rig controls, selected, with the shapes tab active."""
+        """A built hero and its module controls (the layout controls are built placed, so they are left out), selected,
+        with the shapes tab active."""
         self.make_buildable_hero()
         session = self.session(HERO)
         session.files.build_rig()
-        controls = self.all_controls()
+        controls = [c for c in self.all_controls() if not c.split("|")[-1].split(":")[-1].startswith("layout_")]
         self.assertGreaterEqual(len(controls), 2)
         self.cmds.select(controls, replace=True)
         session.shapes.set_active(True)
@@ -1490,8 +1491,71 @@ class Shapes(EditorBase):
             self.assertPoints(control, [(2 * x, 2 * y, 2 * z) for x, y, z in before[control]])
         session.shapes.set_field("scaleX", 3.0)
         for control in controls:
-            self.assertPoints(control, [(6 * x, 2 * y, 2 * z) for x, y, z in before[control]])
-        self.assertEqual(session.shapes.fields["scale"].value, 1.0)
+            self.assertPoints(control, [(3 * x, 2 * y, 2 * z) for x, y, z in before[control]])
+        self.assertTrue(session.shapes.fields["scale"].mixed)
+        self.assertEqual(session.shapes.fields["scaleX"].value, 3.0)
+        session.shapes.set_field("scale", 2.0, "adjust")
+        for control in controls:
+            self.assertPoints(control, [(6 * x, 4 * y, 4 * z) for x, y, z in before[control]])
+
+    def test_a_new_shape_type_keeps_the_scale_translate_and_rotate_it_had(self):
+        session, controls = self.rig_controls()
+        session.shapes.set_field("scale", 2.0)
+        session.shapes.set_field("translateY", 1.5)
+        session.shapes.set_field("rotateZ", 90.0)
+        session.shapes.set_field("shapeType", "Sphere")
+        fields = session.shapes.fields
+        self.assertEqual((fields["scale"].value, fields["translateY"].value, fields["rotateZ"].value), (2.0, 1.5, 90.0))
+        library = {c: self.points(c) for c in controls}
+        session.shapes.set_field("scale", 1.0)
+        session.shapes.set_field("translateY", 0.0)
+        session.shapes.set_field("rotateZ", 0.0)
+        # With the placement taken off again the sphere is the library's, so putting it back must give the points above.
+        session.shapes.set_field("scale", 2.0)
+        session.shapes.set_field("translateY", 1.5)
+        session.shapes.set_field("rotateZ", 90.0)
+        for control in controls:
+            self.assertPoints(control, library[control])
+
+    def test_the_placement_survives_a_shape_type_that_is_not_selected_again(self):
+        session, controls = self.rig_controls()
+        session.shapes.set_field("scaleX", 4.0)
+        session.shapes.set_field("shapeType", "Circle")
+        self.cmds.select(controls[0], replace=True)
+        session.shapes.refresh()
+        self.assertEqual(session.shapes.fields["scaleX"].value, 4.0)
+        self.assertEqual(self.cmds.getAttr(controls[0] + ".shapeType"), "Circle")
+        self.assertAlmostEqual(max(abs(p[0]) for p in self.points(controls[0])), 0.0, places=5)
+
+    def test_a_control_built_placed_reads_its_placement_and_keeps_it_on_a_shape_change(self):
+        session, _ = self.rig_controls()
+        layout = [c for c in self.all_controls() if "layout_" in c]
+        self.assertTrue(layout)
+        self.cmds.select(layout[0], replace=True)
+        session.shapes.refresh()
+        before_fields = {name: state.value for name, state in session.shapes.fields.items()}
+        self.assertNotEqual((before_fields["scale"], before_fields["rotateZ"]), (1.0, 0.0))
+        before = self.points(layout[0])
+        session.shapes.set_field("shapeType", self.cmds.getAttr(layout[0] + ".shapeType"))
+        self.assertPoints(layout[0], before)
+
+    def test_the_curves_are_locked_against_hand_edits_and_the_editor_still_edits_them(self):
+        session, controls = self.rig_controls()
+        curve = self.curves(controls[0])[0]
+        self.assertTrue(self.cmds.getAttr(curve + ".controlPoints", lock=True))
+        with self.assertRaises(RuntimeError):
+            self.cmds.setAttr(curve + ".cv[0]", 9, 9, 9)
+        session.shapes.set_field("scale", 2.0)
+        self.assertTrue(self.cmds.getAttr(curve + ".controlPoints", lock=True))
+
+    def test_xray_is_the_curves_always_draw_on_top(self):
+        session, controls = self.rig_controls()
+        self.assertTrue(session.shapes.fields["xray"].value)
+        session.shapes.set_field("xray", False)
+        self.assertEqual({self.cmds.getAttr(c + ".alwaysDrawOnTop") for k in controls for c in self.curves(k)}, {False})
+        self.assertFalse(session.shapes.fields["xray"].value)
+        session.shapes.set_field("shapeType", "Axis")
+        self.assertEqual({self.cmds.getAttr(c + ".alwaysDrawOnTop") for k in controls for c in self.curves(k)}, {False})
 
     def test_a_negative_scale_flips_the_shape(self):
         session, controls = self.rig_controls()

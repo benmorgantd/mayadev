@@ -3,16 +3,21 @@
 
 No Qt. A view connects to changed and reads summary, fields and enum_names. A rig control is a transform with one
 native curve shape for each part of its shape (RigModules D104). Its `shapeType` attribute names the library shape the
-curves started from. The model changes the shape type with setRigControlShape, which replaces the curves with the
-library's. Alpha is `overrideColorA` on the curves. Translate, rotate and scale move the curves' points: the shape has
-no matrix to read back, so each of these edits is relative whatever the mode, and the fields show the neutral values
-(translate and rotate 0, scale 1). An edit is either "set" (every selected control gets the value) or "adjust" (each
-control's own alpha changes by it), and is one undo step.
+curves started from, and its `shapeState` attribute holds the matrix that took that library shape to the curves
+(translate, rotate and scale are read from it). The model changes the shape type with setRigControlShape, which places
+the new library shape through that same matrix. Translate, rotate and scale edits compute a new matrix and give it to
+setRigControlShape, which rebuilds the curves from the library shape about the control's origin. The plugin locks the
+curves' control points, so a hand edit in the viewport cannot leave the matrix out of date. Alpha is `overrideColorA`
+on the curves, and Xray is their `alwaysDrawOnTop`. An edit is either "set" (every selected control gets the value)
+or "adjust" (each control's own value changes by it: translate, rotate and alpha add, scale multiplies), and is one
+undo step.
 
 The model reads the scene only while it is active, which the window sets for the tab that is showing.
 """
 
 from __future__ import annotations
+
+import json
 
 import maya.cmds as cmds
 import rigmodules.query
@@ -26,14 +31,14 @@ SET, ADJUST = "set", "adjust"
 AXES = ("X", "Y", "Z")
 MAX_CONTROLS = 2000   # a bigger selection is not read
 ALPHA_ATTR = "overrideColorA"
-_NEUTRAL = {"translate": 0.0, "rotate": 0.0, "scale": 1.0}
-_RELATIVE_TIP = "Applied to the shape's points: each edit moves, turns or scales what is there"
+XRAY_ATTR = "alwaysDrawOnTop"
+STATE_ATTR = "shapeState"
 
 
 def _transform_fields() -> tuple[FieldSpec, ...]:
-    specs = [FieldSpec("scale", "Scale", "float", tip="All three axes at once. " + _RELATIVE_TIP)]
+    specs = [FieldSpec("scale", "Scale", "float", tip="All three axes at once")]
     for group, label in (("scale", "Scale"), ("translate", "Translate"), ("rotate", "Rotate")):
-        specs.extend(FieldSpec(f"{group}{axis}", f"{label} {axis}", "float", tip=_RELATIVE_TIP) for axis in AXES)
+        specs.extend(FieldSpec(f"{group}{axis}", f"{label} {axis}", "float") for axis in AXES)
     return tuple(specs)
 
 
@@ -41,6 +46,7 @@ SHAPE_TYPE_FIELD = FieldSpec("shapeType", "Shape", "choice",
                              tip="Its choices are the plugin's shape list. Choosing one replaces the control's curves")
 APPEARANCE_FIELDS = (
     SHAPE_TYPE_FIELD,
+    FieldSpec("xray", "Xray", "bool", tip="Let the shape draw in front of geometry"),
     FieldSpec("wireframeAlpha", "Alpha", "float", tip="0 to 1"),
 )
 TRANSFORM_FIELDS = _transform_fields()
@@ -51,6 +57,19 @@ _COMPONENTS = {f"{group}{axis}": (group, index) for group in ("translate", "rota
 def get_curve_shapes(control: str) -> list[str]:
     """The curve shapes of a rig control, as full paths."""
     return cmds.listRelatives(control, shapes=True, type="nurbsCurve", fullPath=True) or []
+
+
+def get_shape_transform(control: str) -> tuple[float, ...]:
+    """The matrix that took the control's library shape to its curves, from its shapeState. The identity for a control
+    with none (a rig built before the attribute) or one that is not readable."""
+    if cmds.attributeQuery(STATE_ATTR, node=control, exists=True):
+        try:
+            matrix = json.loads(cmds.getAttr(f"{control}.{STATE_ATTR}") or "")["transform"]
+            if len(matrix) == 16:
+                return tuple(float(value) for value in matrix)
+        except (ValueError, KeyError, TypeError):
+            pass
+    return shapemath.IDENTITY
 
 
 class ShapeModel:
@@ -91,25 +110,29 @@ class ShapeModel:
         self.changed.emit()
 
     def _read_fields(self) -> dict[str, FieldState]:
-        values: dict[str, list] = {"shapeType": [], "wireframeAlpha": []}
+        values: dict[str, list] = {"shapeType": [], "xray": [], "wireframeAlpha": [], "scale": []}
+        for name in _COMPONENTS:
+            values[name] = []
         for control in self.controls:
             values["shapeType"].append(cmds.getAttr(control + ".shapeType"))
             curves = get_curve_shapes(control)
+            values["xray"].append(bool(cmds.getAttr(curves[0] + "." + XRAY_ATTR)) if curves else True)
             values["wireframeAlpha"].append(float(cmds.getAttr(curves[0] + "." + ALPHA_ATTR)) if curves else 1.0)
-        fields = {name: combine(found) for name, found in values.items()}
-        count = len(self.controls)
-        for name, (group, _) in _COMPONENTS.items():
-            fields[name] = FieldState(_NEUTRAL[group], False, count)
-        fields["scale"] = FieldState(_NEUTRAL["scale"], False, count)
-        return fields
+            translate, rotate, scale = shapemath.decompose(get_shape_transform(control))
+            parts = {"translate": translate, "rotate": rotate, "scale": scale}
+            for name, (group, index) in _COMPONENTS.items():
+                values[name].append(parts[group][index])
+            values["scale"].append(scale[0] if abs(scale[0] - scale[1]) < 1e-6 and abs(scale[0] - scale[2]) < 1e-6 else None)
+        return {name: combine(found) if None not in found else FieldState(None, True, len(found))
+                for name, found in values.items()}
 
     # ---- editing ---------------------------------------------------------------------------
 
     def set_field(self, name: str, value: object, mode: str = SET) -> list[str]:
-        """Sets one field on every selected control. mode is SET (the value replaces the field) or ADJUST (alpha adds the
-        value to each control's own, and a shape type is set as in SET). Translate, rotate and scale edit the curve
-        points and are relative in both modes. Raises RuntimeError for no rig control selected, an unknown field or
-        mode, or a value that is not valid, and changes nothing. Returns the controls changed."""
+        """Sets one field on every selected control. mode is SET (the value replaces the field) or ADJUST (translate,
+        rotate and alpha add the value to each control's own, scale multiplies it, and a shape type or a check box is
+        set as in SET). Raises RuntimeError for no rig control selected, an unknown field or mode, or a value that is
+        not valid, and changes nothing. Returns the controls changed."""
         if mode not in (SET, ADJUST):
             raise RuntimeError(f"The mode must be {SET!r} or {ADJUST!r}, not {mode!r}.")
         self.refresh()   # the scene may have changed since the last selection
@@ -133,6 +156,13 @@ class ShapeModel:
 
     def _make_edit(self, name: str, value: object, mode: str):
         """A function of a control that applies the edit. Every check is done here, before any control is touched."""
+        if name == "xray":
+            flag = bool(value)
+
+            def xray(control):
+                for curve in get_curve_shapes(control):
+                    cmds.setAttr(curve + "." + XRAY_ATTR, flag)
+            return xray
         if name != "wireframeAlpha" and name != "scale" and name not in _COMPONENTS:
             raise RuntimeError(f"{name!r} is not a shape field.")
         number = self._number(name, value)
@@ -147,16 +177,21 @@ class ShapeModel:
         group, indexes = ("scale", (0, 1, 2)) if name == "scale" else (_COMPONENTS[name][0], (_COMPONENTS[name][1],))
         if group == "scale" and number == 0.0:
             raise RuntimeError("A scale of 0 flattens the shape. Use a small number.")
-        parts = {"translate": [0.0] * 3, "rotate": [0.0] * 3, "scale": [1.0] * 3}
-        for index in indexes:
-            parts[group][index] = number
-        matrix = shapemath.compose(parts["translate"], parts["rotate"], parts["scale"])
 
         def transform(control):
-            for curve in get_curve_shapes(control):
-                points = cmds.getAttr(curve + ".cv[*]")
-                moved = shapemath.transform_points(matrix, points)
-                cmds.setAttr(f"{curve}.cv[0:{len(moved) - 1}]", *(value for point in moved for value in point))
+            old = get_shape_transform(control)
+            translate, rotate, scale = (list(part) for part in shapemath.decompose(old))
+            target = {"translate": translate, "rotate": rotate, "scale": scale}[group]
+            for index in indexes:
+                if mode == SET:
+                    target[index] = number
+                elif group == "scale":
+                    target[index] *= number
+                else:
+                    target[index] += number
+            # The plugin rebuilds the curves from the library shape through the matrix and records it in shapeState. The
+            # curves' control points are locked, so the plugin is the only way to change them.
+            cmds.setRigControlShape(control, shapeTransform=list(shapemath.compose(translate, rotate, scale)))
         return transform
 
     @staticmethod
