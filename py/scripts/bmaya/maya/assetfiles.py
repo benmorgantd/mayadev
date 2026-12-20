@@ -238,7 +238,11 @@ class GuidesAction(FileAction):
                 RowTool("make_markers_from_guides", "Make Markers from Guides",
                         "Makes the markers the guides describe, on the skeleton.", no_guides),
                 RowTool("select_guides", "Select Guides",
-                        "Selects every guide in the scene: what Save writes.", no_guides))
+                        "Selects every guide in the scene: what Save writes.", no_guides),
+                RowTool("make_guides_from_skeleton", "Make Guides from Skeleton",
+                        "Makes guides that rebuild the skeleton in the scene, and its markers. The chosen rig's template says "
+                        "which joints are a limb or an aim. The skeleton is not changed.",
+                        "" if model.joints() else "There are no joints in the scene. Load the skeleton first."))
 
     def run_tool(self, model, name):
         if name == "make_skeleton_from_guides":
@@ -247,6 +251,8 @@ class GuidesAction(FileAction):
             bmaya.maya.assettools.make_markers_from_guides()
         elif name == "select_guides":
             cmds.select(model.guides(), replace=True)
+        elif name == "make_guides_from_skeleton":
+            cmds.select(bmaya.maya.assettools.make_guides_from_skeleton(model.asset_id, model.context.rig), replace=True)
         else:
             raise RuntimeError(f"The guides have no tool {name!r}.")
 

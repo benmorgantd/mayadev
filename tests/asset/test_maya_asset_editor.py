@@ -706,8 +706,10 @@ class GuideFiles(EditorBase):
     def test_the_row_tools_are_off_without_guides_and_select_guides_selects_them(self):
         files = self.session(HERO).files
         tools = {tool.name: tool for tool in files.row("guides").tools}
-        self.assertEqual(list(tools), ["make_skeleton_from_guides", "make_markers_from_guides", "select_guides"])
+        self.assertEqual(list(tools), ["make_skeleton_from_guides", "make_markers_from_guides", "select_guides",
+                                       "make_guides_from_skeleton"])
         self.assertEqual(tools["select_guides"].blocked, "There are no guides in the scene.")
+        self.assertIn("no joints", tools["make_guides_from_skeleton"].blocked)
         self.make_guides()
         files.refresh()
         files.run_tool("guides", "select_guides")
@@ -724,6 +726,19 @@ class GuideFiles(EditorBase):
         joints = self.tools.make_skeleton_from_guides()
         self.assertTrue(joints)
         self.assertEqual(len(self.cmds.ls(type="joint")), len(joints))
+
+
+class GuidesFromSkeleton(EditorBase):
+    def test_the_row_tool_makes_guides_from_the_skeleton_in_the_scene(self):
+        files = self.session(HERO).files
+        self.make_guides()
+        self.tools.make_skeleton_from_guides()
+        self.cmds.delete(self.cmds.ls("guides_*", assemblies=True))
+        self.assertEqual(self.tools.guide_names(), [])
+        files.refresh()
+        files.run_tool("guides", "make_guides_from_skeleton")
+        self.assertEqual(sorted(self.tools.guide_names()), ["horn_00_L_GDE", "tail_00_L_GDE"])
+        self.assertEqual(self.tools.guides_report(), {"created": [], "moved": [], "changed": [], "unguided": []})
 
 
 class GuidePresets(EditorBase):

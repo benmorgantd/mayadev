@@ -227,8 +227,13 @@ class GuidesPanel(QtWidgets.QScrollArea):
                                               lambda: self.model.set_mirror(False))
         self.fit_button = self._button("Fit Lengths", "Set a selected curve chain's segment lengths to what its curve gives",
                                        self.model.fit_lengths)
+        self.from_skeleton_button = self._button(
+            "Create from Skeleton", "Make guides that rebuild the skeleton in the scene, and its markers. The rig's template says which "
+            "joints are a limb or an aim. The skeleton is not changed.", self._make_guides_from_skeleton)
+        self.tree.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._show_tree_menu)
         for button in (self.add_button, self.duplicate_button, self.rename_button, self.delete_button, self.mirror_on_button,
-                       self.mirror_off_button, self.fit_button):
+                       self.mirror_off_button, self.fit_button, self.from_skeleton_button):
             row.addWidget(button)
         layout.addWidget(row)
         size_row = QtWidgets.QHBoxLayout()
@@ -301,6 +306,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         for button in (self.duplicate_button, self.delete_button, self.mirror_on_button, self.mirror_off_button, self.fit_button):
             button.setEnabled(has_selection)
         self.rename_button.setEnabled(len(model.selected) == 1)
+        self.from_skeleton_button.setEnabled(model.has_skeleton())
         self.make_skeleton_button.setEnabled(has_guides)
         self.make_markers_button.setEnabled(has_guides)
         self.create_preset_button.setEnabled(has_selection and model.project_root() is not None)
@@ -380,6 +386,27 @@ class GuidesPanel(QtWidgets.QScrollArea):
         if accepted and name.strip() and name.strip() != old:
             renamed = self.model.rename_selected(name.strip())
             self._status(f"Renamed {old} to {renamed}")
+
+    def _make_guides_from_skeleton(self) -> None:
+        pins = self.model.make_guides_from_skeleton()
+        self._status(f"Made guides from the skeleton: {len(pins)} top guide(s)")
+
+    def _show_tree_menu(self, position: QtCore.QPoint) -> None:
+        """The right-click menu of the guides list. It works on an empty list too, which is where Create from Skeleton is
+        wanted most."""
+        menu = QtWidgets.QMenu(self.tree)
+        menu.setToolTipsVisible(True)
+        entries = [(self.from_skeleton_button, self._make_guides_from_skeleton, "Create Guides from Skeleton"),
+                   (self.add_button, self._add_guide, "Add Guide..."),
+                   (self.duplicate_button, lambda: self.model.duplicate_selected(), "Duplicate"),
+                   (self.rename_button, self._rename_guide, "Rename..."),
+                   (self.delete_button, lambda: self.model.delete_selected(), "Delete")]
+        for button, command, text in entries:
+            action = menu.addAction(text)
+            action.setEnabled(button.isEnabled())
+            action.setToolTip(button.toolTip())
+            action.triggered.connect(lambda checked=False, command=command: self._run(command))
+        menu.exec(self.tree.viewport().mapToGlobal(position))
 
     def _make_skeleton(self) -> None:
         remove = self.remove_unguided_check.isChecked()

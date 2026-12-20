@@ -198,6 +198,21 @@ def make_skeleton_from_guides(remove_unguided: bool = False) -> list[str]:
     return cmds.createRigSkeletonFromGuides(**flags) or []
 
 
+def make_guides_from_skeleton(asset_id: str | None = None, rig: str | None = None, namespace: str | None = None) -> list[str]:
+    """Makes the guides that would make the skeleton in the scene again (RigModules createRigGuidesFromSkeleton), from the
+    skeleton in namespace (the current one when left out) and its marker locators. The asset's rig template, when asset_id
+    and rig name one that is saved, says which joints are a limb or an aim, so they come back as that kind of guide. The
+    skeleton is not changed. Returns the first pin of each top guide."""
+    flags: dict[str, str] = {}
+    if namespace:
+        flags["namespace"] = namespace.lstrip(":")
+    if asset_id and rig:
+        asset = require_asset(asset_id)
+        if asset.file_exists("template", rig):
+            flags["template"] = asset.path("template", rig).replace("\\", "/")
+    return cmds.createRigGuidesFromSkeleton(**flags) or []
+
+
 def make_markers_from_guides() -> list[str]:
     """Makes the markers the scene's marker guides describe, on the skeleton. Returns them."""
     return cmds.createRigMarkersFromGuides() or []

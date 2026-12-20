@@ -181,6 +181,18 @@ class GuidesModel:
         self.refresh()
         return joints
 
+    def has_skeleton(self) -> bool:
+        """True when the current namespace holds joints, which Make Guides from Skeleton reads."""
+        return bool(cmds.ls(type="joint"))
+
+    def make_guides_from_skeleton(self) -> list[str]:
+        """Makes guides that rebuild the skeleton in the scene (and its markers). The asset's chosen rig's template, when
+        it has one, says which joints are a limb or an aim. The skeleton is not changed. Returns the first pins."""
+        asset_id = self.context.asset_id
+        pins = bmaya.maya.assettools.make_guides_from_skeleton(asset_id, self.context.rig if asset_id else None)
+        self.refresh()
+        return pins
+
     def make_markers(self) -> list[str]:
         markers = bmaya.maya.assettools.make_markers_from_guides()
         self.refresh()
