@@ -1,0 +1,131 @@
+"""GuidesModel's property edits against the real RigModules guide commands (D93, design/guide-pin-types.md): a chain switched to
+a curve and back, previewed first, one undo step for a batch, a joint count over several chains, a rename, and a mirror follower
+refused.
+
+Needs RIGMODULES_PLUGIN, the path of a RigModules.mll that has setRigGuidePlacement (copy it first if a Maya session has the
+build loaded), and RigModules' python folder on the path. Without the command the tests skip. Run with tests/asset/run.bat.
+"""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+
+try:
+    import maya.standalone
+except ImportError:
+    maya = None
+
+PLUGIN = os.environ.get("RIGMODULES_PLUGIN", "")
+
+
+def setUpModule():
+    if maya is None:
+        raise unittest.SkipTest("needs mayapy")
+    if not os.path.isfile(PLUGIN):
+        raise unittest.SkipTest("set RIGMODULES_PLUGIN to a RigModules.mll")
+    maya.standalone.initialize(name="python")
+    from maya import cmds
+    if not cmds.pluginInfo(PLUGIN, query=True, loaded=True):
+        cmds.loadPlugin(PLUGIN)
+    if not hasattr(cmds, "setRigGuidePlacement"):
+        raise unittest.SkipTest("this RigModules.mll has no setRigGuidePlacement")
+    try:
+        import rigmodules.query  # noqa: F401
+    except ImportError:
+        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+
+
+class GuideProperties(unittest.TestCase):
+
+    def setUp(self):
+        from maya import cmds
+        import bmaya.core.asset.context
+        import bmaya.core.observable
+        import bmaya.maya.guidesmodel
+        self.cmds = cmds
+        cmds.file(new=True, force=True)
+        context = bmaya.core.asset.context.AssetContext(os.path.join(os.path.dirname(__file__), "no_projects"))
+        self.model = bmaya.maya.guidesmodel.GuidesModel(context, bmaya.core.observable.Event())
+
+    def chain(self, name, count=8, **flags):
+        pin = self.cmds.createRigGuide(kind="chain", name=name, side="Center", jointCount=count, **flags)
+        for index in range(1, count):   # bend it, so a curve cannot fit it exactly
+            if self.cmds.objExists(f"{pin}_pin{index}"):
+                self.cmds.move(0, 0.4 * index * (index % 3), 0, f"{pin}_pin{index}", relative=True)
+        return pin
+
+    def select(self, *names):
+        self.cmds.select(list(names), replace=True)
+        self.model.refresh()
+
+    def guide(self, name):
+        return next(guide for guide in self.model.guides if guide["name"] == name)
+
+    def test_the_panel_state_reads_the_placement_the_scene_holds(self):
+        import bmaya.core.asset.guidefields as fields
+        self.chain("tail")
+        self.chain("arm", 5, placement="curve", curveFit="cv")
+        self.select("tail_00_M_GDE", "arm_00_M_GDE")
+        views = fields.field_views(self.model.selected_guides())
+        self.assertTrue(views["placement"].state.mixed)
+        self.assertEqual((views["fit"].state.value, views["shapeCount"].state.value), ("cv", 3))
+
+    def test_several_chains_switch_to_curve_after_a_preview_and_undo_is_one_step(self):
+        import json
+        import bmaya.core.asset.guidefields as fields
+        self.chain("tail")
+        self.chain("hair")
+        self.select("tail_00_M_GDE", "hair_00_M_GDE")
+        calls = self.model.plan_edit("placement", "curve")
+        self.assertEqual(len(calls), 2)
+        previews = self.model.preview_placement(calls)
+        self.assertEqual([self.guide(p.guide)["placement"] for p in previews], ["pins", "pins"], "a preview changes nothing")
+        self.assertTrue(all(len(p.report["errors"]) == 8 for p in previews))
+        self.assertIn("joint errors", fields.describe_placement(previews))
+        self.model.apply_calls(fields.applicable(calls, previews))
+        self.assertEqual([self.guide(n)["placement"] for n in ("tail_00_M_GDE", "hair_00_M_GDE")], ["curve", "curve"])
+        self.assertEqual(self.guide("tail_00_M_GDE")["fit"], "cv")
+        self.assertEqual(self.model.selected, ["hair_00_M_GDE", "tail_00_M_GDE"])
+        self.cmds.undo()
+        self.model.refresh()
+        self.assertEqual([self.guide(n)["placement"] for n in ("tail_00_M_GDE", "hair_00_M_GDE")], ["pins", "pins"],
+                         "one undo puts both chains back")
+        self.assertTrue(json.loads(self.cmds.getRigGuides()[0]))
+
+    def test_the_shape_count_and_fit_of_a_curve_chain_are_edited_through_the_command(self):
+        self.chain("tail", 10, placement="curve", curveFit="through")
+        self.select("tail_00_M_GDE")
+        self.model.apply_calls(self.model.plan_edit("shapeCount", 5))
+        self.assertEqual(self.guide("tail_00_M_GDE")["shapeCount"], 5)
+        self.model.apply_calls(self.model.plan_edit("fit", "cv"))
+        self.assertEqual(self.guide("tail_00_M_GDE")["fit"], "cv")
+
+    def test_a_joint_count_edit_changes_every_selected_chain_and_a_rename_keeps_the_selection(self):
+        self.chain("tail", 6)
+        self.chain("hair", 4)
+        self.select("tail_00_M_GDE", "hair_00_M_GDE")
+        self.model.apply_calls(self.model.plan_edit("jointCount", 7))
+        self.assertEqual([self.guide(n)["jointCount"] for n in ("tail_00_M_GDE", "hair_00_M_GDE")], [7, 7])
+        self.select("hair_00_M_GDE")
+        self.model.apply_calls(self.model.plan_edit("name", "mane_00_M_GDE"))
+        self.assertEqual(self.model.selected, ["mane_00_M_GDE"])
+
+    def test_a_follower_is_no_row_and_the_command_refuses_it_so_the_preview_skips_it(self):
+        import bmaya.core.asset.guidefields as fields
+        self.cmds.createRigGuide(kind="chain", name="wing", side="Left", jointCount=6, mirror=True)
+        self.select("wing_00_R_GDE")
+        self.assertEqual(self.model.selected, [], "getRigGuides lists the Left guide only, so a follower picks no guide")
+        calls = [fields.Call("setRigGuidePlacement", "wing_00_R_GDE", {"placement": "curve"})]
+        previews = self.model.preview_placement(calls)
+        self.assertIsNotNone(previews[0].error)
+        self.assertIn("Skipped wing_00_R_GDE", fields.describe_placement(previews))
+        self.assertEqual(fields.applicable(calls, previews), [])
+        self.select("wing_00_L_GDE")
+        self.model.apply_calls(self.model.plan_edit("placement", "curve"))
+        self.assertEqual(self.guide("wing_00_L_GDE")["placement"], "curve", "the Left guide changes and its follower with it")
+
+
+if __name__ == "__main__":
+    unittest.main()

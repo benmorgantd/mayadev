@@ -1,0 +1,135 @@
+"""GuidesModel's property edits over a fake cmds, in mayapy (no plugin): the commands a field edit calls, the placement preview
+as a query, one undo chunk for an edit, and the selection kept (under the new name after a rename).
+
+Run with tests\\core\\run.bat.
+"""
+
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+
+try:
+    import maya.standalone
+except ImportError:
+    maya = None
+
+
+def setUpModule():
+    if maya is None:
+        raise unittest.SkipTest("needs mayapy")
+    import maya.cmds as cmds
+    if not hasattr(cmds, "about"):
+        maya.standalone.initialize(name="python")
+    try:
+        import rigmodules.query  # noqa: F401
+    except ImportError:
+        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    global bmaya
+    import bmaya.core.asset.context
+    import bmaya.core.asset.guidepresets
+    import bmaya.core.observable
+    import bmaya.maya.guidesmodel
+
+
+class FakeCmds:
+    """Records every call and answers getRigGuides from a list."""
+
+    def __init__(self, guides):
+        self.guides = guides
+        self.calls = []
+        self.selection = []
+        self.refused = {}
+
+    def getRigGuides(self):
+        return [json.dumps(guide) for guide in self.guides]
+
+    def ls(self, selection=False, long=False):
+        return list(self.selection)
+
+    def select(self, names=None, replace=False, clear=False):
+        self.selection = [] if clear else list(names)
+        self.calls.append(("select", tuple(self.selection)))
+
+    def setRigGuideDisplaySize(self, displaySize=None):
+        return 2.0
+
+    def undoInfo(self, **flags):
+        self.calls.append(("undoInfo", tuple(sorted(flags))))
+
+    def _command(self, name):
+        def call(guide, **flags):
+            if guide in self.refused:
+                raise RuntimeError(self.refused[guide])
+            self.calls.append((name, guide, flags))
+            if name == "setRigGuidePlacement" and flags.get("query"):
+                return json.dumps({"guide": guide, "placement": flags.get("placement", "pins"), "changed": True, "errors": [0.0],
+                                   "averageError": 0.0, "maxError": 0.0, "chainLength": 1.0, "jointCount": 1})
+            return flags.get("name", guide)
+        return call
+
+    def __getattr__(self, name):
+        if name.startswith(("set", "rename", "delete")):
+            return self._command(name)
+        raise AttributeError(name)
+
+
+def chain(name, count=5, placement="pins"):
+    return {"name": name, "kind": "chain", "side": "Center", "jointCount": count, "placement": placement, "warnings": [], "parent": None}
+
+
+class GuidesModelProperties(unittest.TestCase):
+
+    def model(self, guides, selected):
+        fake = FakeCmds(guides)
+        fake.selection = list(selected)
+        patcher = mock.patch.object(bmaya.maya.guidesmodel, "cmds", fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        context = bmaya.core.asset.context.AssetContext(os.path.join(os.path.dirname(__file__), "no_projects"))
+        model = bmaya.maya.guidesmodel.GuidesModel(context, bmaya.core.observable.Event())
+        with mock.patch.object(bmaya.core.asset.guidepresets, "list_presets", return_value=[]):
+            model.refresh()
+        self.addCleanup(setattr, model, "refresh", model.refresh)
+        return model, fake
+
+    def test_the_selected_guides_are_the_dicts_of_the_selection(self):
+        model, _ = self.model([chain("a_00_M_GDE"), chain("b_00_M_GDE")], ["b_00_M_GDE_pin1"])
+        self.assertEqual([guide["name"] for guide in model.selected_guides()], ["b_00_M_GDE"])
+
+    def test_a_preview_queries_each_guide_and_changes_nothing(self):
+        model, fake = self.model([chain("a_00_M_GDE"), chain("b_00_M_GDE")], ["a_00_M_GDE", "b_00_M_GDE"])
+        fake.refused["b_00_M_GDE"] = "Change the Left guide.\n"
+        previews = model.preview_placement(model.plan_edit("placement", "curve"))
+        self.assertEqual(fake.calls, [("setRigGuidePlacement", "a_00_M_GDE", {"query": True, "placement": "curve"})])
+        self.assertEqual([(p.guide, p.report is not None, p.error) for p in previews],
+                         [("a_00_M_GDE", True, None), ("b_00_M_GDE", False, "Change the Left guide.")])
+
+    def test_apply_runs_the_calls_in_one_undo_chunk_and_selects_the_same_guides_again(self):
+        model, fake = self.model([chain("a_00_M_GDE"), chain("b_00_M_GDE")], ["a_00_M_GDE", "b_00_M_GDE"])
+        model.apply_calls(model.plan_edit("jointCount", 9))
+        self.assertEqual([call[0] for call in fake.calls], ["undoInfo", "setRigGuideJointCount", "setRigGuideJointCount", "select", "undoInfo"],
+                         "the selecting is inside the chunk, or the first undo would only undo it")
+        self.assertEqual(fake.calls[1][1:], ("a_00_M_GDE", {"jointCount": 9}))
+        self.assertEqual(fake.calls[3], ("select", ("a_00_M_GDE", "b_00_M_GDE")))
+
+    def test_a_rename_selects_the_guide_under_its_new_name(self):
+        model, fake = self.model([chain("a_00_M_GDE")], ["a_00_M_GDE"])
+        model.apply_calls(model.plan_edit("name", "z_00_M_GDE"))
+        self.assertEqual(fake.calls[1], ("renameRigGuide", "a_00_M_GDE", {"name": "z_00_M_GDE"}))
+        self.assertEqual(fake.calls[2], ("select", ("z_00_M_GDE",)))
+
+    def test_a_refusal_closes_the_undo_chunk_and_raises(self):
+        model, fake = self.model([chain("a_00_M_GDE")], ["a_00_M_GDE"])
+        fake.refused["a_00_M_GDE"] = "A chain needs at least 2 joints."
+        with self.assertRaises(RuntimeError):
+            model.apply_calls(model.plan_edit("jointCount", 1))
+        self.assertEqual([call for call in fake.calls if call[0] == "undoInfo"], [("undoInfo", ("chunkName", "openChunk")),
+                                                                                   ("undoInfo", ("closeChunk",))])
+
+
+if __name__ == "__main__":
+    unittest.main()

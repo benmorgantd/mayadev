@@ -260,8 +260,9 @@ class FakeGuides:
         self.guides = [
             {"name": "arm_00_L_GDE", "kind": "limb", "side": "Left", "jointCount": 3, "parent": None, "warnings": []},
             {"name": "hand_00_L_GDE", "kind": "chain", "side": "Left", "jointCount": 2, "parent": ["arm_00_L_GDE", 2],
-             "warnings": ["pins 2 and 3 are in the same place"]},
-            {"name": "spine_00_M_GDE", "kind": "chain", "side": "Center", "jointCount": 4, "parent": None, "warnings": []},
+             "warnings": ["pins 2 and 3 are in the same place"], "placement": "pins"},
+            {"name": "spine_00_M_GDE", "kind": "chain", "side": "Center", "jointCount": 4, "parent": None, "warnings": [],
+             "placement": "pins"},
         ]
         self.selected = ["hand_00_L_GDE"]
         presets = bmaya.core.asset.guidepresets
@@ -269,6 +270,12 @@ class FakeGuides:
                         presets.Preset("wing", presets.USER, "C:/project/presets/rigging/guides/wing.json")]
         self.root = "C:/project"
         self.report = {"created": ["a", "b"], "moved": [], "changed": ["c"], "unguided": ["d"]}
+        self.placement_reports = {name: {"guide": name, "placement": "curve", "fit": "cv", "jointCount": 4, "shapeCount": 3,
+                                         "changed": True, "errors": [0.0, 0.02, 0.01, 0.0], "averageError": 0.0075,
+                                         "maxError": 0.02, "chainLength": 30.0, "tolerance": 0.001, "exceedsTolerance": True,
+                                         "movedChildren": [], "follower": None}
+                                  for name in ("hand_00_L_GDE", "spine_00_M_GDE")}
+        self.skeleton = True
         self.active = False
         self.active_calls = []
         self.refreshes = 0
@@ -283,6 +290,20 @@ class FakeGuides:
 
     def project_root(self): return self.root
     def refresh(self): self.refreshes += 1
+
+    def selected_guides(self): return [guide for guide in self.guides if guide["name"] in self.selected]
+
+    def plan_edit(self, field, value):
+        import bmaya.core.asset.guidefields
+        return bmaya.core.asset.guidefields.plan_edit(self.selected_guides(), field, value)
+
+    def preview_placement(self, calls):
+        import bmaya.core.asset.guidefields
+        self._record("preview_placement", tuple((call.guide, tuple(call.flags.items())) for call in calls))
+        return [bmaya.core.asset.guidefields.Preview(call.guide, self.placement_reports[call.guide]) for call in calls]
+
+    def apply_calls(self, calls):
+        return self._record("apply", tuple((call.command, call.guide, tuple(call.flags.items())) for call in calls))
 
     def set_active(self, active):
         self.active = active
@@ -304,6 +325,11 @@ class FakeGuides:
         return self.report
     def make_skeleton(self, remove_unguided=False): return self._record("make_skeleton", remove_unguided)
     def make_markers(self): return self._record("make_markers")
+    def has_skeleton(self): return self.skeleton
+
+    def make_guides_from_skeleton(self):
+        self._record("from_skeleton")
+        return ["arm_00_L_GDE"]
     def create_preset(self, name):
         self._record("create_preset", name)
         return "C:/project/presets/rigging/guides/%s.json" % name
@@ -1089,9 +1115,9 @@ class EditorView(unittest.TestCase):
     def test_the_guide_buttons_call_the_model(self):
         session = FakeSession(self.root)
         tab = self.window(session).guides_tab
-        for button in (tab.duplicate_button, tab.delete_button, tab.mirror_on_button, tab.mirror_off_button, tab.fit_button,
-                       tab.make_markers_button):
-            button.click()
+        for action in (tab.duplicate_action, tab.delete_action, tab.mirror_on_action, tab.mirror_off_action, tab.fit_action,
+                       tab.make_markers_action):
+            action.trigger()
         self.assertEqual(session.guides.calls,
                          [("duplicate",), ("delete",), ("mirror", True), ("mirror", False), ("fit",), ("make_markers",)])
 
@@ -1100,18 +1126,18 @@ class EditorView(unittest.TestCase):
         session = FakeSession(self.root)
         window = self.window(session)
         tab = window.guides_tab
-        self.assertTrue(tab.rename_button.isEnabled())
+        self.assertTrue(tab.rename_action.isEnabled())
         with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=("armB_00_L_GDE", True)) as ask:
-            tab.rename_button.click()
+            tab.rename_action.trigger()
         self.assertEqual(ask.call_args.kwargs["text"], "hand_00_L_GDE", "the dialog starts from the current name")
         self.assertEqual(session.guides.calls, [("rename", "armB_00_L_GDE")])
         self.assertIn("Renamed hand_00_L_GDE to armB_00_L_GDE", window.status_label.text())
         session.guides.selected = ["arm_00_L_GDE", "spine_00_M_GDE"]
         session.guides.changed.emit()
-        self.assertFalse(tab.rename_button.isEnabled())
+        self.assertFalse(tab.rename_action.isEnabled())
         session.guides.selected = []
         session.guides.changed.emit()
-        self.assertFalse(tab.delete_button.isEnabled())
+        self.assertFalse(tab.delete_action.isEnabled())
 
     def test_rename_does_nothing_when_cancelled_or_the_name_is_unchanged(self):
         from PySide6 import QtWidgets
@@ -1119,7 +1145,7 @@ class EditorView(unittest.TestCase):
         tab = self.window(session).guides_tab
         for answer in (("x_00_L_GDE", False), ("hand_00_L_GDE", True), ("  ", True)):
             with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=answer):
-                tab.rename_button.click()
+                tab.rename_action.trigger()
         self.assertEqual(session.guides.calls, [])
 
     def test_make_skeleton_shows_the_preview_and_makes_it_only_on_yes(self):
@@ -1128,23 +1154,23 @@ class EditorView(unittest.TestCase):
         tab = self.window(session).guides_tab
         import bmaya.maya_ui.guidespanel
         with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=False) as question:
-            tab.make_skeleton_button.click()
+            tab.make_skeleton_action.trigger()
         shown = question.call_args.args[2]
         self.assertIn("Create 2: a, b", shown)
         self.assertIn("Leave (no guide makes them) 1: d", shown)
         self.assertEqual(session.guides.calls, [("preview", False)])
 
-        tab.remove_unguided_check.setChecked(True)
+        tab.remove_unguided_action.setChecked(True)
         session.guides.calls.clear()
         with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=True):
-            tab.make_skeleton_button.click()
+            tab.make_skeleton_action.trigger()
         self.assertEqual(session.guides.calls, [("preview", True), ("make_skeleton", True)])
 
     def test_a_long_preview_sits_in_a_resizable_scrolling_dialog_with_both_buttons(self):
         from PySide6 import QtWidgets
-        import bmaya.maya_ui.guidespanel
+        import bmaya.maya_ui.widgets
         text = "\n".join("Create %d: joint_%03d_L_JNT" % (i, i) for i in range(400))
-        dialog = bmaya.maya_ui.guidespanel.build_report_dialog(None, "Make Skeleton", text, "Make Skeleton")
+        dialog = bmaya.maya_ui.widgets.build_report_dialog(None, "Make Skeleton", text, "Make Skeleton")
         report = dialog.findChild(QtWidgets.QPlainTextEdit)
         self.assertTrue(report.isReadOnly())
         self.assertEqual(report.toPlainText(), text)
@@ -1213,11 +1239,153 @@ class EditorView(unittest.TestCase):
                   "joint_names": None, "parent": None}
         with mock.patch.object(bmaya.maya_ui.guidespanel.AddGuideDialog, "exec", return_value=QtWidgets.QDialog.DialogCode.Accepted), \
                 mock.patch.object(bmaya.maya_ui.guidespanel.AddGuideDialog, "values", return_value=values):
-            tab.add_button.click()
+            tab.add_action.trigger()
         self.assertEqual(session.guides.calls, [("add_guide", "chain", "tail", "Left", 4, None, None, "curve", "cv")])
         with mock.patch.object(bmaya.maya_ui.guidespanel.AddGuideDialog, "exec", return_value=QtWidgets.QDialog.DialogCode.Rejected):
-            tab.add_button.click()
+            tab.add_action.trigger()
         self.assertEqual(len(session.guides.calls), 1)
+
+    # ---- the properties panel and the menus ----
+
+    def _names(self, menu):
+        return [action.text() for action in menu.actions() if action.text()]
+
+    def test_the_tools_make_and_presets_menus_hold_what_the_buttons_did(self):
+        tab = self.window().guides_tab
+        self.assertEqual([action.text() for action in tab.menu_bar.actions()], ["Tools", "Make", "Presets"])
+        self.assertEqual(self._names(tab.tools_menu), ["Add Guide...", "Duplicate", "Rename...", "Delete", "Mirror On", "Mirror Off",
+                                                       "Fit Lengths", "Create Guides from Skeleton"])
+        self.assertEqual(self._names(tab.make_menu), ["Make Skeleton...", "Make Markers", "Remove joints no guide makes"])
+        self.assertEqual(self._names(tab.presets_menu), ["Create from Selection...", "Load...", "Rename...", "Delete"])
+        self.assertTrue(tab.remove_unguided_action.isCheckable())
+
+    def test_presets_fold_and_the_display_size_is_in_the_top_row_with_the_menus(self):
+        tab = self.window().guides_tab
+        self.assertFalse(tab.presets_section.is_expanded)
+        self.assertTrue(tab.properties_section.is_expanded)
+        tab.presets_section.set_expanded(True)
+        self.assertTrue(tab.presets_list.isVisibleTo(tab.presets_section))
+        self.assertIs(tab.size_spin.parentWidget(), tab.menu_bar.parentWidget())
+
+    def test_create_guides_from_skeleton_is_in_the_tools_menu_and_off_without_a_skeleton(self):
+        session = FakeSession(self.root)
+        window = self.window(session)
+        tab = window.guides_tab
+        tab.from_skeleton_action.trigger()
+        self.assertEqual(session.guides.calls, [("from_skeleton",)])
+        self.assertIn("1 top guide(s)", window.status_label.text())
+        session.guides.skeleton = False
+        session.guides.changed.emit()
+        self.assertFalse(tab.from_skeleton_action.isEnabled())
+
+    def test_the_context_menu_is_built_without_addaction_text_and_ends_in_the_tools_entries(self):
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        menu = tab._build_tree_menu()
+        self.assertEqual(self._names(menu), ["Create Guides from Skeleton", "Add Guide...", "Duplicate", "Rename...", "Delete"])
+        menu.actions()[2].trigger()
+        self.assertEqual(session.guides.calls, [("duplicate",)])
+
+    def test_the_properties_show_one_guides_settings_and_follow_the_selection(self):
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        form = tab.properties_form
+        values = form.values()
+        self.assertEqual((values["name"], values["kind"], values["side"], values["jointCount"], values["placement"]),
+                         ("hand_00_L_GDE", "chain", "Left", 2, "pins"))
+        self.assertTrue(form.editors["name"].isEnabled(), "one guide can be renamed")
+        self.assertFalse(form.editors["kind"].isEnabled())
+        self.assertFalse(form.editors["side"].isEnabled())
+        self.assertFalse(form.editors["fit"].isVisibleTo(form), "a pins chain has no curve fit")
+        session.guides.selected = ["arm_00_L_GDE"]
+        session.guides.changed.emit()
+        self.assertFalse(form.editors["jointCount"].isVisibleTo(form), "a limb has a fixed joint count")
+        self.assertEqual(form.values()["kind"], "limb")
+        session.guides.selected = []
+        session.guides.changed.emit()
+        self.assertFalse(form.isVisibleTo(tab.properties_section))
+        self.assertTrue(tab.properties_hint.isVisibleTo(tab.properties_section))
+
+    def test_a_mixed_selection_says_mixed_and_only_one_guide_is_renamed(self):
+        session = FakeSession(self.root)
+        session.guides.selected = ["hand_00_L_GDE", "spine_00_M_GDE"]
+        tab = self.window(session).guides_tab
+        form = tab.properties_form
+        self.assertEqual((form.values()["side"], form.values()["jointCount"], form.values()["placement"]), (None, None, "pins"))
+        self.assertEqual(form.editors["side"].currentText(), "Mixed")
+        self.assertFalse(form.editors["name"].isEnabled())
+
+    def test_a_joint_count_edit_is_applied_to_every_selected_chain_without_a_preview(self):
+        session = FakeSession(self.root)
+        session.guides.selected = ["arm_00_L_GDE", "hand_00_L_GDE", "spine_00_M_GDE"]
+        tab = self.window(session).guides_tab
+        self.assertIn("2 chain(s) of the 3", tab.properties_note.text())
+        edit = tab.properties_form.editors["jointCount"]
+        edit.setText("6")
+        edit.setModified(True)
+        edit.editingFinished.emit()
+        self.assertEqual(session.guides.calls, [("apply", (("setRigGuideJointCount", "hand_00_L_GDE", (("jointCount", 6),)),
+                                                           ("setRigGuideJointCount", "spine_00_M_GDE", (("jointCount", 6),))))])
+
+    def test_switching_chains_to_curve_shows_the_report_and_applies_only_on_apply(self):
+        import bmaya.maya_ui.guidespanel
+        session = FakeSession(self.root)
+        session.guides.selected = ["hand_00_L_GDE", "spine_00_M_GDE"]
+        window = self.window(session)
+        tab = window.guides_tab
+        combo = tab.properties_form.editors["placement"]
+        combo.setCurrentIndex(combo.findText("curve"))
+        with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=False) as question:
+            combo.activated.emit(combo.currentIndex())
+        shown = question.call_args.args[2]
+        self.assertIn("Change 2 chain(s), 2 with an average error over the tolerance", shown)
+        self.assertIn("!! hand_00_L_GDE: curve (cv, 3 shape pins), 4 joints", shown)
+        self.assertEqual([call[0] for call in session.guides.calls], ["preview_placement"], "Cancel changes nothing")
+        self.assertEqual(tab.properties_form.values()["placement"], "pins", "the form shows what the scene holds again")
+
+        session.guides.calls.clear()
+        combo.setCurrentIndex(combo.findText("curve"))
+        with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=True):
+            combo.activated.emit(combo.currentIndex())
+        self.assertEqual(session.guides.calls[1], ("apply", (("setRigGuidePlacement", "hand_00_L_GDE", (("placement", "curve"),)),
+                                                             ("setRigGuidePlacement", "spine_00_M_GDE", (("placement", "curve"),)))))
+
+    def test_a_curve_chain_shows_its_fit_and_shape_pins_and_an_edit_of_them_is_previewed(self):
+        import bmaya.maya_ui.guidespanel
+        session = FakeSession(self.root)
+        guide = session.guides.guides[2]
+        guide.update({"placement": "curve", "fit": "through", "shapeCount": 4})
+        session.guides.selected = ["spine_00_M_GDE"]
+        tab = self.window(session).guides_tab
+        form = tab.properties_form
+        self.assertEqual((form.values()["fit"], form.values()["shapeCount"]), ("through", 4))
+        edit = form.editors["shapeCount"]
+        edit.setText("5")
+        edit.setModified(True)
+        with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=True) as question:
+            edit.editingFinished.emit()
+        self.assertTrue(question.called)
+        self.assertEqual(session.guides.calls[-1], ("apply", (("setRigGuidePlacement", "spine_00_M_GDE", (("shapeCount", 5),)),)))
+
+    def test_a_rename_in_the_properties_calls_the_rename_command(self):
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        combo = tab.properties_form.editors["name"]
+        combo.setEditText("fingerB_00_L_GDE")
+        combo.lineEdit().editingFinished.emit()
+        self.assertEqual(session.guides.calls, [("apply", (("renameRigGuide", "hand_00_L_GDE", (("name", "fingerB_00_L_GDE"),)),))])
+
+    def test_a_refused_edit_goes_to_the_status_line_and_the_form_shows_the_scene_again(self):
+        session = FakeSession(self.root)
+        window = self.window(session)
+        tab = window.guides_tab
+        session.guides.error = "A chain needs at least 2 joints."
+        edit = tab.properties_form.editors["jointCount"]
+        edit.setText("1")
+        edit.setModified(True)
+        edit.editingFinished.emit()
+        self.assertEqual(window.status_label.text(), "A chain needs at least 2 joints.")
+        self.assertEqual(tab.properties_form.values()["jointCount"], 2)
 
     def test_the_guides_list_has_a_splitter_that_gives_it_the_spare_height(self):
         from PySide6 import QtCore
@@ -1255,11 +1423,11 @@ class EditorView(unittest.TestCase):
         self.assertEqual([tab.presets_list.item(i).text().split("  ")[0] for i in range(2)], ["finger", "wing"])
         self.assertIn("(shipped)", tab.presets_list.item(0).text())
         tab.presets_list.item(0).setSelected(True)
-        self.assertEqual((tab.load_preset_button.isEnabled(), tab.rename_preset_button.isEnabled(), tab.delete_preset_button.isEnabled()),
+        self.assertEqual((tab.load_preset_action.isEnabled(), tab.rename_preset_action.isEnabled(), tab.delete_preset_action.isEnabled()),
                          (True, False, False))
         tab.presets_list.clearSelection()
         tab.presets_list.item(1).setSelected(True)
-        self.assertEqual((tab.load_preset_button.isEnabled(), tab.rename_preset_button.isEnabled(), tab.delete_preset_button.isEnabled()),
+        self.assertEqual((tab.load_preset_action.isEnabled(), tab.rename_preset_action.isEnabled(), tab.delete_preset_action.isEnabled()),
                          (True, True, True))
 
     def test_create_preset_asks_for_a_name_and_is_off_without_a_selection_or_a_project(self):
@@ -1267,19 +1435,19 @@ class EditorView(unittest.TestCase):
         session = FakeSession(self.root)
         window = self.window(session)
         tab = window.guides_tab
-        self.assertTrue(tab.create_preset_button.isEnabled())
+        self.assertTrue(tab.create_preset_action.isEnabled())
         with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=("wing", True)):
-            tab.create_preset_button.click()
+            tab.create_preset_action.trigger()
         self.assertEqual(session.guides.calls, [("create_preset", "wing")])
         self.assertIn("wing.json", window.status_label.text())
 
         session.guides.selected = []
         session.guides.changed.emit()
-        self.assertFalse(tab.create_preset_button.isEnabled())
+        self.assertFalse(tab.create_preset_action.isEnabled())
         session.guides.selected = ["hand_00_L_GDE"]
         session.guides.root = None
         session.guides.changed.emit()
-        self.assertFalse(tab.create_preset_button.isEnabled())
+        self.assertFalse(tab.create_preset_action.isEnabled())
 
     def test_loading_a_preset_passes_the_parent_pin_or_none(self):
         from PySide6 import QtWidgets
@@ -1288,7 +1456,7 @@ class EditorView(unittest.TestCase):
         tab.presets_list.item(0).setSelected(True)
         for answer, parent in (("arm_00_L_GDE.end", "arm_00_L_GDE.end"), ("  ", None)):
             with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=(answer, True)):
-                tab.load_preset_button.click()
+                tab.load_preset_action.trigger()
             tab.presets_list.item(0).setSelected(True)
         self.assertEqual(session.guides.calls, [("load_preset", "finger", "arm_00_L_GDE.end"), ("load_preset", "finger", None)])
 
@@ -1296,7 +1464,7 @@ class EditorView(unittest.TestCase):
         session = FakeSession(self.root)
         window = self.window(session)
         session.guides.error = "Select the guides to duplicate."
-        window.guides_tab.duplicate_button.click()
+        window.guides_tab.duplicate_action.trigger()
         self.assertEqual(window.status_label.text(), "Select the guides to duplicate.")
 
     # ---- the Naming tab ----

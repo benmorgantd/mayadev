@@ -150,8 +150,8 @@ class MixedFieldForm(QtWidgets.QWidget):
     """A form for fields edited across several objects (bmaya.core.fieldset). set_states shows each field's value over
     the selection, and a field the objects disagree on says Mixed. field_edited emits (name, value) when the user
     changes a field, never when set_states does. A choice is a drop-down, text an editable drop-down of suggestions, a
-    bool a check box (partly checked when mixed), a float a line edit. values() reads what is on screen: None for a
-    field that is blank or mixed."""
+    bool a check box (partly checked when mixed), a float or an int a line edit. values() reads what is on screen: None for a
+    field that is blank or mixed. A field can be hidden (with its label) or disabled for the objects shown."""
 
     field_edited = QtCore.Signal(str, object)
     field_nudged = QtCore.Signal(str, float)   # a float field was dragged with the middle button: (name, amount)
@@ -163,7 +163,7 @@ class MixedFieldForm(QtWidgets.QWidget):
         self.specs = {spec.name: spec for spec in specs}
         self.editors: dict[str, QtWidgets.QWidget] = {}
         self._shown: dict[str, object] = {}   # the value each field was last set to, to tell an edit from a refill
-        layout = QtWidgets.QFormLayout(self)
+        layout = self._layout = QtWidgets.QFormLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)   # a narrow window puts the label over the field
         for spec in specs:
@@ -199,6 +199,12 @@ class MixedFieldForm(QtWidgets.QWidget):
             box = QtWidgets.QCheckBox()
             box.clicked.connect(lambda checked=False, name=name, box=box: self._emit_bool(name, box))
             return box
+        if spec.kind == "int":
+            edit = QtWidgets.QLineEdit()
+            edit.setPlaceholderText(MIXED_TEXT)
+            edit.setValidator(QtGui.QIntValidator(edit))
+            edit.editingFinished.connect(lambda name=name, edit=edit: self._emit_int(name, edit))
+            return edit
         edit = ScrubLineEdit()
         edit.setPlaceholderText(MIXED_TEXT)
         edit.setValidator(QtGui.QDoubleValidator(edit))
@@ -233,7 +239,23 @@ class MixedFieldForm(QtWidgets.QWidget):
             except ValueError:
                 pass
 
+    def _emit_int(self, name: str, edit: QtWidgets.QLineEdit) -> None:
+        if edit.isModified() and edit.text().strip():
+            edit.setModified(False)
+            try:
+                self.field_edited.emit(name, int(edit.text()))
+            except ValueError:
+                pass
+
     # ---- showing and reading ---------------------------------------------------------------
+
+    def set_field_visible(self, name: str, visible: bool) -> None:
+        """Shows or hides a field with its label, for objects it does not apply to."""
+        self._layout.setRowVisible(self.editors[name], visible)
+
+    def set_field_enabled(self, name: str, enabled: bool) -> None:
+        """Greys a field out, for a value that is shown and cannot be edited."""
+        self.editors[name].setEnabled(enabled)
 
     def set_options(self, name: str, options: list[str]) -> None:
         """Replaces the suggestions of a text field, or the choices of a choice field. A choice field shows nothing
@@ -273,6 +295,9 @@ class MixedFieldForm(QtWidgets.QWidget):
             editor.setProperty("mixed", state.mixed)
             editor.setCheckState(QtCore.Qt.CheckState.PartiallyChecked if state.mixed else
                                  (QtCore.Qt.CheckState.Checked if shown else QtCore.Qt.CheckState.Unchecked))
+        elif spec.kind == "int":
+            editor.setText("" if shown is None else str(shown))
+            editor.setModified(False)
         else:
             editor.setText("" if shown is None else f"{shown:.6g}")
             editor.setModified(False)
@@ -290,6 +315,8 @@ class MixedFieldForm(QtWidgets.QWidget):
                 out[name] = editor.currentText().strip() or None
             elif spec.kind == "bool":
                 out[name] = None if editor.checkState() == QtCore.Qt.CheckState.PartiallyChecked else editor.isChecked()
+            elif spec.kind == "int":
+                out[name] = int(editor.text()) if editor.text().strip() else None
             else:
                 out[name] = float(editor.text()) if editor.text().strip() else None
         return out

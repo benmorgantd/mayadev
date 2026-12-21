@@ -13,13 +13,13 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Sequence
 
-KINDS = ("choice", "text", "bool", "float")
+KINDS = ("choice", "text", "bool", "float", "int")
 FLOAT_TOLERANCE = 1e-6
 
 
 @dataclasses.dataclass(frozen=True)
 class FieldSpec:
-    """One field. kind is "choice" (one of options), "text" (free text, options are suggestions), "bool" or "float"."""
+    """One field. kind is "choice" (one of options), "text" (free text, options are suggestions), "bool", "float" or "int"."""
 
     name: str
     label: str

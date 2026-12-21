@@ -55,6 +55,30 @@ def show_text_dialog(parent: QtWidgets.QWidget | None, title: str, text: str) ->
     return dialog
 
 
+def build_report_dialog(parent: QtWidgets.QWidget, title: str, text: str, accept_text: str) -> QtWidgets.QDialog:
+    """A confirm that shows a long report in a scrolling, resizable box, so its buttons are always reachable."""
+    dialog = QtWidgets.QDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.setSizeGripEnabled(True)
+    dialog.resize(560, 420)
+    layout = QtWidgets.QVBoxLayout(dialog)
+    report = QtWidgets.QPlainTextEdit(text)
+    report.setReadOnly(True)
+    layout.addWidget(report)
+    buttons = QtWidgets.QDialogButtonBox()
+    buttons.addButton(accept_text, QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+    buttons.addButton(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    return dialog
+
+
+def confirm_report(parent: QtWidgets.QWidget, title: str, text: str, accept_text: str) -> bool:
+    """Asks with the report in view. True to go ahead."""
+    return build_report_dialog(parent, title, text, accept_text).exec() == QtWidgets.QDialog.DialogCode.Accepted
+
+
 class NoticeBar(QtWidgets.QWidget):
     """A one-line note with an icon, for text that can be long: the line is a short summary, the icon opens the whole text in
     a dialog (read-only, scrolls). The bar never grows with the text, so a long list cannot push the rest of a window out of

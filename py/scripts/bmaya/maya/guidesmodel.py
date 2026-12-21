@@ -16,6 +16,7 @@ import json
 import maya.cmds as cmds
 
 import bmaya.core.asset.context
+import bmaya.core.asset.guidefields
 import bmaya.core.asset.guidepresets
 import bmaya.core.observable
 import bmaya.maya.assettools
@@ -155,6 +156,41 @@ class GuidesModel:
         for guide in self.selected:
             cmds.setRigGuideMirror(guide, mirror=mirror)
         self.refresh()
+
+    def selected_guides(self) -> list[dict]:
+        """The dicts of the selected guides."""
+        return [guide for guide in self.guides if guide["name"] in self.selected]
+
+    def plan_edit(self, field: str, value: object) -> list[bmaya.core.asset.guidefields.Call]:
+        """The commands an edit of a property of the selected guides calls (bmaya.core.asset.guidefields)."""
+        return bmaya.core.asset.guidefields.plan_edit(self.selected_guides(), field, value)
+
+    def preview_placement(self, calls: list[bmaya.core.asset.guidefields.Call]) -> list[bmaya.core.asset.guidefields.Preview]:
+        """What each setRigGuidePlacement call would do (query=True: nothing changes), or why the command refused it."""
+        previews = []
+        for call in calls:
+            try:
+                report = json.loads(cmds.setRigGuidePlacement(call.guide, query=True, **call.flags))
+                previews.append(bmaya.core.asset.guidefields.Preview(call.guide, report))
+            except RuntimeError as error:
+                previews.append(bmaya.core.asset.guidefields.Preview(call.guide, error=str(error).strip()))
+        return previews
+
+    def apply_calls(self, calls: list[bmaya.core.asset.guidefields.Call]) -> list[object]:
+        """Runs the calls (cmds.<command>(guide, **flags)) as one undo step, selects the guides again under their names (a rename
+        changes one) and returns each command's result. Every rule is RigModules': a refusal raises and the step so far stays."""
+        results: list[object] = []
+        cmds.undoInfo(openChunk=True, chunkName="Edit guide properties")
+        try:
+            for call in calls:
+                results.append(getattr(cmds, call.command)(call.guide, **call.flags))
+            # The selection is inside the chunk: outside it, the first undo would only undo the selecting.
+            renamed = {call.guide: result for call, result in zip(calls, results) if call.command == "renameRigGuide"}
+            cmds.select([renamed.get(name, name) for name in self.selected], replace=True)
+        finally:
+            cmds.undoInfo(closeChunk=True)
+        self.refresh()
+        return results
 
     def set_display_size(self, size: float) -> None:
         """Sizes every guide's pin spheres, axes and joint frames (cmds.setRigGuideDisplaySize), for a rig built at a large scale."""

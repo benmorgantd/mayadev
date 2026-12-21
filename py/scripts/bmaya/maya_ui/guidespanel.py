@@ -1,20 +1,28 @@
-"""The Asset Editor's Guides tab (RigModules D93, design/skeleton-guides.md): the scene's guides as a tree, the actions on
-the selected ones, Make Skeleton with a preview first, and guide presets.
+"""The Asset Editor's Guides tab (RigModules D93, design/skeleton-guides.md): the scene's guides as a tree, a properties
+panel for the selected ones, and menus for the tools, Make Skeleton (with a preview first) and the guide presets.
 
-Qt only, no Maya. Every button is one call on the GuidesModel, run through the editor's run(), which sends an error to
+Qt only, no Maya. Every menu entry is one call on the GuidesModel, run through the editor's run(), which sends an error to
 the log and the status line. A scroll area holds everything, so a window shorter than the tab never squeezes it, and a
 splitter gives the guides list the spare height: drag its handle to make the list taller or shorter.
+
+The properties panel (bmaya.core.asset.guidefields says what it shows and which command an edit calls) follows the
+selection, in the tree or in the viewport. It is a MixedFieldForm, so a setting the selected guides disagree on says Mixed,
+and an edit changes it on every selected guide it applies to. An edit that moves joints (the placement) shows its report
+first and applies on Apply.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
+import bmaya.core.asset.guidefields
 import bmaya.core.asset.guidepresets
 import bmaya.maya.guidesmodel
-from bmaya.maya_ui.widgets import FlowBox
+import bmaya.maya_ui.helpmenu
+from bmaya.maya_ui.assetwidgets import MixedFieldForm
+from bmaya.maya_ui.widgets import CollapsibleSection, confirm_report
 
 SOURCE_LABELS = {bmaya.core.asset.guidepresets.SHIPPED: "shipped", bmaya.core.asset.guidepresets.USER: "user"}
 TREE_COLUMNS = ("Guide", "Kind", "Side", "Joints", "Warnings")
@@ -28,30 +36,6 @@ def describe_report(report: dict) -> str:
         if names:
             lines.append(f"{verb} {len(names)}: " + ", ".join(names))
     return "\n".join(lines) or "Nothing would change."
-
-
-def build_report_dialog(parent: QtWidgets.QWidget, title: str, text: str, accept_text: str) -> QtWidgets.QDialog:
-    """A confirm that shows a long report in a scrolling, resizable box, so its buttons are always reachable."""
-    dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle(title)
-    dialog.setSizeGripEnabled(True)
-    dialog.resize(560, 420)
-    layout = QtWidgets.QVBoxLayout(dialog)
-    report = QtWidgets.QPlainTextEdit(text)
-    report.setReadOnly(True)
-    layout.addWidget(report)
-    buttons = QtWidgets.QDialogButtonBox()
-    buttons.addButton(accept_text, QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
-    buttons.addButton(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
-    return dialog
-
-
-def confirm_report(parent: QtWidgets.QWidget, title: str, text: str, accept_text: str) -> bool:
-    """Asks with the report in view. True to go ahead."""
-    return build_report_dialog(parent, title, text, accept_text).exec() == QtWidgets.QDialog.DialogCode.Accepted
 
 
 KINDS = ("point", "chain", "limb", "aim", "marker")
@@ -156,6 +140,8 @@ class AddGuideDialog(QtWidgets.QDialog):
                 "parent": None if not parent or parent == NO_PARENT else parent}
 
 
+
+
 class GuidesPanel(QtWidgets.QScrollArea):
     """The tab. status is called with a line for the editor's status label."""
 
@@ -175,6 +161,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         content = QtWidgets.QWidget()
         content.setObjectName("transparentScrollContents")
         layout = QtWidgets.QVBoxLayout(content)
+        layout.addLayout(self._build_top_row())
         self.summary = QtWidgets.QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -184,8 +171,8 @@ class GuidesPanel(QtWidgets.QScrollArea):
         lower = QtWidgets.QWidget()
         lower_layout = QtWidgets.QVBoxLayout(lower)
         lower_layout.setContentsMargins(0, 0, 0, 0)
-        lower_layout.addWidget(self._build_make_box())
-        lower_layout.addWidget(self._build_presets_box())
+        lower_layout.addWidget(self._build_properties_section())
+        lower_layout.addWidget(self._build_presets_section())
         self.splitter.addWidget(lower)
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 0)
@@ -196,48 +183,58 @@ class GuidesPanel(QtWidgets.QScrollArea):
 
     # ---- building --------------------------------------------------------------------------
 
-    def _button(self, text: str, tip: str, command: Callable[[], object]) -> QtWidgets.QPushButton:
-        button = QtWidgets.QPushButton(text)
-        button.setToolTip(tip)
-        button.clicked.connect(lambda checked=False: self._run(command))
-        return button
+    def _entry(self, menu: QtWidgets.QMenu, text: str, tip: str, command: Callable[[], object],
+               checkable: bool = False) -> QtGui.QAction:
+        """A menu entry that runs command through the editor's run() (an error goes to the log and the status line)."""
+        return bmaya.maya_ui.helpmenu.add_action(menu, text, lambda: self._run(command), tip, checkable)
 
-    def _build_guides_box(self) -> QtWidgets.QGroupBox:
-        box = QtWidgets.QGroupBox("Guides")
-        layout = QtWidgets.QVBoxLayout(box)
-        self.tree = QtWidgets.QTreeWidget()
-        self.tree.setColumnCount(len(TREE_COLUMNS))
-        self.tree.setHeaderLabels(TREE_COLUMNS)
-        self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setMinimumHeight(160)
-        self.tree.itemSelectionChanged.connect(self._on_rows_picked)
-        layout.addWidget(self.tree)
-        row = FlowBox()
-        self.add_button =self._button("Add Guide...", "Make a new guide: pick its type, side and joint count",
-                                       self._add_guide)
-        self.duplicate_button = self._button("Duplicate", "Duplicate each selected guide, with its children",
-                                             self.model.duplicate_selected)
-        self.rename_button = self._button("Rename...", "Rename the selected guide and its nodes. The guides under it stay under it",
-                                          self._rename_guide)
-        self.delete_button = self._button("Delete", "Delete each selected guide whole, with its Right guide and the guides under "
-                                          "it. Maya's undo brings it back", self.model.delete_selected)
-        self.mirror_on_button = self._button("Mirror On", "Make the Right side of each selected Left guide follow it live",
-                                             lambda: self.model.set_mirror(True))
-        self.mirror_off_button = self._button("Mirror Off", "Keep the Right side of each selected guide as it is, as its own guides",
-                                              lambda: self.model.set_mirror(False))
-        self.fit_button = self._button("Fit Lengths", "Set a selected curve chain's segment lengths to what its curve gives",
-                                       self.model.fit_lengths)
-        self.from_skeleton_button = self._button(
-            "Create from Skeleton", "Make guides that rebuild the skeleton in the scene, and its markers. The rig's template says which "
-            "joints are a limb or an aim. The skeleton is not changed.", self._make_guides_from_skeleton)
-        self.tree.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self._show_tree_menu)
-        for button in (self.add_button, self.duplicate_button, self.rename_button, self.delete_button, self.mirror_on_button,
-                       self.mirror_off_button, self.fit_button, self.from_skeleton_button):
-            row.addWidget(button)
-        layout.addWidget(row)
-        size_row = QtWidgets.QHBoxLayout()
-        size_row.addWidget(QtWidgets.QLabel("Display size"))
+    def _build_top_row(self) -> QtWidgets.QHBoxLayout:
+        """The menus (Tools, Make, Presets) and the display size, which is how the guides look."""
+        row = QtWidgets.QHBoxLayout()
+        self.menu_bar = QtWidgets.QMenuBar()
+        self.menu_bar.setNativeMenuBar(False)
+        self.menu_bar.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum, QtWidgets.QSizePolicy.Policy.Fixed)
+        self.tools_menu = bmaya.maya_ui.helpmenu.add_menu(self.menu_bar, "Tools")
+        self.make_menu = bmaya.maya_ui.helpmenu.add_menu(self.menu_bar, "Make")
+        self.presets_menu = bmaya.maya_ui.helpmenu.add_menu(self.menu_bar, "Presets")
+        for menu in (self.tools_menu, self.make_menu, self.presets_menu):
+            menu.setToolTipsVisible(True)
+        self.add_action = self._entry(self.tools_menu, "Add Guide...", "Make a new guide: pick its type, side and joint count",
+                                      self._add_guide)
+        self.duplicate_action = self._entry(self.tools_menu, "Duplicate", "Duplicate each selected guide, with its children",
+                                            self.model.duplicate_selected)
+        self.rename_action = self._entry(self.tools_menu, "Rename...", "Rename the selected guide and its nodes. The guides under it "
+                                         "stay under it", self._rename_guide)
+        self.delete_action = self._entry(self.tools_menu, "Delete", "Delete each selected guide whole, with its Right guide and the "
+                                         "guides under it. Maya's undo brings it back", self.model.delete_selected)
+        self.tools_menu.addSeparator()
+        self.mirror_on_action = self._entry(self.tools_menu, "Mirror On", "Make the Right side of each selected Left guide follow it "
+                                            "live", lambda: self.model.set_mirror(True))
+        self.mirror_off_action = self._entry(self.tools_menu, "Mirror Off", "Keep the Right side of each selected guide as it is, as "
+                                             "its own guides", lambda: self.model.set_mirror(False))
+        self.fit_action = self._entry(self.tools_menu, "Fit Lengths", "Set a selected curve chain's segment lengths to what its curve "
+                                      "gives", self.model.fit_lengths)
+        self.tools_menu.addSeparator()
+        self.from_skeleton_action = self._entry(
+            self.tools_menu, "Create Guides from Skeleton", "Make guides that rebuild the skeleton in the scene, and its markers. The "
+            "rig's template says which joints are a limb or an aim. The skeleton is not changed.", self._make_guides_from_skeleton)
+        self.make_skeleton_action = self._entry(self.make_menu, "Make Skeleton...", "Shows what the guides would create, move and "
+                                                "change, then asks before making it", self._make_skeleton)
+        self.make_markers_action = self._entry(self.make_menu, "Make Markers", "Make the markers the marker guides describe, on the "
+                                               "skeleton", self.model.make_markers)
+        self.make_menu.addSeparator()
+        self.remove_unguided_action = bmaya.maya_ui.helpmenu.add_action(
+            self.make_menu, "Remove joints no guide makes", None, "Off by default: a joint made by hand is left alone.", checkable=True)
+        self.create_preset_action = self._entry(self.presets_menu, "Create from Selection...", "Save the selected guides as a user "
+                                                "preset in the project's presets folder. It writes one file and nothing else.",
+                                                self._create_preset)
+        self.load_preset_action = self._entry(self.presets_menu, "Load...", "Create the picked preset's guides, under a guide pin when "
+                                              "you name one", self._load_preset)
+        self.rename_preset_action = self._entry(self.presets_menu, "Rename...", "Rename the picked user preset", self._rename_preset)
+        self.delete_preset_action = self._entry(self.presets_menu, "Delete", "Delete the picked user preset", self._delete_preset)
+        row.addWidget(self.menu_bar)
+        row.addStretch(1)
+        row.addWidget(QtWidgets.QLabel("Display size"))
         self.size_spin = QtWidgets.QDoubleSpinBox()
         self.size_spin.setRange(0.01, 1000.0)
         self.size_spin.setDecimals(2)
@@ -249,47 +246,46 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.size_spin.setKeyboardTracking(False)
         self.size_spin.valueChanged.connect(self._on_size_edited)
         self.size_spin.editingFinished.connect(self._on_size_edited)
-        size_row.addWidget(self.size_spin)
-        size_row.addStretch(1)
-        layout.addLayout(size_row)
+        row.addWidget(self.size_spin)
+        return row
+
+    def _build_guides_box(self) -> QtWidgets.QGroupBox:
+        box = QtWidgets.QGroupBox("Guides")
+        layout = QtWidgets.QVBoxLayout(box)
+        self.tree = QtWidgets.QTreeWidget()
+        self.tree.setColumnCount(len(TREE_COLUMNS))
+        self.tree.setHeaderLabels(TREE_COLUMNS)
+        self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.setMinimumHeight(160)
+        self.tree.itemSelectionChanged.connect(self._on_rows_picked)
+        self.tree.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._show_tree_menu)
+        layout.addWidget(self.tree)
         return box
 
-    def _build_make_box(self) -> QtWidgets.QGroupBox:
-        box = QtWidgets.QGroupBox("Make")
-        layout = QtWidgets.QVBoxLayout(box)
-        self.remove_unguided_check = QtWidgets.QCheckBox("Remove joints no guide makes")
-        self.remove_unguided_check.setChecked(False)
-        self.remove_unguided_check.setToolTip("Off by default: a joint made by hand is left alone.")
-        layout.addWidget(self.remove_unguided_check)
-        row = FlowBox()
-        self.make_skeleton_button = self._button("Make Skeleton...", "Shows what the guides would create, move and change, then "
-                                                 "asks before making it", self._make_skeleton)
-        self.make_markers_button = self._button("Make Markers", "Make the markers the marker guides describe, on the skeleton",
-                                                self.model.make_markers)
-        row.addWidget(self.make_skeleton_button)
-        row.addWidget(self.make_markers_button)
-        layout.addWidget(row)
-        return box
+    def _build_properties_section(self) -> CollapsibleSection:
+        """The settings of the selected guides: one form, each field its value over the selection or Mixed."""
+        self.properties_section = CollapsibleSection("Properties")
+        layout = self.properties_section.content_layout
+        self.properties_hint = QtWidgets.QLabel("Select a guide in the list or in the viewport to edit it.")
+        self.properties_hint.setProperty("muted", True)
+        self.properties_note = QtWidgets.QLabel()
+        self.properties_note.setProperty("muted", True)
+        self.properties_note.setWordWrap(True)
+        self.properties_form = MixedFieldForm(bmaya.core.asset.guidefields.FIELDS)
+        self.properties_form.field_edited.connect(self._on_field_edited)
+        for widget in (self.properties_hint, self.properties_note, self.properties_form):
+            layout.addWidget(widget)
+        return self.properties_section
 
-    def _build_presets_box(self) -> QtWidgets.QGroupBox:
-        box = QtWidgets.QGroupBox("Presets")
-        layout = QtWidgets.QVBoxLayout(box)
+    def _build_presets_section(self) -> CollapsibleSection:
+        """The preset list, folded until needed. Its actions are in the Presets menu."""
+        self.presets_section = CollapsibleSection("Presets", expanded=False)
         self.presets_list = QtWidgets.QListWidget()
         self.presets_list.setMinimumHeight(100)
-        self.presets_list.itemSelectionChanged.connect(self._sync_preset_buttons)
-        layout.addWidget(self.presets_list)
-        row = FlowBox()
-        self.create_preset_button = self._button("Create from Selection...", "Save the selected guides as a user preset in the "
-                                                 "project's presets folder. It writes one file and nothing else.",
-                                                 self._create_preset)
-        self.load_preset_button = self._button("Load...", "Create the preset's guides, under a guide pin when you name one",
-                                               self._load_preset)
-        self.rename_preset_button = self._button("Rename...", "Rename a user preset", self._rename_preset)
-        self.delete_preset_button = self._button("Delete", "Delete a user preset", self._delete_preset)
-        for button in (self.create_preset_button, self.load_preset_button, self.rename_preset_button, self.delete_preset_button):
-            row.addWidget(button)
-        layout.addWidget(row)
-        return box
+        self.presets_list.itemSelectionChanged.connect(self._sync_preset_actions)
+        self.presets_section.content_layout.addWidget(self.presets_list)
+        return self.presets_section
 
     # ---- reading the model -----------------------------------------------------------------
 
@@ -303,14 +299,30 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self._fill_presets()
         has_guides = bool(model.guides)
         has_selection = bool(model.selected)
-        for button in (self.duplicate_button, self.delete_button, self.mirror_on_button, self.mirror_off_button, self.fit_button):
-            button.setEnabled(has_selection)
-        self.rename_button.setEnabled(len(model.selected) == 1)
-        self.from_skeleton_button.setEnabled(model.has_skeleton())
-        self.make_skeleton_button.setEnabled(has_guides)
-        self.make_markers_button.setEnabled(has_guides)
-        self.create_preset_button.setEnabled(has_selection and model.project_root() is not None)
-        self._sync_preset_buttons()
+        for action in (self.duplicate_action, self.delete_action, self.mirror_on_action, self.mirror_off_action, self.fit_action):
+            action.setEnabled(has_selection)
+        self.rename_action.setEnabled(len(model.selected) == 1)
+        self.from_skeleton_action.setEnabled(model.has_skeleton())
+        self.make_skeleton_action.setEnabled(has_guides)
+        self.make_markers_action.setEnabled(has_guides)
+        self.create_preset_action.setEnabled(has_selection and model.project_root() is not None)
+        self._sync_preset_actions()
+        self._show_properties()
+
+    def _show_properties(self) -> None:
+        """Fills the properties form from the selected guides. It sets, never edits: no command is called."""
+        guides = self.model.selected_guides()
+        views = bmaya.core.asset.guidefields.field_views(guides)
+        form = self.properties_form
+        form.set_states({name: view.state for name, view in views.items()})
+        for name, view in views.items():
+            form.set_field_visible(name, view.visible)
+            form.set_field_enabled(name, view.editable)
+        note = bmaya.core.asset.guidefields.selection_note(guides)
+        self.properties_hint.setVisible(not guides)
+        self.properties_note.setText(note)
+        self.properties_note.setVisible(bool(note))
+        form.setVisible(bool(guides))
 
     def _fill_tree(self) -> None:
         """One row per guide, under its parent guide. A guide whose parent is not in the scene is a top row."""
@@ -352,16 +364,39 @@ class GuidesPanel(QtWidgets.QScrollArea):
         items = self.presets_list.selectedItems()
         return items[0].data(QtCore.Qt.ItemDataRole.UserRole) if items else None
 
-    def _sync_preset_buttons(self) -> None:
+    def _sync_preset_actions(self) -> None:
         preset = self._picked_preset()
         is_user = preset is not None and preset.source == bmaya.core.asset.guidepresets.USER
-        self.load_preset_button.setEnabled(preset is not None)
-        self.rename_preset_button.setEnabled(is_user)
-        self.delete_preset_button.setEnabled(is_user)
-        self.rename_preset_button.setToolTip("Rename a user preset" if is_user else "A shipped preset is read-only")
-        self.delete_preset_button.setToolTip("Delete a user preset" if is_user else "A shipped preset is read-only")
+        self.load_preset_action.setEnabled(preset is not None)
+        self.rename_preset_action.setEnabled(is_user)
+        self.delete_preset_action.setEnabled(is_user)
+        self.rename_preset_action.setToolTip("Rename the picked user preset" if is_user else "Pick a user preset in the list: a shipped "
+                                             "preset is read-only")
+        self.delete_preset_action.setToolTip("Delete the picked user preset" if is_user else "Pick a user preset in the list: a shipped "
+                                             "preset is read-only")
 
     # ---- commands --------------------------------------------------------------------------
+
+    def _on_field_edited(self, name: str, value: object) -> None:
+        self._run(lambda: self._edit_field(name, value))
+        self._show_properties()   # shows what the scene holds: the edit may have been refused, cancelled or changed nothing
+
+    def _edit_field(self, name: str, value: object) -> None:
+        """One edit of a property: its commands, one per selected guide it applies to. A change of placement shows its report first
+        (the joints move by the fit's error) and goes ahead on Apply."""
+        calls = self.model.plan_edit(name, value)
+        if not calls:
+            return
+        if name in bmaya.core.asset.guidefields.PREVIEWED_FIELDS:
+            previews = self.model.preview_placement(calls)
+            text = bmaya.core.asset.guidefields.describe_placement(previews)
+            if not confirm_report(self, "Change Placement", text, "Apply"):
+                return
+            calls = bmaya.core.asset.guidefields.applicable(calls, previews)
+            if not calls:
+                return
+        self.model.apply_calls(calls)
+        self._status(f"Changed {len(calls)} guide(s)")
 
     def _on_size_edited(self, *_value: float) -> None:
         size = self.size_spin.value()
@@ -392,24 +427,24 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self._status(f"Made guides from the skeleton: {len(pins)} top guide(s)")
 
     def _show_tree_menu(self, position: QtCore.QPoint) -> None:
-        """The right-click menu of the guides list. It works on an empty list too, which is where Create from Skeleton is
-        wanted most."""
+        self._build_tree_menu().exec(self.tree.viewport().mapToGlobal(position))
+
+    def _build_tree_menu(self) -> QtWidgets.QMenu:
+        """The right-click menu of the guides list: the Tools entries it is most wanted for. It works on an empty list too, which
+        is where Create from Skeleton is wanted most."""
         menu = QtWidgets.QMenu(self.tree)
         menu.setToolTipsVisible(True)
-        entries = [(self.from_skeleton_button, self._make_guides_from_skeleton, "Create Guides from Skeleton"),
-                   (self.add_button, self._add_guide, "Add Guide..."),
-                   (self.duplicate_button, lambda: self.model.duplicate_selected(), "Duplicate"),
-                   (self.rename_button, self._rename_guide, "Rename..."),
-                   (self.delete_button, lambda: self.model.delete_selected(), "Delete")]
-        for button, command, text in entries:
-            action = menu.addAction(text)
-            action.setEnabled(button.isEnabled())
-            action.setToolTip(button.toolTip())
-            action.triggered.connect(lambda checked=False, command=command: self._run(command))
-        menu.exec(self.tree.viewport().mapToGlobal(position))
+        for source, text, command in ((self.from_skeleton_action, "Create Guides from Skeleton", self._make_guides_from_skeleton),
+                                      (self.add_action, "Add Guide...", self._add_guide),
+                                      (self.duplicate_action, "Duplicate", self.model.duplicate_selected),
+                                      (self.rename_action, "Rename...", self._rename_guide),
+                                      (self.delete_action, "Delete", self.model.delete_selected)):
+            action = self._entry(menu, text, source.toolTip(), command)
+            action.setEnabled(source.isEnabled())
+        return menu
 
     def _make_skeleton(self) -> None:
-        remove = self.remove_unguided_check.isChecked()
+        remove = self.remove_unguided_action.isChecked()
         report = self.model.preview_skeleton(remove)
         if confirm_report(self, "Make Skeleton", describe_report(report), "Make Skeleton"):
             joints = self.model.make_skeleton(remove)
