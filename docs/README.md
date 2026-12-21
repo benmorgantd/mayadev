@@ -26,6 +26,7 @@ Each topic has one owning page. Other pages link to it instead of repeating it. 
 | [`clips.md`](clips.md) | The `exports` and `sources` bundles: FBX clips, the ControlAnim beside them, the bone map, the `animproperties` file format, the skeleton export |
 | [`tools.md`](tools.md) | The tool registry and menu layout files, the two menus, every RigModules menu tool, the active rig, the two editors |
 | [`rigmodules.md`](rigmodules.md) | Everything mayadev takes from RigModules: each command and `rigmodules` function, who calls it, and the rules for crossing the boundary |
+| [`guide-outliner-layout.md`](guide-outliner-layout.md) | Proposal (not built): separating the guides from the pins and helper nodes in the Maya outliner, with the `inheritsTransform` trade-off |
 | [`rig-template-editor.md`](rig-template-editor.md) | The Rig Template Editor: the graph and sidebar, the keys and menus, how it reads RigModules' schema, what it saves and where, its tests |
 | [`usage.md`](usage.md) | Local usage tracking: what is recorded, the action ids, adding or renaming one, the report, the log warnings kept, and the Data Metrics Viewer |
 | [`framework.md`](framework.md) | The general tooling: logger, progress manager, `Event`, events registry, batch framework, the Qt layer (base classes, the Qt prompter, forms), the doc generator |
