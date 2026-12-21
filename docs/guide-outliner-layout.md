@@ -93,12 +93,14 @@ Use it only on nodes that are read-only views (B's proxies). Never on a pin or a
 
 **Mapping the selection to guides.** A: unchanged (every node, handle, pin or helper, carries the guide's name). B: the same, plus a proxy name maps to its guide. C: the same by name, since helper nodes keep the guide's name as a prefix. A selected follower, or a node of one, maps to its Left guide in every option (today it maps to nothing, which is a gap this page asks to close: the tools would then act on the Left guide, as `renameRigGuide` already asks of the user). A selection that is only a hanging helper such as a `_socket` is the guide's too.
 
+**Decided (author):** deleting a guide deletes the guides hanging from it, with their pins, followers and markers. There is no re-parenting. This is what `deleteRigGuide` does today, so no command changes, and the Delete tool's tool tip says so.
+
 **What each tool must leave, in each option** (the target is "no orphan helper node, one undo step"):
 
 | Tool | Must do | A (hide) | B (proxies) | C (matrix parenting) |
 |---|---|---|---|---|
 | Delete | Remove the guide's pins, roll and plane nodes, sockets, draw transform and shape, solver, its follower (all its nodes), and every node of the guides hanging from it, or hand those guides to a new parent | Today's `deleteRigGuide` already does this by the DAG: deleting the handle deletes the pins, sockets and draw under it. No change | Also delete the proxy, and proxies of the deleted children and follower. A proxy left with no handle is an orphan, so the command removes it, and a delete callback is not relied on | The handle no longer owns its pins and sockets by the DAG, so the command must delete them by name or by message connection, and the child guides by the connection (`offsetParentMatrix` sources), not by `childrenOf(socket)` |
-| Hanging guides on delete | A marker or child guide under a deleted joint | Today: deleted with it (the command's documented behaviour). Re-parenting them to the set root or to the deleted guide's own parent is a choice for the author, and one option on the command (`deleteRigGuide(reparent=True)` hangs them at the world place they had), not a tab rule | Same, and the proxy goes with the handle or is re-parented with it | Same, with the matrix source switched to the new parent's socket and the local matrix recomputed to keep the world place |
+| Hanging guides on delete | Decided: they are deleted with it (rule above) | Their proxies go too | Found by the matrix connection, deleted the same way |
 | Duplicate | Copy the guide and every guide under it, its follower, with the lowest free index, selected afterwards | Unchanged | Also make the proxies, in the same place in the proxy tree | Copy the helper group, and re-point the copied children's matrix sources at the copied sockets, not the originals (a likely bug if done by name) |
 | Rename | Rename every node of the guide and its follower, the guides under it staying under it | Unchanged (the name is the prefix of every node) | Also rename the proxy, and the tools' name mapping must not see a half-renamed set | Unchanged by name, but anything that finds nodes by message connection must still resolve after the rename |
 | Create from Skeleton | Make guides, then their helpers, in the layout | Unchanged | Make proxies too | Make the new layout |
@@ -119,5 +121,4 @@ Use it only on nodes that are read-only views (B's proxies). Never on a pin or a
 
 1. Is the guide row a pin acceptable, or must it be a node of its own (B or C)? A is the only option that leaves the handle as the guide.
 2. Should a follower (`wing_00_R_GDE`) show a row, as a node the user can select? Today it picks no guide in mayadev.
-3. On Delete, should the guides hanging from the deleted guide be deleted (today), or re-parented to the deleted guide's parent at their world place? An option on `deleteRigGuide` is cheap either way.
-4. Is it fine to keep rehanging a guide with Maya's own `parent` in the outliner (A, and B with a callback), or is a command wanted?
+3. Is it fine to keep rehanging a guide with Maya's own `parent` in the outliner (A, and B with a callback), or is a command wanted?

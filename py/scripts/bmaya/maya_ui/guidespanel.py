@@ -205,8 +205,8 @@ class GuidesPanel(QtWidgets.QScrollArea):
                                             self.model.duplicate_selected)
         self.rename_action = self._entry(self.tools_menu, "Rename...", "Rename the selected guide and its nodes. The guides under it "
                                          "stay under it", self._rename_guide)
-        self.delete_action = self._entry(self.tools_menu, "Delete", "Delete each selected guide whole, with its Right guide and the "
-                                         "guides under it. Maya's undo brings it back", self.model.delete_selected)
+        self.delete_action = self._entry(self.tools_menu, "Delete", "Delete each selected guide whole, with its Right guide and every "
+                                         "guide hanging from it (they are deleted too, not re-parented). Maya's undo brings it back", self.model.delete_selected)
         self.tools_menu.addSeparator()
         self.mirror_on_action = self._entry(self.tools_menu, "Mirror On", "Make the Right side of each selected Left guide follow it "
                                             "live", lambda: self.model.set_mirror(True))
