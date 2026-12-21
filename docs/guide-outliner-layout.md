@@ -40,8 +40,8 @@ Moving the pins into another group changes what they are relative to. A node's w
 
 Set `hiddenInOutliner` (a standard dag attribute) on sockets, the plane, the draw transform, and the non-handle pins and roll pins, when they are made. The DAG, the computation, the file, `getRigGuides` and every command stay as they are. The outliner shows `guides_00_M_GDE`, then each guide's handle, nested.
 
-- **Unverified, and decides everything:** whether Maya shows a child of a hidden node in the outliner, and where. A child guide's handle hangs under a *socket*, so if hiding the socket hides its subtree, the guide hierarchy vanishes with it, and this option is dead. I tried to check it in a GUI Maya and could not: the outliner is a custom widget (`TpanelDagOutliner`), it has no item model to read, and its screenshot was empty in a scripted session. It needs a person to look at one scene, a ten minute spike (below).
-- Cost if it works: tiny (one attribute at creation, one pass on load, one for guides already in a scene). Breaks nothing.
+- **Spike result (2026-12-21, GUI Maya, a floating outliner panel grabbed from the screen): it fails.** With `root > guideA > socketA > guideB > socketB > guideC` and `hiddenInOutliner` on both sockets, the outliner shows `root > guideA` and nothing below: hiding a node hides its whole subtree, so `guideB` and `guideC` vanish. Hiding a leaf node (a pin with no children) works. A guide hangs under a socket, so A cannot show the guide hierarchy. Option A is dead; it could still hide the leaf pins and the draw transform, which is not what the wish asks for.
+- Cost if it had worked: tiny (one attribute at creation, one pass on load, one for guides already in a scene). Breaks nothing.
 - Limit: the handle is a pin, so the "guide" row is still a pin (a sphere), and the viewport still shows every pin. Fine: that is what the user moves.
 
 ### B. A proxy guide hierarchy, the computing hierarchy left alone
@@ -112,9 +112,9 @@ Use it only on nodes that are read-only views (B's proxies). Never on a pin or a
 
 ## Recommended path
 
-1. **Spike A, by hand, now (10 minutes, no code in RigModules):** in a GUI Maya make a hierarchy `root > guideA > socketA > guideB > socketB > guideC`, set `hiddenInOutliner` on both sockets, and look at the outliner. If `guideB` and `guideC` still show, nested under `guideA` and `guideB` (or flat), the problem is solved with attributes alone. Also check that Show > Shapes, the outliner's filter and Maya's selection highlight do not undo it, and that a pin picked in the viewport reveals its handle with Show Selected.
-2. **If the spike passes: build A** (an attribute on helper nodes at creation, in `GuideScene.cpp`, plus the same on load). It needs no sign-off beyond this page, no format change, no migration. The Guides tab can keep its tree or hide it later; its properties panel already follows the viewport and outliner selection.
-3. **If the spike fails: build B**, and tell the author what it adds (the sync points above) before starting. Do not build C unless the author wants hand `parent` removed as the way to rehang a guide.
+1. **Spike A: done, failed** (see option A). A needs no further work.
+2. **Build B**, which needs the author's go-ahead first: it adds a proxy transform per guide and the sync points listed under B (create with a parent, hand reparent, delete, rename, duplicate, mirror), all in RigModules `GuideScene.cpp` and its commands. Do not build C unless the author wants hand `parent` removed as the way to rehang a guide.
+3. **Alternative to B, no scene change:** a dedicated outliner view in mayadev is what the Guides tab tree already is. If B's sync cost is not wanted, keep the tree as the guide-shaped view and only hide the leaf helpers (pins other than the handle, roll pins, draw) with `hiddenInOutliner`, which the spike shows works.
 4. **Either way, mayadev:** the Guides tab keeps its tree as one way to select, and its Tools menu (already built, acting on the scene selection) is how the tools run. The multi-guide Tools loops are already one undo chunk. No other mayadev change is needed first.
 
 ## Questions for the author
