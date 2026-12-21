@@ -4,7 +4,7 @@
 
 ## The wish
 
-Select a guide in the Maya outliner or the viewport, and have one outliner row per guide, nested by which guide hangs from which. The pins and the helper nodes the system needs (sockets, plane, roll pins, drawing) live somewhere else, so they do not bury the guides. With that, the Guides tab's tree is redundant: the outliner is the tree, and the properties panel follows what is selected.
+Select a guide in the Maya outliner or the viewport, and have one outliner row per guide, nested by which guide hangs from which. The pins and the helper nodes the system needs (sockets, plane, roll pins, drawing) live somewhere else, so they do not bury the guides. The properties panel follows what is selected. **Amended by the author:** the tree may not become fully redundant, so it stays as one way to select. The tools that were on its right-click menu (Add Guide, Duplicate, Rename, Delete, Create Guides from Skeleton, Mirror, Fit Lengths) are in the Guides tab's **Tools** menu and act on the guides selected in the scene, wherever they were picked. They must keep working, and clean up after themselves, when guides and pins live in separate hierarchies.
 
 ## What the scene is today (read from a live scene, `wing` as a Left chain of 6 with `mirror`)
 
@@ -87,15 +87,37 @@ Use it only on nodes that are read-only views (B's proxies). Never on a pin or a
 | Scenes already open | one pass sets the attribute | one pass makes the proxies | a scene migration, plus a version bump |
 | `createRigGuidesFromSkeleton` | no change | makes proxies | makes the new layout |
 
+## Selection mapping and the tools' cleanup, under each option
+
+**The rule the tools follow today.** A tool acts on `GuidesModel.selected`, the guides the scene selection touches (a node belongs to the guide whose name it equals or starts with, then `_`). It reads the scene again before it acts, so a tree row, an outliner pick and a viewport pick are the same thing. Each tool is one RigModules command per guide, in one undo step: `duplicateRigGuide`, `renameRigGuide` (one guide), `deleteRigGuide`, `setRigGuideMirror`, `fitRigGuideLengths`, `createRigGuidesFromSkeleton`. The tools hold no cleanup rule: the commands do, and the split must keep it there.
+
+**Mapping the selection to guides.** A: unchanged (every node, handle, pin or helper, carries the guide's name). B: the same, plus a proxy name maps to its guide. C: the same by name, since helper nodes keep the guide's name as a prefix. A selected follower, or a node of one, maps to its Left guide in every option (today it maps to nothing, which is a gap this page asks to close: the tools would then act on the Left guide, as `renameRigGuide` already asks of the user). A selection that is only a hanging helper such as a `_socket` is the guide's too.
+
+**What each tool must leave, in each option** (the target is "no orphan helper node, one undo step"):
+
+| Tool | Must do | A (hide) | B (proxies) | C (matrix parenting) |
+|---|---|---|---|---|
+| Delete | Remove the guide's pins, roll and plane nodes, sockets, draw transform and shape, solver, its follower (all its nodes), and every node of the guides hanging from it, or hand those guides to a new parent | Today's `deleteRigGuide` already does this by the DAG: deleting the handle deletes the pins, sockets and draw under it. No change | Also delete the proxy, and proxies of the deleted children and follower. A proxy left with no handle is an orphan, so the command removes it, and a delete callback is not relied on | The handle no longer owns its pins and sockets by the DAG, so the command must delete them by name or by message connection, and the child guides by the connection (`offsetParentMatrix` sources), not by `childrenOf(socket)` |
+| Hanging guides on delete | A marker or child guide under a deleted joint | Today: deleted with it (the command's documented behaviour). Re-parenting them to the set root or to the deleted guide's own parent is a choice for the author, and one option on the command (`deleteRigGuide(reparent=True)` hangs them at the world place they had), not a tab rule | Same, and the proxy goes with the handle or is re-parented with it | Same, with the matrix source switched to the new parent's socket and the local matrix recomputed to keep the world place |
+| Duplicate | Copy the guide and every guide under it, its follower, with the lowest free index, selected afterwards | Unchanged | Also make the proxies, in the same place in the proxy tree | Copy the helper group, and re-point the copied children's matrix sources at the copied sockets, not the originals (a likely bug if done by name) |
+| Rename | Rename every node of the guide and its follower, the guides under it staying under it | Unchanged (the name is the prefix of every node) | Also rename the proxy, and the tools' name mapping must not see a half-renamed set | Unchanged by name, but anything that finds nodes by message connection must still resolve after the rename |
+| Create from Skeleton | Make guides, then their helpers, in the layout | Unchanged | Make proxies too | Make the new layout |
+| Mirror On or Off | Make or bake the follower with its sockets, draw and wiring | Unchanged | The follower has no proxy today (it is not a guide row); baking it into its own guide must then make one | Follower anchors in the helper group |
+
+**Undo.** Each command is one undo step (a single `MDagModifier` plus attribute edits). A tool over several guides is a loop of them: the panel's `apply_calls` wraps its loop in one chunk, and the model's Delete, Duplicate, Mirror and Fit Lengths loops are wrapped the same way (`undo_chunk`). B and C add nodes to every one of these commands, so each must stay inside its own one modifier, or a half-deleted scene is left on a failure.
+
+**What the split changes the most.** A follower, a proxy and a child guide are three things that can be left behind by a delete that follows the wrong relationship. Under A there is nothing new to leave. Under B the proxies are the new orphan risk. Under C the DAG no longer owns what a delete must remove. That is the strongest argument for A, then B, and against C.
+
 ## Recommended path
 
 1. **Spike A, by hand, now (10 minutes, no code in RigModules):** in a GUI Maya make a hierarchy `root > guideA > socketA > guideB > socketB > guideC`, set `hiddenInOutliner` on both sockets, and look at the outliner. If `guideB` and `guideC` still show, nested under `guideA` and `guideB` (or flat), the problem is solved with attributes alone. Also check that Show > Shapes, the outliner's filter and Maya's selection highlight do not undo it, and that a pin picked in the viewport reveals its handle with Show Selected.
 2. **If the spike passes: build A** (an attribute on helper nodes at creation, in `GuideScene.cpp`, plus the same on load). It needs no sign-off beyond this page, no format change, no migration. The Guides tab can keep its tree or hide it later; its properties panel already follows the viewport and outliner selection.
 3. **If the spike fails: build B**, and tell the author what it adds (the sync points above) before starting. Do not build C unless the author wants hand `parent` removed as the way to rehang a guide.
-4. **Either way, mayadev:** the Guides tab keeps its tree for now. When the outliner view is what the author works in, the tree becomes an optional section (it is the same `CollapsibleSection` the Presets list uses). No mayadev change is needed first.
+4. **Either way, mayadev:** the Guides tab keeps its tree as one way to select, and its Tools menu (already built, acting on the scene selection) is how the tools run. The multi-guide Tools loops are already one undo chunk. No other mayadev change is needed first.
 
 ## Questions for the author
 
 1. Is the guide row a pin acceptable, or must it be a node of its own (B or C)? A is the only option that leaves the handle as the guide.
 2. Should a follower (`wing_00_R_GDE`) show a row, as a node the user can select? Today it picks no guide in mayadev.
-3. Is it fine to keep rehanging a guide with Maya's own `parent` in the outliner (A, and B with a callback), or is a command wanted?
+3. On Delete, should the guides hanging from the deleted guide be deleted (today), or re-parented to the deleted guide's parent at their world place? An option on `deleteRigGuide` is cheap either way.
+4. Is it fine to keep rehanging a guide with Maya's own `parent` in the outliner (A, and B with a callback), or is a command wanted?

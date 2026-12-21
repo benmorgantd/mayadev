@@ -11,6 +11,7 @@ presets/rigging/guides folder. Making one from the selected guides writes a file
 
 from __future__ import annotations
 
+import contextlib
 import json
 
 import maya.cmds as cmds
@@ -22,6 +23,16 @@ import bmaya.core.observable
 import bmaya.maya.assettools
 
 Preset = bmaya.core.asset.guidepresets.Preset
+
+
+@contextlib.contextmanager
+def undo_chunk(name: str):
+    """One undo step for everything inside, so a tool over several guides is undone at once."""
+    cmds.undoInfo(openChunk=True, chunkName=name)
+    try:
+        yield
+    finally:
+        cmds.undoInfo(closeChunk=True)
 
 
 class GuidesModel:
@@ -130,10 +141,11 @@ class GuidesModel:
         if not self.selected:
             raise RuntimeError("Select the guides to delete.")
         deleted: list[str] = []
-        for guide in self.selected:
-            # A guide under an earlier one went with it.
-            if guide not in deleted:
-                deleted.extend(cmds.deleteRigGuide(guide))
+        with undo_chunk("Delete guides"):
+            for guide in self.selected:
+                # A guide under an earlier one went with it.
+                if guide not in deleted:
+                    deleted.extend(cmds.deleteRigGuide(guide))
         cmds.select(clear=True)
         self.refresh()
         return deleted
@@ -143,8 +155,9 @@ class GuidesModel:
         self.refresh()
         if not self.selected:
             raise RuntimeError("Select the guides to duplicate.")
-        names = [name for guide in self.selected for name in cmds.duplicateRigGuide(guide)]
-        cmds.select(names, replace=True)
+        with undo_chunk("Duplicate guides"):
+            names = [name for guide in self.selected for name in cmds.duplicateRigGuide(guide)]
+            cmds.select(names, replace=True)
         self.refresh()
         return names
 
@@ -153,8 +166,9 @@ class GuidesModel:
         self.refresh()
         if not self.selected:
             raise RuntimeError("Select the guides to change.")
-        for guide in self.selected:
-            cmds.setRigGuideMirror(guide, mirror=mirror)
+        with undo_chunk("Mirror guides"):
+            for guide in self.selected:
+                cmds.setRigGuideMirror(guide, mirror=mirror)
         self.refresh()
 
     def selected_guides(self) -> list[dict]:
@@ -202,8 +216,9 @@ class GuidesModel:
         self.refresh()
         if not self.selected:
             raise RuntimeError("Select the curve chains to fit.")
-        for guide in self.selected:
-            cmds.fitRigGuideLengths(guide)
+        with undo_chunk("Fit guide lengths"):
+            for guide in self.selected:
+                cmds.fitRigGuideLengths(guide)
         self.refresh()
 
     # ---- making ----------------------------------------------------------------------------

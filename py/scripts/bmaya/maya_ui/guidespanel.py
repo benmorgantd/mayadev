@@ -258,8 +258,6 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setMinimumHeight(160)
         self.tree.itemSelectionChanged.connect(self._on_rows_picked)
-        self.tree.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self._show_tree_menu)
         layout.addWidget(self.tree)
         return box
 
@@ -425,23 +423,6 @@ class GuidesPanel(QtWidgets.QScrollArea):
     def _make_guides_from_skeleton(self) -> None:
         pins = self.model.make_guides_from_skeleton()
         self._status(f"Made guides from the skeleton: {len(pins)} top guide(s)")
-
-    def _show_tree_menu(self, position: QtCore.QPoint) -> None:
-        self._build_tree_menu().exec(self.tree.viewport().mapToGlobal(position))
-
-    def _build_tree_menu(self) -> QtWidgets.QMenu:
-        """The right-click menu of the guides list: the Tools entries it is most wanted for. It works on an empty list too, which
-        is where Create from Skeleton is wanted most."""
-        menu = QtWidgets.QMenu(self.tree)
-        menu.setToolTipsVisible(True)
-        for source, text, command in ((self.from_skeleton_action, "Create Guides from Skeleton", self._make_guides_from_skeleton),
-                                      (self.add_action, "Add Guide...", self._add_guide),
-                                      (self.duplicate_action, "Duplicate", self.model.duplicate_selected),
-                                      (self.rename_action, "Rename...", self._rename_guide),
-                                      (self.delete_action, "Delete", self.model.delete_selected)):
-            action = self._entry(menu, text, source.toolTip(), command)
-            action.setEnabled(source.isEnabled())
-        return menu
 
     def _make_skeleton(self) -> None:
         remove = self.remove_unguided_action.isChecked()

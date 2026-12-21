@@ -60,6 +60,10 @@ class FakeCmds:
     def undoInfo(self, **flags):
         self.calls.append(("undoInfo", tuple(sorted(flags))))
 
+    def deleteRigGuide(self, guide):
+        self.calls.append(("deleteRigGuide", guide))
+        return [guide]
+
     def _command(self, name):
         def call(guide, **flags):
             if guide in self.refused:
@@ -129,6 +133,12 @@ class GuidesModelProperties(unittest.TestCase):
             model.apply_calls(model.plan_edit("jointCount", 1))
         self.assertEqual([call for call in fake.calls if call[0] == "undoInfo"], [("undoInfo", ("chunkName", "openChunk")),
                                                                                    ("undoInfo", ("closeChunk",))])
+
+    def test_deleting_several_guides_is_one_undo_chunk(self):
+        model, fake = self.model([chain("a_00_M_GDE"), chain("b_00_M_GDE")], ["a_00_M_GDE", "b_00_M_GDE"])
+        model.delete_selected()
+        self.assertEqual([call[0] for call in fake.calls if call[0] in ("undoInfo", "deleteRigGuide")],
+                         ["undoInfo", "deleteRigGuide", "deleteRigGuide", "undoInfo"])
 
 
 if __name__ == "__main__":

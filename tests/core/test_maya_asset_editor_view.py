@@ -1278,13 +1278,16 @@ class EditorView(unittest.TestCase):
         session.guides.changed.emit()
         self.assertFalse(tab.from_skeleton_action.isEnabled())
 
-    def test_the_context_menu_is_built_without_addaction_text_and_ends_in_the_tools_entries(self):
+    def test_the_tools_act_on_the_scene_selection_whoever_made_it_and_the_tree_has_no_menu_of_its_own(self):
+        from PySide6 import QtCore
         session = FakeSession(self.root)
         tab = self.window(session).guides_tab
-        menu = tab._build_tree_menu()
-        self.assertEqual(self._names(menu), ["Create Guides from Skeleton", "Add Guide...", "Duplicate", "Rename...", "Delete"])
-        menu.actions()[2].trigger()
-        self.assertEqual(session.guides.calls, [("duplicate",)])
+        self.assertEqual(tab.tree.contextMenuPolicy(), QtCore.Qt.ContextMenuPolicy.DefaultContextMenu)
+        session.guides.selected = ["spine_00_M_GDE"]   # picked in the viewport or the outliner: the tree is not involved
+        session.guides.changed.emit()
+        tab.duplicate_action.trigger()
+        tab.delete_action.trigger()
+        self.assertEqual(session.guides.calls, [("duplicate",), ("delete",)])
 
     def test_the_properties_show_one_guides_settings_and_follow_the_selection(self):
         session = FakeSession(self.root)
