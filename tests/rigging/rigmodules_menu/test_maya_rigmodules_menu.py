@@ -221,10 +221,10 @@ class MenuScripts(unittest.TestCase):
 
     def test_mirror_joints_mirrors_the_selected_left_joints(self):
         self.cmds.select(clear=True)
-        self.cmds.joint(name="arm_twist_00_L_JNT", position=(3, 10, 0))
-        self.run_tool("Mirror Joints (L to R)", ["arm_twist_00_L_JNT"])
-        self.assertEqual(self.selected(), ["arm_twist_00_R_JNT"])
-        self.assertEqual([round(v, 4) for v in self.cmds.xform("arm_twist_00_R_JNT", query=True, worldSpace=True, translation=True)], [-3, 10, 0])
+        self.cmds.joint(name="armTwist_00_L_JNT", position=(3, 10, 0))
+        self.run_tool("Mirror Joints (L to R)", ["armTwist_00_L_JNT"])
+        self.assertEqual(self.selected(), ["armTwist_00_R_JNT"])
+        self.assertEqual([round(v, 4) for v in self.cmds.xform("armTwist_00_R_JNT", query=True, worldSpace=True, translation=True)], [-3, 10, 0])
 
     def test_add_foot_markers_then_mirror_them(self):
         # Add Foot Markers makes the six ReverseFoot markers at the selected joint on its side (RigModules D73, D74), and

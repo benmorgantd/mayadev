@@ -174,7 +174,7 @@ class MarkupModel(TabModel):
         return targets
 
     def mirror_joints(self) -> list[str]:
-        """Mirrors the selected _L_JNT joints onto _R_JNT joints (assettools.mirror_joints)."""
+        """Mirrors the selected Left joints onto the Right (assettools.mirror_joints)."""
         if not self.joints:
             raise RuntimeError("Select joints.")
         mirrored = bmaya.maya.assettools.mirror_joints(self.joints)

@@ -22,7 +22,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
-import re
 import tempfile
 import typing
 
@@ -32,6 +31,7 @@ import rigmodules.groups
 import rigmodules.jointclip
 import rigmodules.markers
 import rigmodules.markup
+import rigmodules.naming
 import rigmodules.query
 import rigmodules.skinweights
 import rigmodules.template
@@ -1430,34 +1430,31 @@ def print_joint_markup_interactive() -> None:
         print(f"{joint}: {markup}")
 
 
-_NAME_SIDES = {"L": "Left", "R": "Right", "M": "Center"}
-_MARKUP_NAME = re.compile(r"^(?P<name>[A-Za-z][A-Za-z0-9]*)_(?P<number>\d+)_(?P<side>[LRM])_(?P<suffix>[A-Za-z]+)$")
+def _parse_joint_name(joint: str) -> rigmodules.naming.RigName | None:
+    """The parts of a joint's name (path and namespace ignored), None when it isn't a joint name in the convention."""
+    name = rigmodules.naming.parse(bmaya.core.nodenames.leaf_name(joint))
+    return name if name is not None and name.kind == "Joint" else None
 
 
 def mark_joints_from_names(joints: list[str], export: bool = True, skin: bool = True) -> dict[str, str]:
-    """Marks each joint named <name>_<number>_<side>_<suffix> (arm_00_L_JNT; a namespace is ignored) with usage
-    <name>_<number>, the side the L, R or M names, and export and skin. A joint whose name does not fit is not marked:
-    it is a RuntimeError naming every one, raised before any joint is marked. Existing markup is replaced. One undo
-    step. Returns each joint's usage."""
-    parsed: dict[str, tuple[str, str]] = {}
-    unfit = []
-    for joint in joints:
-        match = _MARKUP_NAME.match(bmaya.core.nodenames.leaf_name(joint))
-        if match:
-            parsed[joint] = (f"{match['name']}_{match['number']}", _NAME_SIDES[match["side"]])
-        else:
-            unfit.append(joint)
+    """Marks each joint named in the naming convention (arm_00_L_JNT; a namespace is ignored) with usage arm_00, the
+    side the L, R or M names, and export and skin. A joint whose name does not fit is not marked: it is a RuntimeError
+    naming every one, raised before any joint is marked. Existing markup is replaced. One undo step. Returns each
+    joint's usage."""
+    names = {joint: _parse_joint_name(joint) for joint in joints}
+    unfit = [joint for joint, name in names.items() if name is None]
     if unfit:
-        raise RuntimeError("These joints are not named <name>_<number>_<L, R or M>_<suffix>, so none were marked: "
+        raise RuntimeError("These joints are not named like arm_00_L_JNT (the naming convention), so none were marked: "
                            + ", ".join(unfit))
-    current = rigmodules.markup.get_markup(list(parsed))
+    usages = {joint: f"{name.base}_{name.index:02d}" for joint, name in names.items()}
+    current = rigmodules.markup.get_markup(list(names))
     with undo_chunk("markJointsFromNames"):
-        for joint, (usage, side) in parsed.items():
+        for joint, name in names.items():
             if current[joint] is None:
-                rigmodules.markup.add_markup(joint, rigmodules.markup.JointMarkup(usage, side, export, skin))
+                rigmodules.markup.add_markup(joint, rigmodules.markup.JointMarkup(usages[joint], name.side, export, skin))
             else:
-                rigmodules.markup.edit_markup([joint], usage=usage, side=side, export=export, skin=skin)
-    return {joint: usage for joint, (usage, _side) in parsed.items()}
+                rigmodules.markup.edit_markup([joint], usage=usages[joint], side=name.side, export=export, skin=skin)
+    return usages
 
 
 def mark_joints_from_names_interactive() -> dict[str, str]:
@@ -1472,27 +1469,31 @@ def remove_joint_markup_interactive() -> None:
     rigmodules.markup.remove_markup(_get_selected_joints())
 
 
-_MIRROR_SOURCE_SUFFIX = "_L_JNT"
-_MIRROR_TARGET_SUFFIX = "_R_JNT"
-
-
 def mirror_joints(joints: list[str]) -> list[str]:
-    """Mirrors each joint named ``*_L_JNT`` across YZ with mirror behavior, onto a joint named ``*_R_JNT`` that gets
-    the mirrored joint's markup side. Returns the new joints in the order of ``joints``.
+    """Mirrors each Left joint (``arm_00_L_JNT``, the naming convention) across YZ with mirror behavior, onto the same
+    name on the Right, which gets the mirrored joint's markup side. Returns the new joints in the order of ``joints``.
 
     Maya's own Mirror Joint tool mirrors a joint with its children, so a flat set of joints (ribbon and twist joints
     under one parent) can't be mirrored in place. This does what a rigger does by hand: duplicates the joints under a
     temporary root, mirrors the root, parents each mirrored joint to the mirror of its parent and renames it. A joint
-    whose parent is also in ``joints`` goes under that parent's mirror. Any other parent is replaced by its ``_R_JNT``
-    counterpart, which must exist, or kept when it has no ``_L_JNT`` name (a Center joint).
+    whose parent is also in ``joints`` goes under that parent's mirror. Any other Left joint parent is replaced by its
+    Right counterpart, which must exist. Every other parent (a Center joint) is kept.
 
-    Nothing is changed when a joint isn't named ``_L_JNT``, its mirror name is taken, or a parent's counterpart is
+    Nothing is changed when a joint isn't a Left joint name, its mirror name is taken, or a parent's counterpart is
     missing. One undo step.
     """
     joints = [str(cmds.ls(joint, long=True)[0]) for joint in joints]
     targets = _mirror_targets(joints)
     with undo_chunk("mirrorJoints"):
         return _mirror_joints(joints, targets)
+
+
+def _left_mirror_name(node: str) -> str | None:
+    """The Right name of a Left joint, namespace kept. None when node isn't a Left joint name."""
+    name = _parse_joint_name(node)
+    if name is None or name.side != "Left":
+        return None
+    return rigmodules.naming.mirror_name(bmaya.core.nodenames.short_name(node))
 
 
 def _mirror_targets(joints: list[str]) -> dict[str, tuple[str, str | None]]:
@@ -1502,11 +1503,10 @@ def _mirror_targets(joints: list[str]) -> dict[str, tuple[str, str | None]]:
     chosen = set(joints)
     new_names = {}
     for joint in joints:
-        name = bmaya.core.nodenames.short_name(joint)
-        if not name.endswith(_MIRROR_SOURCE_SUFFIX):
-            errors.append(f"{name} isn't named *{_MIRROR_SOURCE_SUFFIX}.")
+        new_name = _left_mirror_name(joint)
+        if new_name is None:
+            errors.append(f"{bmaya.core.nodenames.short_name(joint)} isn't a Left joint name like arm_00_L_JNT.")
             continue
-        new_name = name[:-len(_MIRROR_SOURCE_SUFFIX)] + _MIRROR_TARGET_SUFFIX
         new_names[joint] = new_name
         if cmds.objExists(new_name):
             errors.append(f"{new_name} already exists.")
@@ -1516,12 +1516,10 @@ def _mirror_targets(joints: list[str]) -> dict[str, tuple[str, str | None]]:
         if parent is None or parent in chosen:
             targets[joint] = (new_name, None)
             continue
-        parent_name = bmaya.core.nodenames.short_name(parent)
-        if not parent_name.endswith(_MIRROR_SOURCE_SUFFIX):
+        mirror_parent = _left_mirror_name(parent)
+        if mirror_parent is None:
             targets[joint] = (new_name, parent)
-            continue
-        mirror_parent = parent_name[:-len(_MIRROR_SOURCE_SUFFIX)] + _MIRROR_TARGET_SUFFIX
-        if cmds.objExists(mirror_parent):
+        elif cmds.objExists(mirror_parent):
             targets[joint] = (new_name, mirror_parent)
         else:
             errors.append(f"{new_name}'s parent {mirror_parent} doesn't exist.")
@@ -1565,22 +1563,19 @@ def _mirror_joints(joints: list[str], targets: dict[str, tuple[str, str | None]]
 
 
 def mirror_joints_interactive() -> None:
-    """Mirrors the selected ``*_L_JNT`` joints onto ``*_R_JNT`` joints (see ``mirror_joints``)."""
+    """Mirrors the selected Left joints onto the Right (see ``mirror_joints``)."""
     mirror_joints(_get_selected_joints())
 
 
 @dataclasses.dataclass(frozen=True)
 class TwistJointSettings:
-    """What Add Twist Joints asks for. ``name`` is the joint name before its number and side, so ``shoulderTwist``
+    """What Add Twist Joints asks for. ``name`` is the joints' camelCase base name, so ``shoulderTwist``
     gives ``shoulderTwist_00_L_JNT``, and the markup usage ``shoulderTwist_00``."""
 
     name: str = "twist"
     count: int = 3
     skin: bool = True
     include_ends: bool = True
-
-
-_JOINT_NAME = re.compile(r"^(?P<namespace>.*:)?(?P<base>.+)_(?P<side>[LRM])_JNT$")
 
 
 def add_twist_joints(start: str, end: str, count: int, name: str, skin: bool = True,
@@ -1590,34 +1585,38 @@ def add_twist_joints(start: str, end: str, count: int, name: str, skin: bool = T
 
     With ``include_ends`` the first joint sits on ``start`` and the last on ``end`` (``count`` is at least 2), the
     spacing of a twist chain. Without it they are spread strictly between the two, at 1/(count+1), 2/(count+1) and so
-    on. The joints have no rotation or joint orient, so they share ``start``'s orientation. They are named
-    ``{name}_{NN}_{side}_JNT`` with the side and namespace of ``start``'s name, which must end in ``_L_JNT``,
-    ``_R_JNT`` or ``_M_JNT``, and get markup copied from ``start`` (its side) with the usage ``{name}_{NN}``, export
-    on and ``skin`` as given, when ``start`` has markup. Nothing is created when a name is taken. One undo step.
-    Returns the new joints in order."""
+    on. The joints have no rotation or joint orient, so they share ``start``'s orientation. They are made in
+    ``start``'s namespace and named by rigmodules.naming.rename_nodes with the base ``name`` and ``start``'s side, so
+    ``start`` must be a joint name in the convention. They get markup copied from ``start`` (its side) with the usage
+    ``{name}_{NN}``, export on and ``skin`` as given, when ``start`` has markup. No joint is left when a name is
+    refused (not camelCase, or taken). One undo step. Returns the new joints in order."""
     minimum = 2 if include_ends else 1
     if count < minimum:
         raise RuntimeError(f"Make at least {minimum} joint(s).")
-    if not name or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", name):
-        raise RuntimeError(f"{name!r} isn't a name: use letters and digits, starting with a letter.")
-    match = _JOINT_NAME.match(bmaya.core.nodenames.short_name(start))
-    if match is None:
-        raise RuntimeError(f"{start} isn't named *_L_JNT, *_R_JNT or *_M_JNT.")
-    prefix, side = match.group("namespace") or "", match.group("side")
-    names = [f"{prefix}{name}_{index:02d}_{side}_JNT" for index in range(count)]
-    taken = [joint for joint in names if cmds.objExists(joint)]
-    if taken:
-        raise RuntimeError("Can't add the joints: " + ", ".join(taken) + " already exist(s).")
+    if not name:
+        raise RuntimeError("Give the joints a name.")
+    start_name = _parse_joint_name(start)
+    if start_name is None:
+        raise RuntimeError(f"{start} isn't named like arm_00_L_JNT (the naming convention).")
+    namespace = cmds.ls(start, showNamespace=True)[1].strip(":")
+    temporary = f":{namespace}:twistJointTmp" if namespace else ":twistJointTmp"
     first = cmds.xform(start, query=True, worldSpace=True, translation=True)
     last = cmds.xform(end, query=True, worldSpace=True, translation=True)
     start_markup = rigmodules.markup.get_markup([start])[start]
     radius = cmds.getAttr(f"{start}.radius")
     with undo_chunk("addTwistJoints"):
-        joints = []
-        for index, joint_name in enumerate(names):
-            fraction = index / (count - 1) if include_ends else (index + 1) / (count + 1)
+        created = []
+        for _index in range(count):
             cmds.select(clear=True)
-            joint = cmds.joint(name=joint_name, radius=radius)
+            created.append(cmds.joint(name=temporary, radius=radius))
+        try:
+            names = rigmodules.naming.rename_nodes(created, base=name, side=start_name.side)
+        except RuntimeError as error:
+            cmds.delete(created)
+            raise RuntimeError(f"Can't add the joints: {error}") from error
+        joints = []
+        for index, joint in enumerate(names):
+            fraction = index / (count - 1) if include_ends else (index + 1) / (count + 1)
             # relative: a plain parent keeps the world orientation by writing a joint orient, and these share start's
             joint = cmds.parent(joint, start, relative=True)[0]
             cmds.xform(joint, worldSpace=True, translation=[a + (b - a) * fraction for a, b in zip(first, last)])

@@ -2342,10 +2342,10 @@ class MirrorJoints(unittest.TestCase):
         cmds = self.cmds
         cmds.namespace(add="skel")
         cmds.select(clear=True)
-        left = cmds.joint(name="skel:arm_L_JNT", position=(4, 8, 1))
+        left = cmds.joint(name="skel:arm_00_L_JNT", position=(4, 8, 1))
         self.tools.mirror_joints([left])
-        self.assertTrue(cmds.objExists("skel:arm_R_JNT"))
-        self.assertEqual(self.position("skel:arm_R_JNT"), [-4, 8, 1])
+        self.assertTrue(cmds.objExists("skel:arm_00_R_JNT"))
+        self.assertEqual(self.position("skel:arm_00_R_JNT"), [-4, 8, 1])
 
     def test_no_temporary_nodes_are_left(self):
         before = set(self.cmds.ls(type="joint"))
@@ -2368,7 +2368,7 @@ class MirrorJoints(unittest.TestCase):
         lonely_parent = self.joint("elbow_00_L_JNT", (3, 3, 3), None, "Left", "elbow")
         child = self.joint("wrist_00_L_JNT", (4, 3, 3), lonely_parent, "Left", "wrist")
         before = set(cmds.ls(type="joint"))
-        for joints, message in (([center], "neck_00_M_JNT isn't named"), ([self.ribbon_0], "ribbon_00_R_JNT already exists"),
+        for joints, message in (([center], "neck_00_M_JNT isn't a Left joint name"), ([self.ribbon_0], "ribbon_00_R_JNT already exists"),
                                 ([child], "elbow_00_R_JNT doesn't exist")):
             with self.assertRaisesRegex(RuntimeError, message):
                 self.tools.mirror_joints(joints)
@@ -2462,7 +2462,8 @@ class AddTwistJoints(unittest.TestCase):
         for args, message in (((self.start, self.end, 1, "t"), "at least 2"),
                               ((self.start, self.end, 0, "t", True, False), "at least 1"),
                               ((self.start, self.end, 3, "t"), "t_01_L_JNT already exist"),
-                              ((self.start, self.end, 3, "bad name"), "isn't a name"),
+                              ((self.start, self.end, 3, "bad name"), "camelCase"),
+                              ((self.start, self.end, 3, ""), "Give the joints a name"),
                               ((plain, self.end, 3, "t"), "plain isn't named")):
             with self.assertRaisesRegex(RuntimeError, message):
                 self.tools.add_twist_joints(*args)
