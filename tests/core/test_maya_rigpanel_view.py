@@ -230,6 +230,11 @@ class RigPanelView(unittest.TestCase):
         with mock.patch("bmaya.core.log.error") as error:
             panel.buttons["key_modules"].click()
         error.assert_called_once_with("Select modules or controls of the active rig.")
+        self.assertEqual(panel.status_label.text(), "Select modules or controls of the active rig.")
+        self.assertTrue(panel.status_label.isVisible() and panel.status_label.property("error"))
+        session.error = None
+        panel.buttons["key_modules"].click()
+        self.assertTrue(panel.status_label.isHidden(), "the next command that works takes the line away")
 
     def test_no_rig_shows_the_empty_state_and_only_refresh_works(self):
         panel = self.panel(FakeSession([]))

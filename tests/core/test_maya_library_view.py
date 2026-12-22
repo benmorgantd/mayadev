@@ -376,10 +376,10 @@ class Applying(BrowserTest):
         with mock.patch("bmaya.core.log.error") as error:
             browser.apply_button.click()
         error.assert_called_once_with("Select controls of the active rig, or choose another scope.")
-        self.assertEqual(browser.status_error_label.text(), "Select controls of the active rig, or choose another scope.")
-        self.assertTrue(browser.status_error_label.isVisible() and not browser.status_label.isVisible())
-        browser.set_status("Done.")
-        self.assertTrue(browser.status_label.isVisible() and not browser.status_error_label.isVisible())
+        self.assertEqual(browser.status_label.text(), "Select controls of the active rig, or choose another scope.")
+        self.assertTrue(browser.status_label.isVisible() and browser.status_label.property("error"))
+        browser.status_label.say("Done.")
+        self.assertTrue(browser.status_label.isVisible() and not browser.status_label.property("error"))
 
     def test_the_details_show_the_summary_the_origin_and_warnings(self):
         session = FakeSession(self.entries())
@@ -764,7 +764,7 @@ class Blending(BrowserTest):
         browser.blend_slider.sliderMoved.emit(50)
         browser.blend_slider.sliderReleased.emit()
         self.assertFalse([call for call in session.calls if call[0].startswith("blend")])
-        self.assertIn("Select a pose to blend.", browser.status_error_label.text())
+        self.assertIn("Select a pose to blend.", browser.status_label.text())
 
     def test_a_middle_drag_on_a_row_selects_it_and_blends_by_distance(self):
         from PySide6 import QtCore, QtTest

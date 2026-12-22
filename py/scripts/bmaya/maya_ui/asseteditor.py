@@ -13,9 +13,7 @@ from collections.abc import Callable
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-import bmaya.core.log
 import bmaya.core.nodenames
-import bmaya.core.usage
 import bmaya.maya.asseteditor
 import bmaya.maya.markupmodel
 import bmaya.maya.shapemodel
@@ -27,7 +25,8 @@ import bmaya.maya_ui.rigtemplateeditor
 from bmaya.core.fieldset import FieldState
 from bmaya.maya_ui import host, menuactions, theme
 from bmaya.maya_ui.assetwidgets import ICON_SIZE, AssetPicker, MixedFieldForm, OwnerCombo
-from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox, IssueIndicators, ListModel, NoticeBar, scroll_page
+from bmaya.maya_ui.widgets import (CollapsibleSection, FlowBox, IssueIndicators, ListModel, NoticeBar, StatusLine,
+                                   run_command, scroll_page)
 
 OBJECT_NAME = "bmayaAssetEditor"
 SETTINGS_ORGANIZATION = "bmaya"
@@ -42,6 +41,7 @@ GUIDES_TAB = "Guides"
 PUBLISHING_TAB = "Publishing"
 CONTROL_COLUMNS = ("Control", "Module", "Side", "Usage", "Mirror")
 LOOK_COLUMNS = ("Mesh", "Result", "Why")
+COMMAND_ERRORS = (RuntimeError, ValueError, OSError)   # AssetError, PromptError and AssetIdError are among them
 
 
 class AssetEditor(QtWidgets.QWidget):
@@ -87,15 +87,14 @@ class AssetEditor(QtWidgets.QWidget):
         self.tabs.addTab(self.shapes_tab, SHAPES_TAB)
         self.naming_tab = scroll_page(self._build_naming_tab())
         self.tabs.addTab(self.naming_tab, NAMING_TAB)
-        self.guides_tab = bmaya.maya_ui.guidespanel.GuidesPanel(self.session.guides, self.run, self.status_label_text, self.settings)
+        self.guides_tab = bmaya.maya_ui.guidespanel.GuidesPanel(self.session.guides, self.run, lambda text: self.status_label.say(text), self.settings)
         self.tabs.addTab(self.guides_tab, GUIDES_TAB)
         self.published_loader = bmaya.maya_ui.publishedload.PublishedLoader(self.session.published)
-        self.published_loader.loaded.connect(lambda rig_root: self.status_label.setText(f"Built {rig_root}"))
+        self.published_loader.loaded.connect(lambda rig_root: self.status_label.say(f"Built {rig_root}"))
         self.tabs.addTab(scroll_page(self._build_publishing_tab()), PUBLISHING_TAB)   # far right: published rigs are loaded, not edited
         self.tabs.currentChanged.connect(lambda index: self._sync_active())
         layout.addWidget(self.tabs, 1)
-        self.status_label = QtWidgets.QLabel()
-        self.status_label.setWordWrap(True)
+        self.status_label = StatusLine()
         layout.addWidget(self.status_label)
 
         self.session.changed.connect(self.reload)
@@ -535,7 +534,7 @@ class AssetEditor(QtWidgets.QWidget):
     def _rename(self) -> None:
         names = self.session.naming.rename(self.naming_base_edit.text(), self.naming_side_combo.currentData(),
                                            self.naming_start_spin.value())
-        self.status_label.setText(f"Renamed {len(names)} node(s)")
+        self.status_label.say(f"Renamed {len(names)} node(s)")
 
     def _edit_shape(self, name: str, value: object) -> None:
         mode = self.shape_mode_combo.currentData()
@@ -547,11 +546,11 @@ class AssetEditor(QtWidgets.QWidget):
 
     def _copy_shape(self) -> None:
         copied = self.session.shapes.copy_shape()
-        self.status_label.setText(f"Copied the {copied['shapeType']} shape of {bmaya.core.nodenames.short_name(copied['control'])}")
+        self.status_label.say(f"Copied the {copied['shapeType']} shape of {bmaya.core.nodenames.short_name(copied['control'])}")
 
     def _paste_shape(self) -> None:
         changed = self.session.shapes.paste_shape()
-        self.status_label.setText(f"Pasted the shape onto {len(changed)} control(s)")
+        self.status_label.say(f"Pasted the shape onto {len(changed)} control(s)")
 
     def _add_markup(self) -> None:
         values = self.add_form.values()
@@ -560,24 +559,20 @@ class AssetEditor(QtWidgets.QWidget):
 
     # ---- reading the session ---------------------------------------------------------------
 
-    def status_label_text(self, text: str) -> None:
-        """Says a line on the status label, for a tab that is built apart from this window."""
-        self.status_label.setText(text)
-
     def run(self, command: Callable[[], object], action: str = "") -> None:
         """Runs a session command, recorded as the usage action (bmaya.core.usage; none for a run that is not a
         person's). An error goes to the log and the status line, and never reaches Qt."""
-        self.status_label.setText("")
+        self.status_label.clear()
         self.errors = []
-        try:
-            bmaya.core.usage.call(action, command)
-        except (RuntimeError, ValueError, OSError) as error:   # AssetError, PromptError and AssetIdError are among them
-            bmaya.core.log.error(str(error))
-            self.errors = [line for line in str(error).splitlines() if line.strip()] or [str(error)]
-            # The status line says the first line only, so a build that fails with twenty problems cannot take the window.
-            more = f" (+{len(self.errors) - 1} more: the red indicator lists them)" if len(self.errors) > 1 else ""
-            self.status_label.setText(self.errors[0] + more)
+        run_command(action, command, COMMAND_ERRORS, self)
         self.show_issues()
+
+    def show_error(self, text: str) -> None:
+        """A failed command's problem: the first line on the status line, all of them behind the error indicator."""
+        self.errors = [line for line in text.splitlines() if line.strip()] or [text]
+        # The status line says the first line only, so a build that fails with twenty problems cannot take the window.
+        more = f" (+{len(self.errors) - 1} more: the red indicator lists them)" if len(self.errors) > 1 else ""
+        self.status_label.show_error(self.errors[0] + more)
 
     def show_issues(self) -> None:
         """Counts the warnings (what the saved skeleton breaks of the last publish, and the markup's) and the errors of the last
@@ -590,28 +585,28 @@ class AssetEditor(QtWidgets.QWidget):
     def _save(self, key: str) -> None:
         path = self.session.files.save(key)
         if path:
-            self.status_label.setText(f"Saved {path}")
+            self.status_label.say(f"Saved {path}")
 
     def _publish_rig(self) -> None:
         folder = self.session.files.publish_rig()
         if folder:
             self.session.published.refresh()   # the new publish is the newest in the loader
-            self.status_label.setText(f"Published {folder}")
+            self.status_label.say(f"Published {folder}")
 
     def _publish_look(self) -> None:
         folder = self.session.files.publish_look()
         self.session.published.refresh()
-        self.status_label.setText(f"Published {folder}")
+        self.status_label.say(f"Published {folder}")
 
     def _import(self, key: str) -> None:
         path = self.session.files.import_textures(key)
         if path:
-            self.status_label.setText(f"Imported textures into {path}")
+            self.status_label.say(f"Imported textures into {path}")
 
     def _restore(self, key: str) -> None:
         path = self.session.files.restore(key)
         if path:
-            self.status_label.setText(f"Restored {path}")
+            self.status_label.say(f"Restored {path}")
 
     def reload(self) -> None:
         """Shows the session's asset, owners, mismatch strip and files."""

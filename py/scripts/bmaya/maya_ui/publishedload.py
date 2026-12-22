@@ -11,12 +11,13 @@ from __future__ import annotations
 
 from PySide6 import QtCore, QtWidgets
 
-import bmaya.core.log
 import bmaya.maya.publishedload
 from bmaya.maya_ui import host
 from bmaya.maya_ui.assetwidgets import AssetPicker, OwnerCombo
+from bmaya.maya_ui.widgets import StatusLine, run_command
 
 OBJECT_NAME = "bmayaLoadPublished"
+COMMAND_ERRORS = (RuntimeError, ValueError, OSError)   # AssetError and AssetIdError are among them
 
 
 class PublishedLoader(QtWidgets.QWidget):
@@ -38,8 +39,7 @@ class PublishedLoader(QtWidgets.QWidget):
                                    "a rig publish never picks one.")
         self.load_button = QtWidgets.QPushButton("Load Published")
         self.load_button.clicked.connect(self.load)
-        self.message_label = QtWidgets.QLabel()
-        self.message_label.setWordWrap(True)
+        self.message_label = StatusLine(hide_when_empty=True)   # why Load is off, or why a load failed
         layout.addWidget(QtWidgets.QLabel("Rig"), 0, 0)
         layout.addWidget(self.rig_combo, 0, 1)
         layout.addWidget(QtWidgets.QLabel("Look"), 1, 0)
@@ -77,19 +77,11 @@ class PublishedLoader(QtWidgets.QWidget):
         self.look_combo.setEnabled(bool(model.looks))
         self.load_button.setEnabled(not blocked)
         self.load_button.setToolTip(blocked or "Build the chosen rig publish wearing the chosen look publish")
-        self.message_label.setText(blocked)
-        self.message_label.setVisible(bool(blocked))
+        self.message_label.say(blocked)
 
     def load(self) -> None:
         """Builds the chosen publishes. An error goes to the log and the status line and never reaches Qt."""
-        try:
-            rig_root = self.model.load()
-        except (RuntimeError, ValueError, OSError) as error:   # AssetError and AssetIdError are among them
-            bmaya.core.log.error(str(error))
-            self.message_label.setText(str(error))
-            self.message_label.setVisible(True)
-            return
-        self.loaded.emit(rig_root)
+        run_command("", lambda: self.loaded.emit(self.model.load()), COMMAND_ERRORS, self.message_label)
 
     def _on_rig_picked(self, index: int) -> None:
         self.model.choose_rig_publish(self.rig_combo.itemData(index))
@@ -125,20 +117,15 @@ class LoadPublishedWindow(QtWidgets.QWidget):
         self.loader = PublishedLoader(session.model)
         layout.addWidget(self.loader)
         layout.addStretch(1)
-        self.status_label = QtWidgets.QLabel()
-        self.status_label.setWordWrap(True)
+        self.status_label = StatusLine()
         layout.addWidget(self.status_label)
-        self.loader.loaded.connect(lambda rig_root: self.status_label.setText(f"Built {rig_root}"))
+        self.loader.loaded.connect(lambda rig_root: self.status_label.say(f"Built {rig_root}"))
         self.session.changed.connect(self.reload)
         self.reload()
 
     def _run(self, command) -> None:
-        self.status_label.setText("")
-        try:
-            command()
-        except (RuntimeError, ValueError, OSError) as error:
-            bmaya.core.log.error(str(error))
-            self.status_label.setText(str(error))
+        self.status_label.clear()
+        run_command("", command, COMMAND_ERRORS, self.status_label)
 
     def reload(self) -> None:
         self.picker.set_ids(self.session.asset_ids, self.session.asset_id)

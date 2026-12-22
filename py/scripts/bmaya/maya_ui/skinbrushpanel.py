@@ -11,11 +11,9 @@ import math
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-import bmaya.core.log
-import bmaya.core.usage
 import bmaya.maya.skinbrush
 from bmaya.maya_ui import host
-from bmaya.maya_ui.widgets import CollapsibleSection
+from bmaya.maya_ui.widgets import CollapsibleSection, StatusLine, run_command
 
 OBJECT_NAME = "bmayaSkinBrushPanel"
 POLL_MS = 250
@@ -109,9 +107,8 @@ class SkinBrushPanel(QtWidgets.QWidget):
         self.activate_button.setProperty("primary", True)
         self.activate_button.setToolTip("Make the skin brush the active tool. Select skinned meshes first.")
         self.section.content_layout.addWidget(self.activate_button)
-        self.status_label = QtWidgets.QLabel()
+        self.status_label = StatusLine()
         self.status_label.setProperty("muted", True)
-        self.status_label.setWordWrap(True)
         self.section.content_layout.addWidget(self.status_label)
 
         self.operation_combo.activated.connect(self._on_operation)
@@ -164,20 +161,17 @@ class SkinBrushPanel(QtWidgets.QWidget):
         for widget in widgets:
             widget.blockSignals(False)
         if settings is None:
-            self.status_label.setText(NO_CONTEXT_TEXT)
+            self.status_label.say(NO_CONTEXT_TEXT)
         elif self.status_label.text() == NO_CONTEXT_TEXT:
-            self.status_label.setText("")   # an error shown by run() stays
+            self.status_label.clear()   # an error shown by run() stays
 
     def run(self, _action: str = "", **changes: object) -> None:
         """Writes settings to the session. An error goes to the log and the status line, never to Qt, and the widgets
         go back to what the context holds. _action is the usage id (bmaya.core.usage) of a discrete choice; the
         sliders and boxes fire on every tick and pass none, so they are not recorded."""
-        try:
-            bmaya.core.usage.call(_action, lambda: self.session.apply(**changes))
-            self.status_label.setText("")
-        except (ValueError, RuntimeError) as error:
-            bmaya.core.log.error(str(error))
-            self.status_label.setText(str(error))
+        if run_command(_action, lambda: self.session.apply(**changes), (ValueError, RuntimeError), self.status_label):
+            self.status_label.clear()
+        else:
             self.reload()
 
     def _on_operation(self, index: int) -> None:
@@ -208,12 +202,8 @@ class SkinBrushPanel(QtWidgets.QWidget):
         self.run("skin_brush.through_mesh", through_mesh=checked)
 
     def _on_activate(self) -> None:
-        try:
-            bmaya.core.usage.call("skin_brush.activate", self.session.activate)
-            self.status_label.setText("")
-        except RuntimeError as error:
-            bmaya.core.log.error(str(error))
-            self.status_label.setText(str(error))
+        if run_command("skin_brush.activate", self.session.activate, (RuntimeError,), self.status_label):
+            self.status_label.clear()
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         """The context is read again only while the panel is showing, so a Ctrl + drag resize shows here."""
