@@ -53,6 +53,48 @@ class DockedWindowsExitTest(unittest.TestCase):
         self.check(lambda: bmaya.maya_ui.librarybrowser.LibraryBrowser(session))
 
 
+class UndoChunkTest(unittest.TestCase):
+    """A UI action must not leave an undo chunk open: every later edit would fold into it."""
+
+    def test_hiding_the_shapes_tab_mid_drag_closes_the_chunk(self):
+        import bmaya.core.observable
+        import bmaya.maya.shapemodel
+        model = bmaya.maya.shapemodel.ShapeModel(bmaya.core.observable.Event())
+        with mock.patch.object(bmaya.maya.shapemodel, "cmds") as cmds:
+            model.begin_scrub()
+            model.set_active(False)
+            model.set_active(False)   # nothing open the second time
+        self.assertFalse(model._scrubbing)
+        cmds.undoInfo.assert_has_calls([mock.call(openChunk=True, chunkName="Scrub Control Shapes"), mock.call(closeChunk=True)])
+        self.assertEqual(cmds.undoInfo.call_count, 2)
+
+    def test_hiding_the_guides_tab_mid_drag_closes_the_chunk(self):
+        import bmaya.core.observable
+        import bmaya.maya.guidesmodel
+        model = bmaya.maya.guidesmodel.GuidesModel(mock.Mock(), bmaya.core.observable.Event())
+        with mock.patch.object(bmaya.maya.guidesmodel, "cmds") as cmds:
+            model.begin_scrub()
+            model.set_active(False)
+        self.assertFalse(model._scrubbing)
+        self.assertIn(mock.call(closeChunk=True), cmds.undoInfo.call_args_list)
+
+    def test_a_failed_mirror_of_names_that_is_not_a_runtime_error_closes_the_chunk_and_undoes(self):
+        import types
+        import bmaya.core.observable
+        import bmaya.maya.namingmodel
+        module = bmaya.maya.namingmodel
+        model = module.NamingModel(bmaya.core.observable.Event())
+        model.nodes = ["|a_00_L_JNT"]
+        name = types.SimpleNamespace(base="a", side="Left", index=0)
+        with mock.patch.object(module, "cmds") as cmds, mock.patch.object(model, "refresh"), \
+                mock.patch.object(model, "_parse", return_value=name), \
+                mock.patch.object(module.rigmodules.naming, "rename_nodes", side_effect=ValueError("boom")):
+            with self.assertRaises(ValueError):
+                model.mirror()
+        self.assertIn(mock.call(closeChunk=True), cmds.undoInfo.call_args_list)
+        cmds.undo.assert_called_once()
+
+
 class DeferredCallTest(unittest.TestCase):
     """A zero-delay call that names a widget must not run on it after it is deleted ("Internal C++ object already deleted")."""
 

@@ -114,7 +114,7 @@ class NamingModel(TabModel):
             for node, name in parts.items():
                 names += rigmodules.naming.rename_nodes([node], base=name.base, side=bmaya.core.constants.OPPOSITE_SIDES[name.side],
                                                         start_index=name.index)
-        except RuntimeError:
+        except Exception:   # not only RuntimeError: any failure must close the chunk and take the renames back
             cmds.undoInfo(closeChunk=True)
             cmds.undo()   # the nodes renamed before the failure
             self.refresh()

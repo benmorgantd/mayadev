@@ -18,6 +18,11 @@ class TabModel:
         self.active = active
         if active:
             self.refresh()
+        else:
+            self.end_scrub()   # a drag cut short by the tab hiding must not leave its undo chunk open
+
+    def end_scrub(self) -> None:
+        """Closes the undo chunk of a drag that is open. A model with drags overrides it."""
 
     def refresh(self) -> None:
         raise NotImplementedError
