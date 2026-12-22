@@ -26,6 +26,7 @@ import bmaya.core.observable
 from bmaya.core.nodenames import split_node
 from bmaya.core.asset.posefiles import SolverFile
 from bmaya.core.util.paths import forward_slashes
+from bmaya.core.util import jsonfile
 
 SOLVER_TYPE = "rigPoseSolver"
 GHOST_TYPE = "rigControlNode"
@@ -421,9 +422,7 @@ def write_sidecar(pose_file: str, entry: dict) -> str:
     """Writes the solver list beside pose_file (a list of the one entry) and returns its path."""
     path = sidecar_path(pose_file)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump([entry], handle, indent=2)
-        handle.write("\n")
+    jsonfile.write(path, [entry], indent=2)
     return path
 
 
@@ -455,8 +454,7 @@ def save_solver_list(commands: Any, node: str, pose_file: str) -> str | None:
 def read_json(file: str) -> object:
     """The parsed JSON of a file. Raises PoseSolverError when it cannot be read or parsed."""
     try:
-        with open(file, encoding="utf-8") as handle:
-            return json.load(handle)
+        return jsonfile.read(file)
     except (OSError, ValueError) as error:
         raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error
 
