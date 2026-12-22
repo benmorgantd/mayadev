@@ -212,6 +212,17 @@ class ScrubSpinBox(QtWidgets.QSpinBox):
             self.entered.emit(self.value())
 
 
+class FieldComboBox(QtWidgets.QComboBox):
+    """A drop-down the mouse wheel does not change, so the wheel scrolls the panel instead."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)   # the wheel does not give it the focus
+
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        event.ignore()
+
+
 class MixedFieldForm(QtWidgets.QWidget):
     """A form for fields edited across several objects (bmaya.core.fieldset). set_states shows each field's value over
     the selection, and a field the objects disagree on says Mixed. field_edited emits (name, value) when the user
@@ -248,12 +259,12 @@ class MixedFieldForm(QtWidgets.QWidget):
     def _make_editor(self, spec: FieldSpec) -> QtWidgets.QWidget:
         name = spec.name
         if spec.kind == "choice":
-            combo = QtWidgets.QComboBox()
+            combo = FieldComboBox()
             combo.addItems(spec.options)
             combo.activated.connect(lambda index, name=name, combo=combo: self._emit_choice(name, combo))
             return combo
         if spec.kind == "text":
-            combo = QtWidgets.QComboBox()
+            combo = FieldComboBox()
             combo.setEditable(True)
             combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
             combo.addItems(spec.options)

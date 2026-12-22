@@ -101,6 +101,17 @@ class IntField(unittest.TestCase):
             self.wheel(widget)
         self.assertEqual((self.spin.value(), self.edits), (5, []))
 
+    def test_the_wheel_leaves_the_forms_drop_downs_alone(self):
+        from bmaya.core.fieldset import FieldSpec
+        import bmaya.maya_ui.assetwidgets
+        form = bmaya.maya_ui.assetwidgets.MixedFieldForm((FieldSpec("side", "Side", "choice", options=("a", "b", "c")),
+                                                          FieldSpec("name", "Name", "text", options=("a", "b", "c"))))
+        self.addCleanup(form.deleteLater)
+        for name, combo in form.editors.items():
+            form.set_state(name, self.state("b", False, 1))
+            self.wheel(combo)
+            self.assertEqual(combo.currentText(), "b", name)
+
     def test_a_mixed_box_stays_mixed_under_the_arrows_keys_wheel_and_leaving_it(self):
         from PySide6 import QtCore, QtTest
         self.show_value(None, mixed=True)
