@@ -7,6 +7,9 @@ import maya.api.OpenMaya as om
 import maya.cmds as cmds
 
 
+_EPSILON = 1.0e-6   # a length below this is no length: a straight limb has no bend to point the pole vector from
+
+
 def find_pole_vector(joints, scaleFactor=1):
     if len(joints) < 3:
         raise ValueError("Pass at least 3 joints to this function.")
@@ -30,6 +33,8 @@ def find_pole_vector(joints, scaleFactor=1):
     # A - B gives us the vector from B to A
     startEndVec = endJointVec - start_jointVec
     startSecondVec = secondJointVec - start_jointVec
+    if startEndVec.length() < _EPSILON:
+        raise ValueError("The first and third joints are at the same place, so the limb has no direction to bend from.")
 
     # project the startSecondVec onto the line made by startEndVec
     projection = startEndVec * (
@@ -38,6 +43,8 @@ def find_pole_vector(joints, scaleFactor=1):
     affineProjection = projection + start_jointVec
 
     projectionThroughMidJoint = secondJointVec - affineProjection
+    if projectionThroughMidJoint.length() < _EPSILON:
+        raise ValueError("The three joints are in a straight line, so there is no side for the pole vector to go to.")
     # multiply by ((up_to_mid_vec.length() / projectionThroughMidJoint)
     scaleProjectionThroughMidJoint = (
         projectionThroughMidJoint
@@ -110,14 +117,16 @@ def setup_quat_twist(obj=None, twistAxis="X"):
     if twistAxis not in ["X", "Y", "Z"]:
         raise ValueError("Given twist axis is invalid")
 
-    mm = cmds.createNode("multMatrix", n=obj.rstrip("_jj") + "_multMatrix")
+    cmds.loadPlugin("quatNodes", quiet=True)   # quatToEuler is in it, and a new Maya session has not loaded it
+    base = obj[:-len("_jj")] if obj.endswith("_jj") else obj
+    mm = cmds.createNode("multMatrix", n=base + "_multMatrix")
     cmds.connectAttr(obj + ".worldMatrix[0]", mm + ".matrixIn[0]")
     cmds.connectAttr(obj + ".parentInverseMatrix[0]", mm + ".matrixIn[1]")
 
-    decomp = cmds.createNode("decomposeMatrix", n=obj.rstrip("_jj") + "_decompMatrix")
+    decomp = cmds.createNode("decomposeMatrix", n=base + "_decompMatrix")
     cmds.connectAttr(mm + ".matrixSum", decomp + ".inputMatrix")
 
-    quatToEuler = cmds.createNode("quatToEuler", n=obj.rstrip("_jj") + "_quatToEuler")
+    quatToEuler = cmds.createNode("quatToEuler", n=base + "_quatToEuler")
     cmds.connectAttr(
         "{0}.outputQuat{1}".format(decomp, twistAxis),
         "{0}.inputQuat{1}".format(quatToEuler, twistAxis),
@@ -311,8 +320,9 @@ def create_axis_visualizer(name="axisVisualizer"):
     shading_groups = {}
     
     for key, (color_name, rgb) in color_data.items():
-        if not cmds.objExists(f'axis_{color_name}_SHD'):
-            shader = cmds.shadingNode('surfaceShader', asShader=True, name=f"axis_{color_name}_SHD")
+        shader = f"axis_{color_name}_SHD"
+        if not cmds.objExists(shader):
+            shader = cmds.shadingNode('surfaceShader', asShader=True, name=shader)
             cmds.setAttr(f"{shader}.outColor", rgb[0], rgb[1], rgb[2], type='double3')
         
         sg = f"axis_{color_name}_SG"

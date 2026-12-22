@@ -42,5 +42,73 @@ class SceneBoundingBox(unittest.TestCase):
         self.assertEqual([round(v, 4) for v in boxes.get_bounding_box_center(box)], [3, 2.5, 0])
 
 
+class MathUtils(unittest.TestCase):
+
+    def setUp(self):
+        import maya.cmds as cmds
+        import bmaya.maya.util.mathUtils as math_utils
+        self.cmds = cmds
+        self.math = math_utils
+        cmds.file(new=True, force=True)
+
+    def chain(self, *positions):
+        self.cmds.select(clear=True)
+        return [self.cmds.joint(position=position, name=f"j{index}") for index, position in enumerate(positions)]
+
+    def test_the_pole_vector_sits_in_front_of_a_bent_limb(self):
+        joints = self.chain((0, 0, 0), (0, 0, 1), (0, 2, 0))
+        x, y, z = self.math.find_pole_vector(joints)
+        self.assertAlmostEqual(x, 0)
+        self.assertAlmostEqual(y, 0)
+        self.assertAlmostEqual(z, 1)
+
+    def test_a_straight_limb_has_no_pole_vector_and_says_so(self):
+        joints = self.chain((0, 0, 0), (0, 1, 0), (0, 2, 0))
+        with self.assertRaisesRegex(ValueError, "straight"):
+            self.math.find_pole_vector(joints)
+
+    def test_a_limb_that_starts_and_ends_at_one_point_says_so(self):
+        joints = self.chain((0, 0, 0), (0, 1, 0), (0, 0, 0))
+        with self.assertRaises(ValueError):
+            self.math.find_pole_vector(joints)
+
+    def test_quat_twist_names_keep_the_letters_of_the_joint_name(self):
+        """rstrip("_jj") stripped every trailing j and underscore, not the suffix."""
+        self.cmds.select(clear=True)
+        joint = self.cmds.joint(name="forearmTwistJ")
+        extractor = self.math.setup_quat_twist(joint)
+        self.assertTrue(extractor.startswith("forearmTwistJ_quatToEuler"), extractor)
+
+    def test_the_axis_visualizer_survives_a_deleted_shading_group(self):
+        cmds = self.cmds
+        self.math.create_axis_visualizer()
+        cmds.delete("axis_green_SG")
+        cmds.delete("axis_red_SG")
+        mesh = self.math.create_axis_visualizer("again")
+        self.assertTrue(cmds.objExists(mesh))
+        for colour in ("red", "green"):
+            self.assertEqual(cmds.listConnections(f"axis_{colour}_SG.surfaceShader"), [f"axis_{colour}_SHD"])
+
+
+class Metadata(unittest.TestCase):
+
+    def setUp(self):
+        import maya.cmds as cmds
+        import bmaya.maya.util.dgUtils as dg_utils
+        self.cmds = cmds
+        self.dg = dg_utils
+        cmds.file(new=True, force=True)
+
+    def test_metadata_that_is_not_an_object_reads_as_empty_and_can_be_set(self):
+        node = self.cmds.createNode("transform")
+        self.dg.set_metadata_value(node, "a", 1)
+        self.cmds.setAttr(f"{node}.{self.dg.METADATA_ATTR_NAME}", lock=False)
+        self.cmds.setAttr(f"{node}.{self.dg.METADATA_ATTR_NAME}", "[1, 2]", type="string")
+        self.assertEqual(self.dg.get_metadata(node), {})
+        self.assertFalse(self.dg.has_metadata_key(node, "a"))
+        self.dg.set_metadata_value(node, "b", 2)
+        self.assertEqual(self.dg.get_metadata(node), {"b": 2})
+
+
 if __name__ == "__main__":
     unittest.main()
