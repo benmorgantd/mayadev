@@ -31,6 +31,7 @@ import rigmodules.displaylayers
 import rigmodules.groups
 import rigmodules.jointclip
 import rigmodules.markers
+import rigmodules.markup
 import rigmodules.query
 import rigmodules.skinweights
 import rigmodules.template
@@ -1328,10 +1329,10 @@ def add_foot_markers_interactive() -> list[str]:
     joints = _get_selected_joints()
     if len(joints) != 1:
         raise RuntimeError("Select one joint: the markers follow it.")
-    side = cmds.rigJointMarkup(joints[0], query=True, side=True)[0]
-    if not side:
+    markup = rigmodules.markup.get_markup(joints)[joints[0]]
+    if markup is None:
         raise RuntimeError(f"{joints[0]} has no joint markup, so the markers would have no joint to follow.")
-    markers = add_foot_markers(joints[0], side)
+    markers = add_foot_markers(joints[0], markup.side)
     cmds.select(markers, replace=True)
     return markers
 
@@ -1349,9 +1350,10 @@ def add_marker_interactive(prompter: bmaya.core.prompts.Prompter | None = None) 
     joints = _get_selected_joints()
     if len(joints) != 1:
         raise RuntimeError("Select one joint: the marker follows it.")
-    joint_side = cmds.rigJointMarkup(joints[0], query=True, side=True)[0]
-    if not joint_side:
+    markup = rigmodules.markup.get_markup(joints)[joints[0]]
+    if markup is None:
         raise RuntimeError(f"{joints[0]} has no joint markup, so the marker would have no joint to follow.")
+    joint_side = markup.side
     name = prompter.ask_text("Add Marker", "Marker name (its usage, such as handAttach):")
     if not name:
         return None
@@ -1423,9 +1425,8 @@ def mirror_control_shapes_interactive(left_to_right: bool = True) -> None:
 
 
 def print_joint_markup_interactive() -> None:
-    """Prints each selected joint's markup JSON."""
-    joints = _get_selected_joints()
-    for joint, markup in zip(joints, cmds.rigJointMarkup(*joints, query=True)):
+    """Prints each selected joint's markup, None for a joint that has none."""
+    for joint, markup in rigmodules.markup.get_markup(_get_selected_joints()).items():
         print(f"{joint}: {markup}")
 
 
@@ -1436,8 +1437,8 @@ _MARKUP_NAME = re.compile(r"^(?P<name>[A-Za-z][A-Za-z0-9]*)_(?P<number>\d+)_(?P<
 def mark_joints_from_names(joints: list[str], export: bool = True, skin: bool = True) -> dict[str, str]:
     """Marks each joint named <name>_<number>_<side>_<suffix> (arm_00_L_JNT; a namespace is ignored) with usage
     <name>_<number>, the side the L, R or M names, and export and skin. A joint whose name does not fit is not marked:
-    it is a RuntimeError naming every one, raised before any joint is marked. Existing markup is replaced. Returns
-    each joint's usage."""
+    it is a RuntimeError naming every one, raised before any joint is marked. Existing markup is replaced. One undo
+    step. Returns each joint's usage."""
     parsed: dict[str, tuple[str, str]] = {}
     unfit = []
     for joint in joints:
@@ -1449,8 +1450,13 @@ def mark_joints_from_names(joints: list[str], export: bool = True, skin: bool = 
     if unfit:
         raise RuntimeError("These joints are not named <name>_<number>_<L, R or M>_<suffix>, so none were marked: "
                            + ", ".join(unfit))
-    for joint, (usage, side) in parsed.items():
-        cmds.rigJointMarkup(joint, usage=usage, side=side, export=export, skin=skin)
+    current = rigmodules.markup.get_markup(list(parsed))
+    with undo_chunk("markJointsFromNames"):
+        for joint, (usage, side) in parsed.items():
+            if current[joint] is None:
+                rigmodules.markup.add_markup(joint, rigmodules.markup.JointMarkup(usage, side, export, skin))
+            else:
+                rigmodules.markup.edit_markup([joint], usage=usage, side=side, export=export, skin=skin)
     return {joint: usage for joint, (usage, _side) in parsed.items()}
 
 
@@ -1463,7 +1469,7 @@ def mark_joints_from_names_interactive() -> dict[str, str]:
 
 def remove_joint_markup_interactive() -> None:
     """Removes the markup of the selected joints."""
-    cmds.rigJointMarkup(*_get_selected_joints(), remove=True)
+    rigmodules.markup.remove_markup(_get_selected_joints())
 
 
 _MIRROR_SOURCE_SUFFIX = "_L_JNT"
@@ -1551,10 +1557,9 @@ def _mirror_joints(joints: list[str], targets: dict[str, tuple[str, str | None]]
     for index, joint in enumerate(joints):
         new_name = targets[joint][0]
         results.append(cmds.ls(cmds.rename(f"{mirror_prefix}{index}", new_name), long=True)[0])
-    for node in results:
-        side = cmds.rigJointMarkup(node, query=True, side=True)[0]
-        if side:
-            cmds.rigJointMarkup(node, edit=True, side=bmaya.core.constants.OPPOSITE_SIDES.get(side, side))
+    for node, markup in rigmodules.markup.get_markup(results).items():
+        if markup is not None:
+            rigmodules.markup.edit_markup([node], side=bmaya.core.constants.OPPOSITE_SIDES.get(markup.side, markup.side))
     cmds.select(results, replace=True)
     return results
 
@@ -1605,7 +1610,7 @@ def add_twist_joints(start: str, end: str, count: int, name: str, skin: bool = T
         raise RuntimeError("Can't add the joints: " + ", ".join(taken) + " already exist(s).")
     first = cmds.xform(start, query=True, worldSpace=True, translation=True)
     last = cmds.xform(end, query=True, worldSpace=True, translation=True)
-    markup_side = cmds.rigJointMarkup(start, query=True, side=True)[0]
+    start_markup = rigmodules.markup.get_markup([start])[start]
     radius = cmds.getAttr(f"{start}.radius")
     with undo_chunk("addTwistJoints"):
         joints = []
@@ -1616,8 +1621,9 @@ def add_twist_joints(start: str, end: str, count: int, name: str, skin: bool = T
             # relative: a plain parent keeps the world orientation by writing a joint orient, and these share start's
             joint = cmds.parent(joint, start, relative=True)[0]
             cmds.xform(joint, worldSpace=True, translation=[a + (b - a) * fraction for a, b in zip(first, last)])
-            if markup_side:
-                cmds.rigJointMarkup(joint, usage=f"{name}_{index:02d}", side=markup_side, export=True, skin=skin)
+            if start_markup is not None:
+                markup = rigmodules.markup.JointMarkup(f"{name}_{index:02d}", start_markup.side, export=True, skin=skin)
+                rigmodules.markup.add_markup(joint, markup)
             joints.append(cmds.ls(joint, long=True)[0])
         cmds.select(joints, replace=True)
     return joints

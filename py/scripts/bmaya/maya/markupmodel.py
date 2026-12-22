@@ -2,7 +2,7 @@
 that edit it across all of the selected joints (RigModules design/asset-editor.md, D61).
 
 No Qt. A view connects to changed and reads summary, fields, marked, unmarked, controls, usages and warnings. Joint
-markup is edited through RigModules' rigJointMarkup. Control markup is shown and never edited, because the build owns it
+markup is read and edited through rigmodules.markup. Control markup is shown and never edited, because the build owns it
 and it is unique per rig (RigModules D25). The model reads the scene only while it is active, which the window sets for
 the tab that is showing, so selecting in a big scene costs nothing when the tab is not.
 
@@ -12,9 +12,10 @@ namespace the same pair is refused before it touches anything.
 
 from __future__ import annotations
 
-import json
+import dataclasses
 
 import maya.cmds as cmds
+import rigmodules.markup
 import rigmodules.query
 
 import bmaya.core.constants
@@ -91,11 +92,8 @@ class MarkupModel(TabModel):
     def _read_scene(self) -> dict[str, dict]:
         """The markup of every marked joint in the scene, by long name: one command, so a selection change in a
         scene with many joints stays cheap."""
-        joints = cmds.ls(type="joint", long=True) or []
-        if not joints:
-            return {}
-        raw = cmds.rigJointMarkup(*joints, query=True) or []
-        return {joint: json.loads(text) for joint, text in zip(joints, raw) if text}
+        markups = rigmodules.markup.get_markup(cmds.ls(type="joint", long=True) or [])
+        return {joint: dataclasses.asdict(markup) for joint, markup in markups.items() if markup is not None}
 
     def _read_controls(self, nodes: list[str]) -> list[rigmodules.query.RigControl]:
         controls = []
@@ -137,7 +135,7 @@ class MarkupModel(TabModel):
         value = self._check_value(name, value)
         if name in ("usage", "side"):
             self._check_unique({joint: {**self.marked[joint], name: value} for joint in targets})
-        self._undoable("Set Joint Markup", lambda: cmds.rigJointMarkup(*targets, edit=True, **{name: value}))
+        self._undoable("Set Joint Markup", lambda: rigmodules.markup.edit_markup(targets, **{name: value}))
         self.refresh()
 
     def add_markup(self, usage: str, side: str = "Center", export: bool = True, skin: bool = True,
@@ -159,7 +157,7 @@ class MarkupModel(TabModel):
 
         def create() -> None:
             for joint, name in zip(targets, usages):
-                cmds.rigJointMarkup(joint, usage=name, side=side, export=bool(export), skin=bool(skin))
+                rigmodules.markup.add_markup(joint, rigmodules.markup.JointMarkup(name, side, bool(export), bool(skin)))
 
         self._undoable("Add Joint Markup", create)
         self.refresh()
@@ -171,7 +169,7 @@ class MarkupModel(TabModel):
         targets = list(self.marked)
         if not targets:
             raise RuntimeError("None of the selected joints has markup.")
-        self._undoable("Remove Joint Markup", lambda: cmds.rigJointMarkup(*targets, remove=True))
+        self._undoable("Remove Joint Markup", lambda: rigmodules.markup.remove_markup(targets))
         self.refresh()
         return targets
 

@@ -205,7 +205,7 @@ class MenuScripts(unittest.TestCase):
             self.run_tool("Print Joint Markup", self.joints)
         lines = out.getvalue().splitlines()
         self.assertEqual(len(lines), len(self.joints))
-        self.assertIn('hero:spine1_00_M_JNT: {"export":true,"markupVersion":1,"side":"Center","skin":true,"usage":"spine1"}', lines)
+        self.assertIn("hero:spine1_00_M_JNT: JointMarkup(usage='spine1', side='Center', export=True, skin=True)", lines)
 
     def test_add_twist_joints_fills_in_the_form_and_adds_joints_between_the_selection(self):
         import bmaya.maya.assettools
@@ -270,6 +270,19 @@ class MenuScripts(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "odd_JNT"):
             self.run_tool("Mark Joints from Names", [good, bad])
         self.assertEqual(cmds.rigJointMarkup(good, query=True, usage=True), [""])
+
+    def test_mark_joints_from_names_replaces_markup_in_one_undo_step(self):
+        cmds = self.cmds
+        cmds.undoInfo(state=True, infinity=True)
+        cmds.select(clear=True)
+        marked = cmds.joint(name="shoulder_00_L_JNT", position=(0, 0, 0))
+        unmarked = cmds.joint(name="hip_01_R_JNT", position=(1, 0, 0))
+        cmds.rigJointMarkup(marked, usage="old", side="Center", export=False, skin=False)
+        self.run_tool("Mark Joints from Names", [marked, unmarked])
+        self.assertEqual(cmds.rigJointMarkup(marked, unmarked, query=True, usage=True), ["shoulder_00", "hip_01"])
+        self.assertIn('"export":true', cmds.rigJointMarkup(marked, query=True)[0])
+        cmds.undo()
+        self.assertEqual(cmds.rigJointMarkup(marked, unmarked, query=True, usage=True), ["old", ""])
 
     def test_joint_tools_need_joints(self):
         with self.assertRaises(RuntimeError):
