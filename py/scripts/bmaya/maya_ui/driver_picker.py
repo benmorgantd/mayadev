@@ -18,7 +18,7 @@ import bmaya.core.log
 import bmaya.core.nodenames
 import bmaya.maya.rigpanel
 from bmaya.maya_ui import theme
-from bmaya.maya_ui.widgets import CollapsibleSection
+from bmaya.maya_ui.widgets import CollapsibleSection, show_message
 
 SIDE_COLORS = {"Right": "#c0504d", "Center": "#c9a227", "Left": "#3b78c4"}   # a side with no coloured control shows its usual colour
 ID_ROLE = QtCore.Qt.ItemDataRole.UserRole
@@ -405,8 +405,7 @@ class DriverPicker(QtWidgets.QDialog):
         self._show_status(text, error)
 
     def _show_status(self, text: str, error: bool) -> None:
-        self.status_label.setText(text)
-        self.status_label.setStyleSheet(f"color: {theme.DARK.error};" if error else "")
+        show_message(self.status_label, text, error)
 
     def _on_selection_changed(self) -> None:
         if not self._rebuilding:

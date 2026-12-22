@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from PySide6 import QtWidgets
 
 from bmaya.maya_ui import theme
-from bmaya.maya_ui.widgets import ERROR_STYLE, DataclassForm
+from bmaya.maya_ui.widgets import DataclassForm, show_message
 
 
 def _no_parent() -> QtWidgets.QWidget | None:
@@ -65,7 +65,6 @@ class FormDialog(QtWidgets.QDialog):
         self.form = DataclassForm(value, self)
         layout.addWidget(self.form)
         self.problem = QtWidgets.QLabel("")
-        self.problem.setStyleSheet(ERROR_STYLE)
         layout.addWidget(self.problem)
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -77,6 +76,6 @@ class FormDialog(QtWidgets.QDialog):
         try:
             self.result_value = self.form.value()
         except ValueError as err:
-            self.problem.setText(str(err))
+            show_message(self.problem, str(err), True)
             return
         super().accept()

@@ -24,7 +24,6 @@ from bmaya.core.tool_registry import unwrap_optional
 from bmaya.maya_ui import theme
 
 SPIN_LIMIT = 1_000_000_000
-ERROR_STYLE = f"color: {theme.DARK.error};"
 ICON_BUTTON_SIZE = 32   # a NoticeBar's icon button, in pixels
 LIST_POPUP_MIN_WIDTH = 260   # a ListPopup's list, in pixels
 LIST_POPUP_MIN_HEIGHT = 120
@@ -36,6 +35,12 @@ def menu_action(menu: QtWidgets.QMenu, text: str) -> QtGui.QAction:
     action = QtGui.QAction(text, menu)
     menu.addAction(action)
     return action
+
+
+def show_message(label: QtWidgets.QLabel, text: str, error: bool) -> None:
+    """Sets a label's text, as the error pill when it reports a problem. An empty label never shows a pill."""
+    label.setText(text)
+    theme.set_flag(label, "error", error and bool(text))
 
 
 def show_text_dialog(parent: QtWidgets.QWidget | None, title: str, text: str) -> QtWidgets.QDialog:
@@ -509,7 +514,7 @@ class SignatureForm(QtWidgets.QWidget):
 
     def _add_stale_row(self, name: str, value: object) -> None:
         label = QtWidgets.QLabel(f"{name} = {json.dumps(value)}  (not a parameter any more)")
-        label.setStyleSheet(ERROR_STYLE)
+        theme.set_flag(label, "error", True)
         remove = QtWidgets.QPushButton("Remove")
         remove.clicked.connect(lambda: self.remove_stale(name))
         self._stale[name] = (value, label, remove)

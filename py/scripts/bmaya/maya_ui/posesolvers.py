@@ -132,7 +132,6 @@ class NewSolverDialog(QtWidgets.QDialog):
 
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
-        self.error_label.setProperty("error", True)
         layout.addWidget(self.error_label)
         self.check_label = QtWidgets.QLabel()   # the dry run's answer: not an error, so not in the error colour
         self.check_label.setWordWrap(True)
@@ -315,7 +314,7 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.add_driver()
         self.add_target()
         report = self.session.check_edit(**self.values()) if self.editing else self.session.check_entry(**self.values())
-        self.error_label.setText("\n".join(report.errors))
+        widgets.show_message(self.error_label, "\n".join(report.errors), True)
         self.check_label.setText("\n".join(f"Note: {note}" for note in report.notes) if report.ok and report.notes
                                  else "No problems found." if report.ok else "")
         return report
@@ -332,9 +331,9 @@ class NewSolverDialog(QtWidgets.QDialog):
             else:
                 self.session.build_entry(**self.values())
         except RuntimeError as error:   # PoseSolverError is one
-            self.error_label.setText(str(error))
+            widgets.show_message(self.error_label, str(error), True)
             return
-        self.error_label.setText("")
+        widgets.show_message(self.error_label, "", True)
         self.accept()
 
 
@@ -743,8 +742,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
 
     def _set_status(self, text: str, error: bool) -> None:
         """The status line: its text, and the error colour on or off (applied, so a red line does not stay red)."""
-        self.status_label.setText(text)
-        theme.set_flag(self.status_label, "error", error)
+        widgets.show_message(self.status_label, text, error)
 
     def show_error(self, text: str) -> None:
         """The status line in the error colour."""

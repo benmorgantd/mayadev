@@ -16,7 +16,7 @@ from bmaya.core.tool_registry_edit import RegistryEditSession, STATUS_OK
 from bmaya.maya_ui import host
 import bmaya.maya_ui.helpmenu
 from bmaya.maya_ui.qtbase import SimpleWindow
-from bmaya.maya_ui.widgets import ERROR_STYLE, SignatureForm
+from bmaya.maya_ui.widgets import SignatureForm, show_message
 
 OBJECT_NAME = "bmayaRegistryEditor"
 ID_ROLE = QtCore.Qt.ItemDataRole.UserRole
@@ -35,7 +35,6 @@ class NewToolDialog(QtWidgets.QDialog):
         self.input_id.setPlaceholderText("area.topic.action, for example rigmodules.pose.flip")
         self.input_name = QtWidgets.QLineEdit()
         self.problem = QtWidgets.QLabel("")
-        self.problem.setStyleSheet(ERROR_STYLE)
         layout.addRow("Id:", self.input_id)
         layout.addRow("Name:", self.input_name)
         layout.addRow(self.problem)
@@ -51,7 +50,7 @@ class NewToolDialog(QtWidgets.QDialog):
     def _validate(self) -> None:
         tool_id = self.input_id.text()
         message = self._session.id_problem(tool_id) if tool_id else ""
-        self.problem.setText(message)
+        show_message(self.problem, message, True)
         valid = bool(tool_id) and not message and bool(self.input_name.text().strip())
         self.buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setEnabled(valid)
 
@@ -251,8 +250,7 @@ class ToolManagerWindow(SimpleWindow):
         """The status line and Run, which wait for a status of OK, and the picked tool's name in the list."""
         status = self.session.status()
         ok = status == STATUS_OK
-        self.label_status.setText(status)
-        self.label_status.setStyleSheet("" if ok else ERROR_STYLE)
+        show_message(self.label_status, status, not ok)
         self.btn_execute.setEnabled(ok)
         tool = self.session.tool
         item = self._list_item(tool.id) if tool else None
