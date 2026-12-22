@@ -78,8 +78,8 @@ class GuidesModel:
         self.changed.emit()
 
     def hide_helpers(self) -> None:
-        """Keeps the outliner readable: a guide's other pins, roll pins and drawing, and its sockets that no guide hangs from,
-        are hidden there. A socket with a guide under it stays shown, because Maya hides a hidden node's whole subtree and
+        """Keeps the outliner readable: a guide's other pins and drawing, and its sockets that no guide hangs from, are hidden there.
+        The roll pins (the shared one and each joint's) stay shown: an author turns them to fix a joint's orientation. A socket with a guide under it stays shown, because Maya hides a hidden node's whole subtree and
         would take the guide with it. Only the outliner row changes (hiddenInOutliner); the viewport and the solver do not.
         Not undoable, and only for the guides the scene has when the tab reads it."""
         cmds.undoInfo(stateWithoutFlush=False)
@@ -87,12 +87,18 @@ class GuidesModel:
             for guide in self.guides:
                 name = guide["name"]
                 for child in cmds.listRelatives(name, children=True, type="transform", fullPath=True) or []:
-                    if child.rsplit("|", 1)[-1].startswith(name + "_socket"):
+                    short = child.rsplit("|", 1)[-1]
+                    nodes = [child]
+                    if short.startswith(name + "_socket"):
                         hidden = not cmds.listRelatives(child, children=True, type="transform")
+                    elif short == name + "_roll":
+                        hidden = False
+                        nodes += cmds.listRelatives(child, children=True, type="transform", fullPath=True) or []
                     else:
                         hidden = True
-                    if bool(cmds.getAttr(child + ".hiddenInOutliner")) != hidden:
-                        cmds.setAttr(child + ".hiddenInOutliner", hidden)
+                    for node in nodes:
+                        if bool(cmds.getAttr(node + ".hiddenInOutliner")) != hidden:
+                            cmds.setAttr(node + ".hiddenInOutliner", hidden)
         finally:
             cmds.undoInfo(stateWithoutFlush=True)
 

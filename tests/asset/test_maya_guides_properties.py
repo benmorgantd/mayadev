@@ -73,6 +73,8 @@ class GuideProperties(unittest.TestCase):
         self.assertFalse(hidden(f"{parent}_socket2"))
         self.assertTrue(hidden(f"{parent}_pin1"))
         self.assertTrue(hidden(f"{parent}_draw"))
+        self.assertFalse(hidden(f"{parent}_roll"))
+        self.assertFalse(hidden(f"{parent}_roll2"))
         self.assertFalse(hidden(parent))
         self.assertFalse(hidden(child))
         self.assertEqual(self.cmds.undoInfo(query=True, undoName=True), before)   # hiding is not an undo step

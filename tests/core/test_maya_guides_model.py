@@ -107,14 +107,16 @@ class GuidesModelProperties(unittest.TestCase):
     def test_the_outliner_hides_the_helpers_and_the_sockets_no_guide_hangs_from(self):
         fake = FakeCmds([chain("a_00_M_GDE")])
         fake.tree = {"a_00_M_GDE": ["a_00_M_GDE_pin1", "a_00_M_GDE_roll", "a_00_M_GDE_draw", "a_00_M_GDE_socket0", "a_00_M_GDE_socket1"],
-                     "a_00_M_GDE_socket1": ["b_00_M_GDE"]}
+                     "a_00_M_GDE_socket1": ["b_00_M_GDE"], "a_00_M_GDE_roll": ["a_00_M_GDE_roll0", "a_00_M_GDE_roll1"]}
+        fake.hidden = {"a_00_M_GDE_roll": True, "a_00_M_GDE_roll1": True}   # hidden by an earlier version
         with mock.patch.object(bmaya.maya.guidesmodel, "cmds", fake), \
                 mock.patch.object(bmaya.core.asset.guidepresets, "list_presets", return_value=[]):
             model = bmaya.maya.guidesmodel.GuidesModel(bmaya.core.asset.context.AssetContext(os.path.join(os.path.dirname(__file__), "no_projects")),
                                                        bmaya.core.observable.Event())
             model.refresh()
         self.assertEqual(sorted(name for name, hidden in fake.hidden.items() if hidden),
-                         ["a_00_M_GDE_draw", "a_00_M_GDE_pin1", "a_00_M_GDE_roll", "a_00_M_GDE_socket0"])
+                         ["a_00_M_GDE_draw", "a_00_M_GDE_pin1", "a_00_M_GDE_socket0"])
+        self.assertFalse(any(fake.hidden.get(name) for name in ("a_00_M_GDE_roll", "a_00_M_GDE_roll0", "a_00_M_GDE_roll1")), "the roll pins show")
         self.assertFalse(fake.hidden.get("a_00_M_GDE_socket1", False))
 
     def model(self, guides, selected):
