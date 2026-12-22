@@ -180,6 +180,26 @@ def steps_rest():
     pump(500)
     check(len(window.session.guides.guides) == 4, "Tools > Duplicate made a fourth guide")
     shot(window, "4_tools")
+
+    # A drag on the Shape pins of a curve chain applies each step directly, and one undo takes the drag back.
+    cmds.select("arm_00_M_GDE", replace=True)
+    pump(500)
+
+    def shape_pins():
+        return next(guide["shapeCount"] for guide in window.session.guides.guides if guide["name"] == "arm_00_M_GDE")
+
+    before = shape_pins()
+    pinsbox = tab.properties_form.editors["shapeCount"]
+    pinsbox.scrub_started.emit()
+    pinsbox.nudged.emit(1.0)
+    pinsbox.nudged.emit(1.0)    # the chain has 5 joints, so 5 shape pins is refused by the command and the status line says so
+    pinsbox.scrub_finished.emit()
+    pump(400)
+    check(shape_pins() == before + 1, "a drag on Shape pins applied a step and the next one, over the limit, was refused: %d to %d" % (before, shape_pins()))
+    check(window.status_label.text() != "", "the refusal is on the status line: %s" % window.status_label.text())
+    cmds.undo()
+    window.session.guides.refresh()
+    check(shape_pins() == before, "one Maya undo takes the whole Shape pins drag back: %d" % shape_pins())
     check([action.text() for action in tab.load_menu.actions()] == [] and not tab.load_menu.isEnabled(),
           "with no presets the Load submenu is empty and off")
     popups(window, tab)

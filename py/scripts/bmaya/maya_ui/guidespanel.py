@@ -370,11 +370,11 @@ class GuidesPanel(QtWidgets.QScrollArea):
 
     def _on_field_nudged(self, name: str, amount: float) -> None:
         """A middle-button drag on a number field: the value, shifted by amount, goes through the same edit. A mixed field is not
-        nudged (there is no one value to shift), and the shape pins are not yet."""
-        if name == "shapeCount":
-            return
+        nudged (there is no one value to shift): the status line says so."""
         current = self.properties_form.values().get(name)
         if current is None:
+            if self.properties_form.specs[name].label and self.properties_form.editors[name].isEnabled():
+                self._status(f"{self.properties_form.specs[name].label} is Mixed: type a value to set it on every selected guide.")
             return
         self._on_field_edited(name, max(2, int(current + amount)))
 

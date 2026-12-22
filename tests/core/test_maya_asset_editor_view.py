@@ -1387,13 +1387,25 @@ class EditorView(unittest.TestCase):
         self.assertEqual(session.guides.calls, [("scrub", True), ("apply", (("setRigGuideJointCount", "hand_00_L_GDE", (("jointCount", 3),)),)),
                                                 ("scrub", False)])
 
-    def test_a_drag_does_not_nudge_a_mixed_field_or_one_that_shows_a_report(self):
+    def test_a_drag_on_the_shape_pins_nudges_them_like_the_joint_count(self):
+        session = FakeSession(self.root)
+        session.guides.guides[2].update({"placement": "curve", "fit": "cv", "shapeCount": 4})
+        session.guides.selected = ["spine_00_M_GDE"]
+        tab = self.window(session).guides_tab
+        edit = tab.properties_form.editors["shapeCount"]
+        edit.scrub_started.emit()
+        edit.nudged.emit(1.0)
+        edit.scrub_finished.emit()
+        self.assertEqual(session.guides.calls, [("scrub", True), ("apply", (("setRigGuidePlacement", "spine_00_M_GDE", (("shapeCount", 5),)),)),
+                                                ("scrub", False)])
+
+    def test_a_drag_on_a_mixed_field_changes_nothing_and_the_status_line_says_why(self):
         session = FakeSession(self.root)
         session.guides.selected = ["arm_00_L_GDE", "hand_00_L_GDE", "spine_00_M_GDE"]
-        tab = self.window(session).guides_tab
-        tab.properties_form.field_nudged.emit("jointCount", 1.0)    # the chains disagree: Mixed
-        tab.properties_form.field_nudged.emit("shapeCount", 1.0)    # (changes with the next commit)
+        window = self.window(session)
+        window.guides_tab.properties_form.field_nudged.emit("jointCount", 1.0)    # the chains disagree: Mixed
         self.assertEqual(session.guides.calls, [])
+        self.assertIn("Joints is Mixed", window.status_label.text())
 
     def test_a_folded_section_is_as_tall_as_its_title_bar_and_the_tree_folds(self):
         from PySide6 import QtWidgets
