@@ -10,11 +10,11 @@ import shutil
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import projects  # noqa: E402  (also adds py/scripts)
 
-from bmaya.core.asset import Asset, Project, textures, versions  # noqa: E402
+from bmaya.core.asset import Asset, textures, versions  # noqa: E402
 from bmaya.core.asset.textures import Image, Material, MeshEntry, Slot, TextureMap, TexturesError  # noqa: E402
 
 
@@ -222,15 +222,8 @@ class PackedChannels(unittest.TestCase):
 class ImportImages(unittest.TestCase):
 
     def setUp(self):
-        temp = tempfile.mkdtemp(prefix="bmaya_textures_import_")
-        self.addCleanup(shutil.rmtree, temp, True)
+        temp, self.root = projects.temp_projects(self, "bmaya_textures_import_")[:2]
         self.temp = temp
-        self.root = os.path.join(temp, "projects")
-        patcher = mock.patch.dict(os.environ, {"RIGGING_PROJECT_DIR": self.root,
-                                               "BMAYA_VERSIONS_DIR": os.path.join(temp, "versions")})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        Project.create(os.path.join(self.root, "shooter", "main"))
         self.hero = Asset.create("shooter\\main\\characters\\hero", "Character")
         self.folder = self.hero.path("textures", "default")
         self.scans = os.path.join(temp, "scans")

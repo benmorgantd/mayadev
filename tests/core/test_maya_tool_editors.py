@@ -12,7 +12,8 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 try:
     import maya.standalone
@@ -26,13 +27,8 @@ class EditorTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if maya is None:
-            raise unittest.SkipTest("needs mayapy")
-        # The QApplication comes first: standalone Maya otherwise starts a QCoreApplication, which can't host
-        # widgets, and creating one then aborts the process.
-        from PySide6 import QtWidgets
-        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        maya.standalone.initialize(name="python")
+        mayaenv.qapp()   # before standalone (support.mayaenv)
+        mayaenv.standalone()
 
     def setUp(self):
         self.temp = tempfile.mkdtemp(prefix="bmaya_editors_")

@@ -7,20 +7,14 @@ plugin is needed. It needs the rigmodules package on the path (RigModules.mod). 
 
 import json
 import os
-import shutil
 import sys
-import tempfile
 import types
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv, projects  # noqa: E402  (also adds py/scripts)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core"))
-
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
 
 HERO = "shooter\\main\\characters\\hero"
 NS = "hero_game"
@@ -29,15 +23,8 @@ RAISE = {"name": "raise90", "drivers": {"armFk_00_L_MOD.start": {"rotate": [0, 0
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    import maya.cmds as cmds
-    if not hasattr(cmds, "about"):
-        maya.standalone.initialize(name="python")
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.standalone()
+    mayaenv.require_rigmodules()
 
 
 class PosesRow(unittest.TestCase):
@@ -53,13 +40,7 @@ class PosesRow(unittest.TestCase):
         import bmaya.maya.posesolvertools
         from fake_posesolver_commands import FakeCommands
 
-        temp = tempfile.mkdtemp(prefix="bmaya_asset_poses_")
-        self.addCleanup(shutil.rmtree, temp, True)
-        root = os.path.join(temp, "projects")
-        patcher = mock.patch.dict(os.environ, {"RIGGING_PROJECT_DIR": root, "BMAYA_VERSIONS_DIR": os.path.join(temp, "versions")})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        bmaya.core.asset.Project.create(os.path.join(root, "shooter", "main"))
+        projects.temp_projects(self, "bmaya_asset_poses_")
         self.asset = bmaya.core.asset.Asset.create(HERO, "Character")
         self.asset.add_rig("game", bmaya.core.asset.records.SkeletonRef("default"))
         self.prompts = bmaya.core.prompts

@@ -5,49 +5,20 @@ and the rigmodules package on the path (RigModules.mod puts it there). Skipped w
 Run with tests/asset/run.bat.
 """
 
-import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv, projects, rigs  # noqa: E402  (also adds py/scripts)
 
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
-
-PLUGIN = os.environ.get("RIGMODULES_PLUGIN", "")
-TEMPLATE = {
-    "rigVersion": 1,
-    "rigTemplateName": "RigPanelTest",
-    "rigName": "game",
-    "rigAuthor": "tests",
-    "rigModules": [
-        {"moduleType": "FkChain", "name": "spine_00_M_MOD", "shapeType": "Box",
-         "moduleArgs": {"joints": [["Center", "spine1"], ["Center", "spine2"]]}},
-        {"moduleType": "FkChain", "name": "arm_00_L_MOD", "side": "Left", "shapeType": "Circle", "mirror": True,
-         "moduleArgs": {"joints": [["Left", "arm"]]}, "parentStructure": {"start": "spine_00_M_MOD.end"}},
-    ],
-}
+TEMPLATE = rigs.spine_arm_template("RigPanelTest")
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    if not os.path.isfile(PLUGIN):
-        raise unittest.SkipTest("set RIGMODULES_PLUGIN to a RigModules.mll")
-    maya.standalone.initialize(name="python")
-    from maya import cmds
-    if not cmds.pluginInfo(PLUGIN, query=True, loaded=True):
-        cmds.loadPlugin(PLUGIN)
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.load_plugin()
+    mayaenv.require_rigmodules()
 
 
 class RigPanelBase(unittest.TestCase):
@@ -64,11 +35,8 @@ class RigPanelBase(unittest.TestCase):
         self.posetools = bmaya.maya.posetools
         self.rigpanel = bmaya.maya.rigpanel
         self.query = rigmodules.query
-        temp = tempfile.mkdtemp(prefix="bmaya_rig_panel_")
-        self.addCleanup(shutil.rmtree, temp, True)
-        self.template = os.path.join(temp, "template.json").replace("\\", "/")
-        with open(self.template, "w", encoding="utf-8") as handle:
-            json.dump(TEMPLATE, handle)
+        temp = projects.temp_dir(self, "bmaya_rig_panel_")
+        self.template = rigs.write_json(os.path.join(temp, "template.json").replace("\\", "/"), TEMPLATE)
         cmds.file(new=True, force=True)
 
     def tearDown(self):
@@ -80,20 +48,7 @@ class RigPanelBase(unittest.TestCase):
         """Builds the template on a new skeleton with a spine and a left and right arm. Returns the rig root."""
         cmds = self.cmds
         name = asset_id.split("\\")[-1]
-        cmds.namespace(add=f"skel_{name}")
-        cmds.select(clear=True)
-        spine1 = cmds.joint(name=f":skel_{name}:spine1_00_M_JNT", position=(0, 10, 0))
-        cmds.rigJointMarkup(spine1, usage="spine1", side="Center", export=True, skin=True)
-        spine2 = cmds.joint(name=f":skel_{name}:spine2_00_M_JNT", position=(0, 12, 0))
-        cmds.rigJointMarkup(spine2, usage="spine2", side="Center", export=True, skin=True)
-        joints = [spine1, spine2]
-        for side, x in (("Left", 2), ("Right", -2)):
-            cmds.select(spine2, replace=True)
-            joint = cmds.joint(name=f":skel_{name}:arm_00_{side[0]}_JNT", position=(x, 12, 0))
-            cmds.rigJointMarkup(joint, usage="arm", side=side, export=True, skin=True)
-            joints.append(joint)
-        cmds.createRigFromTemplate(*joints, template=self.template, asset=asset_id, namespace=name)
-        cmds.select(clear=True)
+        rigs.build_spine_arm_rig(cmds, asset_id, self.template)
         return self.query.get_rigs(name)[0].rig_root
 
 
@@ -324,8 +279,7 @@ class LimbPanel(RigPanelBase):
 
     def setUp(self):
         super().setUp()
-        with open(self.template, "w", encoding="utf-8") as handle:
-            json.dump(LIMB_TEMPLATE, handle)
+        rigs.write_json(self.template, LIMB_TEMPLATE)
         cmds = self.cmds
         cmds.namespace(add="skel_hero")
         self.joints = {}

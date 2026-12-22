@@ -10,31 +10,16 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
-
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
-
-PLUGIN = os.environ.get("RIGMODULES_PLUGIN", "")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    if not os.path.isfile(PLUGIN):
-        raise unittest.SkipTest("set RIGMODULES_PLUGIN to a RigModules.mll")
-    maya.standalone.initialize(name="python")
+    mayaenv.load_plugin()
     from maya import cmds
-    if not cmds.pluginInfo(PLUGIN, query=True, loaded=True):
-        cmds.loadPlugin(PLUGIN)
     if not hasattr(cmds, "setRigGuidePlacement"):
         raise unittest.SkipTest("this RigModules.mll has no setRigGuidePlacement")
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.require_rigmodules()
 
 
 class GuideProperties(unittest.TestCase):

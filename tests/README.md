@@ -76,15 +76,26 @@ The mayadev tests use `unittest`. Most of them need nothing but Python, and the 
 
 Not covered: the reload half of dev reload, the Qt classes other than the two tool editors, skinning, most joint tools and the generic utilities ([`../docs/status.md`](../docs/status.md#test-coverage) lists proposed tests).
 
+## Shared support
+
+`tests/support/` holds what more than one test file needs. A file puts the `tests` folder on `sys.path` and imports from it, which also adds `py/scripts`.
+
+| Module | Holds |
+|---|---|
+| `support.mayaenv` | `standalone()`, `qapp()`, `load_plugin()` and `require_rigmodules()`, each skipping the test when what it needs is missing |
+| `support.rigs` | `spine_template` and `spine_arm_template`, the skeletons they are built on, `build_spine_arm_rig` and `write_json` |
+| `support.projects` | `temp_dir`, and `temp_projects`: a temporary projects root and local versions folder with one project |
+| `support.guicheck` | The manual GUI Maya checks: `run()` for `run.py`, and `check`, `log`, `pump`, `shot` and `start()` for `check.py` |
+
 ## Writing a test
 
-- A test of anything in `bmaya.core` is plain Python: `bmaya.core.asset` in `tests/asset/test_asset_*.py`, the rest in `tests/core/test_core_*.py`. Add `py/scripts` to `sys.path` as the existing files do. It must not import `maya`.
-- A test that needs Maya goes in `test_maya_*.py` in the same folder. Initialize `maya.standalone` once for the class, load the plugin from `RIGMODULES_PLUGIN`, and `skipTest` when either is missing, as `test_maya_rigmodules_menu.py` does.
+- A test of anything in `bmaya.core` is plain Python: `bmaya.core.asset` in `tests/asset/test_asset_*.py`, the rest in `tests/core/test_core_*.py`. Add `py/scripts` to `sys.path`, or import from `support`, as the existing files do. It must not import `maya`.
+- A test that needs Maya goes in `test_maya_*.py` in the same folder. Call `mayaenv.load_plugin()` in `setUpModule` or `setUpClass`: it starts `maya.standalone` once, loads the plugin from `RIGMODULES_PLUGIN` and skips when either is missing. Without the plugin, call `mayaenv.standalone()`.
 - File names matter: the batch files discover `test_asset_*.py` and `test_maya_*.py` separately, so a Maya test named `test_asset_*` runs in plain Python and fails.
-- Use a temporary directory for every file a test writes, and remove it with `addCleanup`. Point `BMAYA_VERSIONS_DIR` and `RIGGING_PROJECT_DIR` at temporary folders so a test never touches real assets or the machine's version copies.
+- Use a temporary directory for every file a test writes, and remove it with `addCleanup`. `projects.temp_projects` points `BMAYA_VERSIONS_DIR` and `RIGGING_PROJECT_DIR` at temporary folders so a test never touches real assets or the machine's version copies.
 - Answer a tool's questions with a `bmaya.core.prompts.ScriptedPrompter`, never a mock of a dialog. A function called directly takes it as `prompter=` (`self.answers(...)` in `test_maya_asset_tools.py`), and its `asked` list holds each question, for checking a dialog's starting folder or a confirm's button. A tool run by id through `run_tool` gets its answers through the prompter slot (`with self.answers(...)` in `test_maya_rigmodules_menu.py`, which also fails on unused answers). With no prompter, a question raises `PromptError`, which is how a test shows a tool asks nothing.
 - Write expected values by hand, not by recording what the code produced.
 - A new menu tool changes the tool count in the layout test, and needs its function tested. `check_calls` already checks that its call resolves.
 - A test that registers a slot (the prompter, the log writers, the reload hooks) resets it in a cleanup.
-- A test of a Qt window in mayapy creates the `QApplication` **before** `maya.standalone.initialize`, as `test_maya_tool_editors.py` does. Standalone otherwise starts a `QCoreApplication`, and creating a widget aborts the process. Set `QT_QPA_PLATFORM=offscreen`, and make a `QMessageBox` a test failure unless the test expects it.
+- A test of a Qt window in mayapy calls `mayaenv.qapp()` **before** `mayaenv.standalone()`, as `test_maya_tool_editors.py` does. Standalone otherwise starts a `QCoreApplication`, and creating a widget aborts the process. Set `QT_QPA_PLATFORM=offscreen`, and make a `QMessageBox` a test failure unless the test expects it.
 - A change to a registry or layout format adds an update step and a test with a file of the old version.
