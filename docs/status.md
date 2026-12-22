@@ -21,15 +21,16 @@ Verdicts: **Keep** (current, in use), **Deprecated** (replaced, kept for now), *
 | Events registry | `maya/eventsregistry.py` | Keep | Used by the active rig tracker |
 | Qt layer | `maya_ui/host.py`, `qtbase.py`, `prompter.py`, `widgets.py` | Keep | In use. The host, prompter and forms are tested offscreen; `qtbase` apart from what the editors use is not. `Tree` and `TreeItem` stay for the Menu Editor |
 | Joint authoring | `maya/rigging/joint.py` | Keep the tools | One function is hard-coded (below). `label_joints` is replaced by `cmds.rigJointMarkup` |
-| Skinning | `maya/rigging/weights/` | Adapt | Not in any menu. Nothing imports `weightio` or `weightutils`. Three files are Python 2 (below). Weight files for rigs are RigModules' (`saveRigSkinWeights`), so these are the editing tools, not the file format |
-| Generic Maya utils | `maya/util/` | Keep the generic ones | Nothing imports them except `nameUtils`, by `joint.py`. Libraries for scripts run by hand |
-| `matrixConstraint.py` | `maya/util/` | Unused | A Python matrix parent constraint. `rigConstraint` inside RigModules rigs replaces it. Nothing imports it |
+| Skinning | `maya/rigging/weights/` | Adapt | Not in any menu and nothing imports it: scripts and command plug-ins run by hand. Weight files for rigs are RigModules' (`saveRigSkinWeights`), so these are the editing tools, not the file format. `weightio`, `weightutils` and the Python 2 tools are deleted (below) |
+| Generic Maya utils | `maya/util/` | Keep the generic ones | `nameUtils` is used by `joint.py`, `mathUtils` by the Match Transforms menu tool and `undo` by the Maya-layer models and tools. Nothing imports the others: libraries for scripts run by hand |
 | Modeling | `maya/modeling/blendBoundary.py` | Keep | Normal blending between meshes. Nothing imports it |
 | Naming tool | `maya_ui/namingTool/` | Reference | Window for the older `name_side_type` convention. Nothing opens it |
-| Naming constants | `core/constants.py` | Reference | The older rig builder's names (`L`/`R`/`M`, `JNT`, `ctrl`, `ROOT_JOINT`, layout controls). Used by `nameUtils`, `joint.py` and the naming tool. `ASSET_TYPES` has no user: the asset types are in `project.json` |
+| Naming constants | `core/constants.py` | Reference | The older rig builder's names (`L`/`R`/`M`, `JNT`, `ctrl`, `ROOT_JOINT`, layout controls). Used by `nameUtils`, `joint.py` and the naming tool. `ASSET_TYPES` has no user: the asset types are in `project.json`. `SIDES` and `OPPOSITE_SIDES` are the exception: current code shares them |
 | Python API plug-ins | `py/plug-ins/`, `py/scripts/plug-ins/` | Reference | Older nodes: aim constraint, quatExtract, softIK, coneReader, rayIntersect, wheel, trig, collision, spring, prune and extrude weights. quatExtract (twist), softIK and coneReader are candidates for C++ when a RigModules module needs one |
 
 The older rig builder, its modules, shape IO, the rig manager UI and the legacy asset layer are deleted. The tag `legacy-rig-builder` keeps them, for reading as a list of animator-facing requirements when a RigModules module goes through its gate. Nothing built with them needs migrating (D30).
+
+The legacy weight I/O (`weightio`, `weightutils`), the Python 2 weight tools (`averageVertexSkinWeightCmd` and the brush that loads it, `bm_softCluster`, `cvshapeinverter`), `util/matrixConstraint.py` and `py/plug-ins/cv_nodeTemplate.py` are deleted. The tag `legacy-weights` keeps them.
 
 ## Known problems
 
@@ -37,13 +38,12 @@ Found reading the code and compiling it. None were fixed by the documentation ch
 
 **Broken today**
 
-- **Three files don't compile under Python 3**, so Maya 2026 can't import them and the doc generator can't document them: `maya/rigging/weights/skin/averageVertexSkinWeightCmd.py`, `bm_softCluster.py` and `cvshapeinverter.py` (`except Exception, e`, `print x` and `raise X, 'text'`). So does `py/plug-ins/cv_nodeTemplate.py`. The files beside them (`averageVertexSkinWeightBrush.py`, `cvshapeinverter_plugin.py`) don't import them, so those compile.
-- **`weightutils.py`** imports `maya.api.OpenMaya` as `om` and then calls API 1 names on it, such as `om.MScriptUtil`, which API 2 doesn't have. `get_skin_cluster_weights` is one that does, so it should fail as written. This was read, not run: it needs a Maya session to confirm.
+- **`cvshapeinverter_plugin.py`** has lost the script that called it (`cvshapeinverter.py`, deleted). It is kept as a plug-in to load by hand.
 - **`joint.add_twist_joints`** hard-codes `skel:shoulder_00_L_JNT` and `skel:elbow_00_L_JNT`, so it works on one named skeleton only.
 
 **Inconsistent**
 
-- **`py/plug-ins/` and `py/scripts/plug-ins/`** hold different copies of the same plug-ins (`bmPruneWeights.py`, `bm_coneReader.py`, `bm_quatExtract.py`, `bm_rayIntersect.py`), and each has files the other lacks. Which is current is unknown.
+- **`py/plug-ins/` and `py/scripts/plug-ins/`** hold different copies of the same plug-ins (`bmPruneWeights.py`, `bm_coneReader.py`, `bm_quatExtract.py`, `bm_rayIntersect.py`), and each has files the other lacks. All eight copies load in Maya 2026. The `py/scripts/plug-ins/` ones are the later Python 3 rewrites, but a module file pointing at `py` loads `py/plug-ins/` (Maya adds a module's own `plug-ins` folder), while `easyInstall.py`, pointed at `py/scripts`, would load the other. Neither is deleted.
 - **`mayadev.mod` is not in the repo**, though the setup guide and RigModules' integration plan describe it. A fresh clone has to write it by hand ([`setup.md`](setup.md#module-files)).
 - **Two install routes**: `py/easyInstall.py` writes a different `bm.mod`.
 - **Animation properties JSON** is written unsorted with `indent=4`, where every other asset file is sorted with `indent=2`.
@@ -84,6 +84,6 @@ For the author to accept. None are written.
 | Check | Tier | Why |
 |---|---|---|
 | Every `cmds.*Rig*` call inside the functions the registry names is a command RigModules registers | mayapy with the plugin | `check_calls` checks that a tool's function exists and binds, not that the commands inside it exist ([`rigmodules.md`](rigmodules.md#when-a-rigmodules-name-changes)) |
-| Every `.py` file under `py/plug-ins` and `py/scripts/plug-ins` compiles under Python 3 (`py_compile`) | Plain Python | `test_core_layers.py` pins the three Python 2 files under `py/scripts/bmaya` as a known list; the plug-in folders aren't checked |
+| Every `.py` file under `py/plug-ins` and `py/scripts/plug-ins` compiles under Python 3 (`py_compile`) | Plain Python | `test_core_layers.py` checks that every file under `py/scripts/bmaya` parses; the plug-in folders aren't checked |
 | The asset examples in [`assets.md`](assets.md) run against a temporary projects root | Plain Python | Docs examples as tests, like RigModules' README quick start |
 | The `animproperties` example in [`clips.md`](clips.md) round-trips through `read` and `write` | Plain Python | The same |

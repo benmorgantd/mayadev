@@ -12,13 +12,6 @@ import unittest
 
 BMAYA = pathlib.Path(__file__).resolve().parents[2] / "py" / "scripts" / "bmaya"
 
-# Python 2 files that don't parse under Python 3 (docs/status.md). A new file that doesn't parse fails the test.
-KNOWN_PYTHON2 = {
-    "maya/rigging/weights/skin/averageVertexSkinWeightCmd.py",
-    "maya/rigging/weights/skin/bm_softCluster.py",
-    "maya/rigging/weights/skin/cvshapeinverter.py",
-}
-
 QT_MODULES = ("PySide6", "shiboken6", "PySide2", "shiboken2")
 # maya.cmds commands that open a dialog or build a window. Qt dialogs replace them everywhere (D49), and the Maya
 # menus (cmds.menu, cmds.menuItem) and docking (cmds.workspaceControl) stay in maya_ui.
@@ -89,8 +82,8 @@ def _cmds_calls(tree):
 
 class Layers(unittest.TestCase):
 
-    def test_every_file_parses_except_the_known_python2_files(self):
-        self.assertEqual(BROKEN, KNOWN_PYTHON2)
+    def test_every_file_parses(self):
+        self.assertEqual(BROKEN, set())
 
     def assert_imports_none(self, layer, forbidden):
         found = []

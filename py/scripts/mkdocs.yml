@@ -43,7 +43,6 @@ nav:
               - Joint: maya/rigging/joint.md
               - Weights:
                   - Skin:
-                      - Averagevertexskinweightbrush: maya/rigging/weights/skin/averageVertexSkinWeightBrush.md
                       - Bm Copyweights: maya/rigging/weights/skin/bm_copyWeights.md
                       - Bm Extrude Weights: maya/rigging/weights/skin/bm_extrude_weights.md
                       - Bm Findunderinfluencedverts: maya/rigging/weights/skin/bm_findUnderInfluencedVerts.md
@@ -52,8 +51,6 @@ nav:
                       - Bm Smooth Skinned Curve: maya/rigging/weights/skin/bm_smooth_skinned_curve.md
                       - Bm Weight Io: maya/rigging/weights/skin/bm_weight_io.md
                       - Cvshapeinverter Plugin: maya/rigging/weights/skin/cvshapeinverter_plugin.md
-                  - Weightio: maya/rigging/weights/weightio.md
-                  - Weightutils: maya/rigging/weights/weightutils.md
           - Util:
               - Boundingboxutils: maya/util/boundingBoxUtils.md
               - Dagutils: maya/util/dagUtils.md
