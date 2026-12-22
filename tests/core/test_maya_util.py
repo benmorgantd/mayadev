@@ -110,5 +110,62 @@ class Metadata(unittest.TestCase):
         self.assertEqual(self.dg.get_metadata(node), {"b": 2})
 
 
+class MatrixConstraint(unittest.TestCase):
+
+    def setUp(self):
+        import maya.cmds as cmds
+        import bmaya.maya.util.matrixConstraint as matrix_constraint
+        self.cmds = cmds
+        self.constraint = matrix_constraint
+        cmds.file(new=True, force=True)
+
+    def assert_world_kept(self, child, before):
+        after = self.cmds.xform(child, query=True, matrix=True, worldSpace=True)
+        for a, b in zip(before, after):
+            self.assertAlmostEqual(a, b, places=4)
+
+    def test_a_scaled_child_stays_where_it_was(self):
+        cmds = self.cmds
+        parent = cmds.createNode("transform", name="par")
+        cmds.xform(parent, translation=(5, 0, 0), rotation=(0, 45, 0))
+        child = cmds.createNode("transform", name="chi")
+        cmds.xform(child, translation=(1, 2, 3), rotation=(10, 20, 30), scale=(2, 2, 2))
+        before = cmds.xform(child, query=True, matrix=True, worldSpace=True)
+        self.constraint.matrix_parent_constrain(parent, child)
+        self.assert_world_kept(child, before)
+
+    def test_a_joint_with_a_joint_orient_stays_where_it_was(self):
+        cmds = self.cmds
+        parent = cmds.createNode("transform", name="par")
+        cmds.xform(parent, translation=(5, 0, 0), rotation=(0, 45, 0))
+        cmds.select(clear=True)
+        child = cmds.joint(name="jnt", position=(1, 2, 3))
+        cmds.setAttr(child + ".jointOrient", 10, 20, 30)
+        before = cmds.xform(child, query=True, matrix=True, worldSpace=True)
+        self.constraint.matrix_parent_constrain(parent, child)
+        self.assert_world_kept(child, before)
+
+    def test_no_parents_is_a_value_error(self):
+        child = self.cmds.createNode("transform", name="chi")
+        with self.assertRaises(ValueError):
+            self.constraint.matrix_parent_constrain([], child)
+
+    def test_weights_that_do_not_match_the_parents_are_a_value_error(self):
+        cmds = self.cmds
+        a, b, child = (cmds.createNode("transform", name=name) for name in ("a", "b", "chi"))
+        with self.assertRaises(ValueError):
+            self.constraint.matrix_parent_constrain([a, b], child, weights=[1.0])
+
+
+class SelectionCenter(unittest.TestCase):
+
+    def test_an_empty_selection_is_a_runtime_error_that_says_what_to_select(self):
+        import maya.cmds as cmds
+        import bmaya.maya.rigging.joint as joint
+        cmds.file(new=True, force=True)
+        with self.assertRaisesRegex(RuntimeError, "Select"):
+            joint.create_joint_at_selection_center()
+
+
 if __name__ == "__main__":
     unittest.main()

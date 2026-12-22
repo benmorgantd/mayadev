@@ -74,9 +74,12 @@ def matrix_parent_constrain(parents, child, maintain_offset=True, weights=None):
         parents = [parents]
 
     n = len(parents)
+    if n == 0:
+        raise ValueError("Pass at least one parent.")
     if weights is None:
         weights = [1.0 / n] * n
-    assert len(weights) == n
+    if len(weights) != n:
+        raise ValueError(f"Pass one weight for each of the {n} parents, not {len(weights)}.")
 
     # ------------------------------------------------------------------
     # STEP 1 — snapshot everything BEFORE touching the scene
@@ -98,12 +101,19 @@ def matrix_parent_constrain(parents, child, maintain_offset=True, weights=None):
     # is non-identity when we connect, it stacks on top and causes
     # double-transformation and flipping.
     #
-    # We only zero unlocked, unconnected, keyable attrs.
-    # Scale is left alone — it is not part of offsetParentMatrix's role here
-    # and zeroing it would collapse the geometry.
+    # We only zero unlocked, unconnected attrs.
+    # With maintain_offset the baked offset holds the child's whole world matrix, scale, joint orient and rotate axis
+    # included, so they go back to identity too: left in, they would be applied twice. Without it the child's own
+    # scale stays, because the offset is identity and holds none of it.
     # ------------------------------------------------------------------
-    for ch_attr, values in [("translate", (0, 0, 0)),
-                             ("rotate",    (0, 0, 0))]:
+    resets = [("translate", (0, 0, 0)), ("rotate", (0, 0, 0))]
+    if maintain_offset:
+        resets += [("scale", (1, 1, 1))]
+        if cmds.attributeQuery("rotateAxis", node=child, exists=True):
+            resets += [("rotateAxis", (0, 0, 0))]
+        if cmds.attributeQuery("jointOrient", node=child, exists=True):
+            resets += [("jointOrient", (0, 0, 0))]
+    for ch_attr, values in resets:
         for axis, val in zip("XYZ", values):
             plug = f"{child}.{ch_attr}{axis}"
             locked    = cmds.getAttr(plug, lock=True)
