@@ -164,7 +164,6 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya_ui/widgets.py` | `field_widget`, `show_value` and `read_value` (an editor chosen by a type hint), `DataclassForm`, `SignatureForm`, `ListModel` (a Qt item model over a list), `TagsEdit` (a line of comma-separated tags that completes the one being typed), `NoticeBar` (a one-line note with an icon that opens the whole text) and `scroll_page` (a page in a scroll area) |
 | `maya_ui/qtbase.py` | Window, widget, tree, dialog and progress window base classes |
 | `maya_ui/tool_registry_editor.py` | The Registry Editor window, widgets over a `RegistryEditSession` |
-| `maya_ui/namingTool/` | A small naming window |
 
 ## A tool call, end to end
 

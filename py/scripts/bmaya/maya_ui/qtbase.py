@@ -4,7 +4,7 @@ window once, docking it and finding Maya's main window are in host.py."""
 from bmaya.core import log, progressmanager
 from bmaya.maya_ui import host, theme
 
-from PySide6 import QtWidgets, QtCore, QtGui
+from PySide6 import QtWidgets, QtCore
 import shiboken6
 
 
@@ -23,17 +23,6 @@ class SimpleWindow(QtWidgets.QMainWindow):
         self.widget.setLayout(self.mainLayout)
         self.setCentralWidget(self.widget)
         theme.apply(self)
-
-
-class SimpleWidget(QtWidgets.QWidget):
-    def __init__(self, parent=None, title="Simple Widget"):
-        super(SimpleWidget, self).__init__(parent=parent)
-
-        assert isinstance(title, str)
-        self.title = title
-
-        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        self.setWindowTitle(self.title)
 
 
 class Tree(QtWidgets.QTreeWidget):
@@ -113,36 +102,6 @@ class Dialog(QtWidgets.QDialog):
         theme.apply(self)
 
 
-class ConfirmDialog(Dialog):
-    """Modal confirm dialog that pauses execution and returns a boolean result."""
-
-    def __init__(self, message, parent=None, windowTitle="Confirm Dialog"):
-        super(ConfirmDialog, self).__init__(parent=parent, windowTitle=windowTitle)
-
-        self.messageLabel = QtWidgets.QLabel(message)
-        self.messageLabel.setWordWrap(True)
-        self.messageLabel.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.mainLayout.addWidget(self.messageLabel)
-
-        self.btnLayout = QtWidgets.QHBoxLayout()
-        self.btnLayout.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.mainLayout.addLayout(self.btnLayout)
-
-        self._yesBtn = QtWidgets.QPushButton("Yes")
-        self._noBtn = QtWidgets.QPushButton("No")
-        self._yesBtn.setFixedWidth(80)
-        self._noBtn.setFixedWidth(80)
-
-        self.btnLayout.addWidget(self._yesBtn)
-        self.btnLayout.addWidget(self._noBtn)
-
-        self.setMinimumWidth(300)
-        self.setMinimumHeight(100)
-
-        self._yesBtn.clicked.connect(self.accept)
-        self._noBtn.clicked.connect(self.reject)
-
-
 class ProgressWindow(SimpleWindow):
     windowSize = QtCore.QSize(350, 75)
 
@@ -203,87 +162,3 @@ class ProgressWindow(SimpleWindow):
         # Draws the change during a long task on the main thread. User input waits, so a click can't start another
         # task inside this one.
         QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
-
-
-class PythonSyntaxHighlighter(QtGui.QSyntaxHighlighter):
-    """Provides fundamental Python syntax highlighting for the embedded script editor."""
-
-    def __init__(self, parent: QtGui.QTextDocument | None = None) -> None:
-        super().__init__(parent)
-        self.rules = []
-
-        # Keyword styling
-        keyword_format = QtGui.QTextCharFormat()
-        keyword_format.setForeground(QtGui.QColor("#CC7832"))
-        keyword_format.setFontWeight(QtGui.QFont.Weight.Bold)
-        keywords = [
-            "and",
-            "as",
-            "assert",
-            "async",
-            "await",
-            "break",
-            "class",
-            "continue",
-            "def",
-            "del",
-            "elif",
-            "else",
-            "except",
-            "False",
-            "finally",
-            "for",
-            "from",
-            "global",
-            "if",
-            "import",
-            "in",
-            "is",
-            "lambda",
-            "None",
-            "nonlocal",
-            "not",
-            "or",
-            "pass",
-            "raise",
-            "return",
-            "True",
-            "try",
-            "while",
-            "with",
-            "yield",
-        ]
-        for word in keywords:
-            pattern = QtCore.QRegularExpression(rf"\b{word}\b")
-            self.rules.append((pattern, keyword_format))
-
-        # Builtins / Functions styling
-        builtin_format = QtGui.QTextCharFormat()
-        builtin_format.setForeground(QtGui.QColor("#8888C6"))
-        pattern = QtCore.QRegularExpression(
-            r"\b(print|exec|eval|len|range|str|int|dict|list|set|tuple)\b"
-        )
-        self.rules.append((pattern, builtin_format))
-
-        # String styling
-        string_format = QtGui.QTextCharFormat()
-        string_format.setForeground(QtGui.QColor("#6A8759"))
-        self.rules.append((QtCore.QRegularExpression(r'".*?"'), string_format))
-        self.rules.append((QtCore.QRegularExpression(r"'.*?'"), string_format))
-
-        # Comment styling
-        comment_format = QtGui.QTextCharFormat()
-        comment_format.setForeground(QtGui.QColor("#808080"))
-        comment_format.setFontItalic(True)
-        self.rules.append((QtCore.QRegularExpression(r"#.*"), comment_format))
-
-    def highlightBlock(self, text: str) -> None:
-        """Applies formatting rules across the text block contextually."""
-        for pattern, text_format in self.rules:
-            expression = QtCore.QRegularExpression(pattern)
-            iterator = expression.globalMatch(text)
-            while iterator.hasNext():
-                match = iterator.next()
-                self.setFormat(
-                    match.capturedStart(), match.capturedLength(), text_format
-                )

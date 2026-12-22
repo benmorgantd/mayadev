@@ -140,11 +140,10 @@ Layouts are written in Python: there are no Qt Designer files.
 
 | Name | Is |
 |---|---|
-| `SimpleWindow`, `SimpleWidget` | A main window (with a `mainLayout`) and a widget, with a title. They delete themselves on close. Open one with `host.show`, which keeps one open per object name |
+| `SimpleWindow` | A main window with a title and a `mainLayout`. It deletes itself on close. Open one with `host.show`, which keeps one open per object name |
 | `Tree`, `TreeItem` | Convenience subclasses for the Menu Editor. `Tree` has `items` and `topLevelItems`, and `TreeItem` has `parents`, `children` and `name` |
-| `Dialog`, `ConfirmDialog` | A dialog, and a modal confirm that returns a boolean |
+| `Dialog` | A dialog with a `mainLayout` |
 | `ProgressWindow` | Shows the progress manager: listens to its `changed` `Event`, shows itself while a task is active and hides when it ends |
-| `PythonSyntaxHighlighter` | Python highlighting for a `QTextDocument`. No window uses it now: the registry editor picks a function and no longer holds script text |
 
 ### Theme
 
@@ -152,13 +151,13 @@ Layouts are written in Python: there are no Qt Designer files.
 
 | Name | Does |
 |---|---|
-| `apply(widget)` | Styles a top-level widget and everything in it: its font size, background and style sheet. It never touches the application, so Maya's own windows keep their look. `host.show`, `SimpleWindow`, `Dialog` (so `ConfirmDialog`), `FormDialog` and the prompter's confirm box call it. A window made another way calls it once on its top-level widget |
+| `apply(widget)` | Styles a top-level widget and everything in it: its font size, background and style sheet. It never touches the application, so Maya's own windows keep their look. `host.show`, `SimpleWindow`, `Dialog`, `FormDialog` and the prompter's confirm box call it. A window made another way calls it once on its top-level widget |
 | `Palette`, `DARK` | Every colour of the theme (`window`, `raised`, `header`, `input`, `border`, `text`, `accent`, `selection`, `error` ...). Change a colour here and nowhere else. A `QLabel` with the dynamic property `error` or `warning` set to `"true"` is drawn as a pill (a dark fill, a coloured outline and light text from the `error_*` and `warning_*` colours), in every window. The node graph's colours (`NODE_COLORS`, `GRAPH_*`, `PORT_ROLE_COLORS`, `SIDEBAR_*`) are in the same module; a module type with no `NODE_COLORS` entry takes one of `MODULE_FALLBACK_COLORS` |
 | `stylesheet(palette=DARK)` | The Qt style sheet. It covers buttons, fields, drop-downs, spin boxes, sliders, check boxes, radio buttons, lists, trees, tables, tabs, menus, scroll bars, progress bars and tool tips |
 | `icon(name)`, `icon_folder()` | The icons the sheet needs (`chevron_down`, `chevron_right`, `chevron_up`, `check`, `dot`) and the ones for widgets to set with `button.setIcon(theme.icon("key"))` (`plus`, `minus`, `mirror`, `rotate`, `scale`, `translate`, `key` for a keyframe diamond, `module` for a cube, and the coloured `info`, a blue circle with an i, and `warning`, a yellow triangle, for a note), drawn in code into the temp folder `bmaya_theme/<palette hash>`, because a style sheet can only name an image by a file path |
 | `sized_icon(name, size)` | An icon of the theme drawn at `size` pixels (twice that on a 2x screen), for a button that shows only the icon. Set the same size with `button.setIconSize`, so the drawing is sharp and not a 16 pixel icon stretched. `NoticeBar` and the Asset Editor's info icon use it |
 
-A widget that must differ sets a property the sheet reads and not a style sheet of its own: `button.setProperty("primary", True)` for the accent button, `setProperty("muted", True)` or `setProperty("error", True)` on a label. A checked `QPushButton` (the Space buttons) shows in the accent colour by design. A problem shows as the red pill: `widgets.show_message(label, text, error)` sets the text and the `error` property together, so an empty label is never a pill. The Naming Tool's orange Rename button still sets its own colours, and `QtPrompter`'s text, choice and file dialogs are Qt's static dialogs, which have no instance to style, so they keep Maya's look.
+A widget that must differ sets a property the sheet reads and not a style sheet of its own: `button.setProperty("primary", True)` for the accent button, `setProperty("muted", True)` or `setProperty("error", True)` on a label. A checked `QPushButton` (the Space buttons) shows in the accent colour by design. A problem shows as the red pill: `widgets.show_message(label, text, error)` sets the text and the `error` property together, so an empty label is never a pill. `QtPrompter`'s text, choice and file dialogs are Qt's static dialogs, which have no instance to style, so they keep Maya's look.
 
 ### Menus, Help and the searchable combo
 
@@ -227,10 +226,6 @@ settings = prompter.ask_form("Clip Properties", ClipSettings(loop=True))   # two
 ### TagsEdit
 
 `widgets.TagsEdit` is a `QLineEdit` for tags separated by commas. `set_tags_in_use(tags)` gives it the tags a library already uses, and while the animator types a tag a pop-up offers those that start with it, ignoring case, so a library keeps one spelling of a tag. Picking one replaces only the word under the cursor. `tags()` returns the tags trimmed, with no empty ones and no repeats, and `set_tags(tags)` writes them back. The library browser uses it for Save and for Edit Tags.
-
-### Naming tool
-
-`bmaya.maya_ui.namingTool` is a small window (a name, a side and a type) built on `SimpleWindow`. It reads its side and type names from `bmaya.core.constants`, the older rig builder's naming constants ([`status.md`](status.md)).
 
 ## Doc generator (deprecated)
 

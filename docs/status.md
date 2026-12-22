@@ -25,8 +25,7 @@ Verdicts: **Keep** (current, in use), **Deprecated** (replaced, kept for now), *
 | Generic Maya utils | `maya/util/` | Keep the generic ones | Nothing imports them except `nameUtils`, by `joint.py`. Libraries for scripts run by hand |
 | `matrixConstraint.py` | `maya/util/` | Unused | A Python matrix parent constraint. `rigConstraint` inside RigModules rigs replaces it. Nothing imports it |
 | Modeling | `maya/modeling/blendBoundary.py` | Keep | Normal blending between meshes. Nothing imports it |
-| Naming tool | `maya_ui/namingTool/` | Reference | Window for the older `name_side_type` convention. Nothing opens it |
-| Naming constants | `core/constants.py` | Reference | The older rig builder's names (`L`/`R`/`M`, `JNT`, `ctrl`, `ROOT_JOINT`, layout controls). Used by `nameUtils`, `joint.py` and the naming tool. `ASSET_TYPES` has no user: the asset types are in `project.json` |
+| Naming constants | `core/constants.py` | Reference | The older rig builder's names (`L`/`R`/`M`, `JNT`, `ctrl`, `ROOT_JOINT`, layout controls). Used by `nameUtils` and `joint.py`. `ASSET_TYPES` has no user: the asset types are in `project.json` |
 | Python API plug-ins | `py/plug-ins/`, `py/scripts/plug-ins/` | Reference | Older nodes: aim constraint, quatExtract, softIK, coneReader, rayIntersect, wheel, trig, collision, spring, prune and extrude weights. quatExtract (twist), softIK and coneReader are candidates for C++ when a RigModules module needs one |
 
 The older rig builder, its modules, shape IO, the rig manager UI and the legacy asset layer are deleted. The tag `legacy-rig-builder` keeps them, for reading as a list of animator-facing requirements when a RigModules module goes through its gate. Nothing built with them needs migrating (D30).
