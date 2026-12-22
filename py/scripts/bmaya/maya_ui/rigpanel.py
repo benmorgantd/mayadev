@@ -11,14 +11,12 @@ from collections.abc import Callable
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-import bmaya.core.log
 import bmaya.core.nodenames
-import bmaya.core.usage
 import bmaya.maya.rigpanel
 import bmaya.maya_ui.driver_picker
 import bmaya.maya_ui.publishedload
 from bmaya.maya_ui import host, theme
-from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox, command_button
+from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox, StatusLine, command_button, run_command
 
 OBJECT_NAME = "bmayaRigPanel"
 EMPTY_TEXT = "There is no RigModules rig in the scene."
@@ -66,6 +64,8 @@ class RigPanel(QtWidgets.QWidget):
         contents = QtWidgets.QWidget()
         scroll.setWidget(contents)
         outer.addWidget(scroll)
+        self.status_label = StatusLine(hide_when_empty=True)   # under the scroll area, so it shows wherever the page is
+        outer.addWidget(self.status_label)
         layout = QtWidgets.QVBoxLayout(contents)
         self.rig_section = CollapsibleSection("Rig")
         self.select_section = CollapsibleSection("Select")
@@ -183,11 +183,10 @@ class RigPanel(QtWidgets.QWidget):
 
     def run(self, command: Callable[[], None], action: str = "") -> None:
         """Runs a session command, recorded as the usage action (bmaya.core.usage; none for a run that is not a
-        person's). An error from Maya goes to the log, where every tool's errors go, and never reaches Qt."""
-        try:
-            bmaya.core.usage.call(action, command)
-        except RuntimeError as error:
-            bmaya.core.log.error(str(error))
+        person's). An error from Maya goes to the log, where every tool's errors go, and to the status line, and never
+        reaches Qt."""
+        self.status_label.clear()
+        run_command(action, command, (RuntimeError,), self.status_label)
 
     def reload(self) -> None:
         """Fills the rig picker and the group buttons from the session."""

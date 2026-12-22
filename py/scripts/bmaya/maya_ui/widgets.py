@@ -18,6 +18,8 @@ from collections.abc import Callable
 import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
+import bmaya.core.log
+import bmaya.core.usage
 from bmaya.core.asset.textures import IMAGE_EXTENSIONS
 from bmaya.core.prompts import ImagePath
 from bmaya.core.tool_registry import unwrap_optional
@@ -33,6 +35,47 @@ def show_message(label: QtWidgets.QLabel, text: str, error: bool) -> None:
     """Sets a label's text, as the error pill when it reports a problem. An empty label never shows a pill."""
     label.setText(text)
     theme.set_flag(label, "error", error and bool(text))
+
+
+class StatusLine(QtWidgets.QLabel):
+    """A window's line for what its last action did: say() a result, show_error() a problem (the error pill), clear()
+    it. With hide_when_empty it takes no room while it has nothing to say, so add it to its layout before it says
+    anything."""
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None, hide_when_empty: bool = False) -> None:
+        super().__init__(parent)
+        self.hide_when_empty = hide_when_empty
+        self.setWordWrap(True)
+        if hide_when_empty:
+            self.setVisible(False)
+
+    def say(self, text: str) -> None:
+        self._set(text, False)
+
+    def show_error(self, text: str) -> None:
+        self._set(text, True)
+
+    def clear(self) -> None:
+        self._set("", False)
+
+    def _set(self, text: str, error: bool) -> None:
+        show_message(self, text, error)
+        if self.hide_when_empty:
+            self.setVisible(bool(text))
+
+
+def run_command(action: str, command: Callable[[], object], errors: tuple[type[Exception], ...], status) -> bool:
+    """command(), recorded as the usage id `action` (bmaya.core.usage; "" for a run that is not a person's, which is
+    not recorded). One of `errors` goes to the log, where every tool's errors go, and to status.show_error, and never
+    reaches Qt; anything else is raised. True when it ran. status is a StatusLine, or a window with its own
+    show_error. It is not cleared here: the window says when a line is out of date."""
+    try:
+        bmaya.core.usage.call(action, command)
+    except errors as error:
+        bmaya.core.log.error(str(error))
+        status.show_error(str(error))
+        return False
+    return True
 
 
 def show_text_dialog(parent: QtWidgets.QWidget | None, title: str, text: str) -> QtWidgets.QDialog:

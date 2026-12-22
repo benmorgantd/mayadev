@@ -472,9 +472,8 @@ class PoseSolversWindow(QtWidgets.QWidget):
         splitter.addWidget(detail_box)
         splitter.setSizes([110, 220, 160])
 
-        self.status_label = QtWidgets.QLabel()
+        self.status_label = widgets.StatusLine()
         self.status_label.setProperty("muted", True)
-        self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
         self.namespace_combo.activated.connect(self._on_namespace)
@@ -723,25 +722,19 @@ class PoseSolversWindow(QtWidgets.QWidget):
 
     def run(self, action, *args, **kwargs):
         """Runs a session call. A refusal or a Maya error goes to the log and the status line. Returns the result, or None."""
-        try:
-            result = action(*args, **kwargs)
-            self._set_status("", False)
-            return result
-        except (RuntimeError, OSError) as error:   # PoseSolverError is a RuntimeError; a file that cannot be read or written is an OSError
-            bmaya.core.log.error(str(error))
-            self.show_error(str(error))
+        done: list = []
+        # PoseSolverError is a RuntimeError; a file that cannot be read or written is an OSError
+        if not widgets.run_command("", lambda: done.append(action(*args, **kwargs)), (RuntimeError, OSError), self.status_label):
             return None
-
-    def _set_status(self, text: str, error: bool) -> None:
-        """The status line: its text, and the error colour on or off (applied, so a red line does not stay red)."""
-        widgets.show_message(self.status_label, text, error)
+        self.status_label.clear()
+        return done[0]
 
     def show_error(self, text: str) -> None:
         """The status line in the error colour."""
-        self._set_status(text, True)
+        self.status_label.show_error(text)
 
     def say(self, text: str) -> None:
-        self._set_status(text, False)
+        self.status_label.say(text)
 
     def selected_names(self) -> list[str]:
         return [item.data(0, NAME_ROLE) for item in self.pose_tree.selectedItems()]

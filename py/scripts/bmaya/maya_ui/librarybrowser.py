@@ -17,10 +17,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import bmaya.core.asset.library
 import bmaya.core.log
 import bmaya.core.prompts
-import bmaya.core.usage
 import bmaya.maya.librarybrowser
 from bmaya.maya_ui import host, menuactions, prompter, theme
-from bmaya.maya_ui.widgets import ListModel, TagsEdit, command_button, search_edit
+from bmaya.maya_ui.widgets import ListModel, StatusLine, TagsEdit, command_button, run_command, search_edit
 
 LIBRARY = bmaya.core.asset.library
 SESSION = bmaya.maya.librarybrowser
@@ -209,14 +208,9 @@ class LibraryBrowser(QtWidgets.QWidget):
         body.addLayout(self._build_apply())
         body.addLayout(self._build_save())
         layout.addWidget(self.body, 1)
-        self.status_label = QtWidgets.QLabel()
+        self.status_label = StatusLine(hide_when_empty=True)
         self.status_label.setProperty("muted", True)
-        self.status_error_label = QtWidgets.QLabel()
-        self.status_error_label.setProperty("error", True)
-        for label in (self.status_label, self.status_error_label):
-            label.setWordWrap(True)
-            label.hide()
-            layout.addWidget(label)
+        layout.addWidget(self.status_label)
 
         self.session.changed.connect(self.reload)
         self.reload()
@@ -412,19 +406,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         """Runs a session command. A problem the session names goes to the log, where every tool's errors go, and to
         the status line, and never reaches Qt. Returns whether it ran. A person's action passes its usage id
         (bmaya.core.usage); a run with none (a refresh on show, a drag tick, typing) is not recorded."""
-        try:
-            bmaya.core.usage.call(action, command)
-        except (RuntimeError, ValueError) as error:
-            bmaya.core.log.error(str(error))
-            self.set_status(str(error), error=True)
-            return False
-        return True
-
-    def set_status(self, text: str, error: bool = False) -> None:
-        """Shows a result or a problem on the line at the bottom. Two labels, not one whose style is changed: a style
-        is only read again by a polish, and widget.style() hands back a deleted object in a GUI Maya."""
-        _show_text(self.status_error_label if error else self.status_label, text)
-        _show_text(self.status_label if error else self.status_error_label, "")
+        return run_command(action, command, (RuntimeError, ValueError), self.status_label)
 
     # ---- showing the session ------------------------------------------------------------------------------
 
@@ -630,13 +612,13 @@ class LibraryBrowser(QtWidgets.QWidget):
     def _apply(self) -> None:
         entry = self.session.selected
         changed = self.session.apply(mirror=self.mirror_box.isChecked(), start_frame=self._start_frame())
-        self.set_status(f"Applied {entry.name} to {len(changed)} controls.")
+        self.status_label.say(f"Applied {entry.name} to {len(changed)} controls.")
 
     def _apply_blend(self, weight: float) -> None:
         """One step from the current pose, for the context menu's Add: repeated steps compound."""
         entry = self.session.selected
         changed = self.session.apply(mirror=self.mirror_box.isChecked(), blend=weight)
-        self.set_status(f"Blended {entry.name} by {weight:+.0%} on {len(changed)} controls.")
+        self.status_label.say(f"Blended {entry.name} by {weight:+.0%} on {len(changed)} controls.")
 
     # ---- the blend drag (the slider, or a middle-drag in the list) -----------------------------------------
 
@@ -667,7 +649,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         blend, self._blend = self._blend, None
         if blend is not None and self.run(lambda: blend.end(cancel)):
             name = os.path.basename(blend.file)
-            self.set_status(f"Cancelled the blend of {name}." if cancel else f"Blended {name} by {blend.weight:.0%}.")
+            self.status_label.say(f"Cancelled the blend of {name}." if cancel else f"Blended {name} by {blend.weight:.0%}.")
         self._show_blend(0.0)
 
     def _show_blend(self, weight: float) -> None:
@@ -688,7 +670,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         session.save(name, tuple(self.tags_edit.tags()), replace=replace)
         self.tags_edit.clear()   # the next save is a different file: stale tags would be a surprise
         self.name_edit.setText(self._suggested)   # the save's reload kept the name, which the animator typed
-        self.set_status(f"Saved {name}.")
+        self.status_label.say(f"Saved {name}.")
 
     def _save_mask(self) -> None:
         name = self.asker.ask_text("Save Mask", "Name of the mask:")
@@ -697,7 +679,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         mask = self.session.mask_from_selection(name)
         self.session.save_mask(mask)
         self.session.set_scope(mask.name)
-        self.set_status(f"Saved the mask {mask.name}.")
+        self.status_label.say(f"Saved the mask {mask.name}.")
 
     def _delete_mask(self) -> None:
         name = self.session.scope

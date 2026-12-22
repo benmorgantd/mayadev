@@ -164,7 +164,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya_ui/filetiles.py` | `FileTilesView`, `TileFlow`, `FileTileWidget`, `SelectionBar` and `InfoPane`: the Asset Editor's Files tab as a wrapping grid of tiles, over `FileTile` |
 | `maya_ui/librarybrowser.py` | `LibraryBrowser`, the library browser's window over a `LibrarySession` (one `QTableView` as List or Details, search, filter menu, scope and apply, save, context menu), `EditMetaDialog`, and `show_window` (docked) |
 | `maya_ui/menus.py` | The Maya menus (`ToolMenu`, `build_menus`, `delete_plugin_menus`, `reload_menus`) and the Menu Editor |
-| `maya_ui/widgets.py` | `field_widget`, `show_value` and `read_value` (an editor chosen by a type hint), `DataclassForm`, `SignatureForm`, `ListModel` (a Qt item model over a list), `TagsEdit` (a line of comma-separated tags that completes the one being typed), `NoticeBar` (a one-line note with an icon that opens the whole text) and `scroll_page` (a page in a scroll area) |
+| `maya_ui/widgets.py` | `field_widget`, `show_value` and `read_value` (an editor chosen by a type hint), `DataclassForm`, `SignatureForm`, `ListModel` (a Qt item model over a list), `TagsEdit` (a line of comma-separated tags that completes the one being typed), `NoticeBar` (a one-line note with an icon that opens the whole text), `StatusLine` and `run_command` (how a window runs an action and says what became of it) and `scroll_page` (a page in a scroll area) |
 | `maya_ui/qtbase.py` | Window, widget, tree, dialog and progress window base classes |
 | `maya_ui/tool_registry_editor.py` | The Registry Editor window, widgets over a `RegistryEditSession` |
 
