@@ -64,9 +64,7 @@ _BASE = {"MIN_W": MIN_W, "MAX_FIT_W": MAX_FIT_W, "HEADER_H": HEADER_H, "ROW_H": 
 def node_font() -> QtGui.QFont:
     """The font every node, pill and group is drawn and measured with: the theme's size on the application's face, whatever style sheet
     the view sits under. Fixing it here keeps the measured text and the drawn text the same."""
-    font = QtGui.QFont(QtWidgets.QApplication.font())
-    font.setPointSize(theme.FONT_SIZE_PT)
-    return font
+    return theme.sized_font(QtWidgets.QApplication.font(), theme.FONT_SIZE_PT)
 
 
 def rescale() -> float:
@@ -504,11 +502,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
             painter.drawText(QtCore.QRectF(left, 0, title_width, HEADER_H), QtCore.Qt.AlignmentFlag.AlignVCenter,
                              painter.fontMetrics().elidedText(self.node.id, QtCore.Qt.TextElideMode.ElideRight, int(title_width)))
         if self.node.errors:
-            painter.setBrush(QtGui.QColor(theme.GRAPH_ERROR))
-            painter.setPen(QtCore.Qt.PenStyle.NoPen)
-            painter.drawEllipse(QtCore.QPointF(self._w - 12, HEADER_H / 2), 6, 6)
-            painter.setPen(QtGui.QColor(theme.Palette.accent_text))
-            painter.drawText(QtCore.QRectF(self._w - 18, 0, 12, HEADER_H), QtCore.Qt.AlignmentFlag.AlignCenter, "!")
+            theme.paint_error_badge(painter, QtCore.QPointF(self._w - 12, HEADER_H / 2), 6)
         if self.mode == layout.MINIMAL:
             self._paint_plug(painter, QtCore.QPointF(0, HEADER_H / 2), self.drop_node and not (self.drag_port and not self.drag_port[0]))
             self._paint_socket(painter, QtCore.QPointF(self._w, HEADER_H / 2), self.drop_node and not (self.drag_port and self.drag_port[0]))

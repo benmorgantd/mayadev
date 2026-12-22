@@ -14,6 +14,7 @@ from collections.abc import Callable
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.usage
 import bmaya.maya.asseteditor
 import bmaya.maya.markupmodel
@@ -281,11 +282,11 @@ class AssetEditor(QtWidgets.QWidget):
 
         self.controls_table = QtWidgets.QTableView()
         self.controls_model = ListModel(
-            {}, columns=[(CONTROL_COLUMNS[0], lambda control: control.node.rsplit("|", 1)[-1]),
-                         (CONTROL_COLUMNS[1], lambda control: control.module.rsplit("|", 1)[-1]),
+            {}, columns=[(CONTROL_COLUMNS[0], lambda control: bmaya.core.nodenames.short_name(control.node)),
+                         (CONTROL_COLUMNS[1], lambda control: bmaya.core.nodenames.short_name(control.module)),
                          (CONTROL_COLUMNS[2], lambda control: control.side),
                          (CONTROL_COLUMNS[3], lambda control: control.usage),
-                         (CONTROL_COLUMNS[4], lambda control: (control.mirror or "").rsplit("|", 1)[-1])],
+                         (CONTROL_COLUMNS[4], lambda control: bmaya.core.nodenames.short_name(control.mirror or ""))],
             parent=self.controls_table)
         self.controls_table.setModel(self.controls_model)
         self.controls_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -546,7 +547,7 @@ class AssetEditor(QtWidgets.QWidget):
 
     def _copy_shape(self) -> None:
         copied = self.session.shapes.copy_shape()
-        self.status_label.setText(f"Copied the {copied['shapeType']} shape of {copied['control'].rsplit('|', 1)[-1]}")
+        self.status_label.setText(f"Copied the {copied['shapeType']} shape of {bmaya.core.nodenames.short_name(copied['control'])}")
 
     def _paste_shape(self) -> None:
         changed = self.session.shapes.paste_shape()

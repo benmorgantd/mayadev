@@ -129,9 +129,7 @@ class ActionDelegate(QtWidgets.QStyledItemDelegate):
         self.maximum = 1
 
     def _font(self, base: QtGui.QFont) -> QtGui.QFont:
-        font = QtGui.QFont(base)
-        font.setPointSize(9)
-        return font
+        return theme.sized_font(base, 9)
 
     def sizeHint(self, option: QtWidgets.QStyleOptionViewItem, index: QtCore.QModelIndex) -> QtCore.QSize:
         """A row is the text line plus the bar under it, so a large font grows the row instead of clipping."""
@@ -162,8 +160,7 @@ class ActionDelegate(QtWidgets.QStyledItemDelegate):
                          QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter, count_text)
         right -= count_width + 8.0
         for tag in tags:
-            small = QtGui.QFont(font)
-            small.setPointSize(7)
+            small = theme.sized_font(font, 7)
             painter.setFont(small)
             small_metrics = QtGui.QFontMetricsF(small)
             width = small_metrics.horizontalAdvance(tag) + 10.0

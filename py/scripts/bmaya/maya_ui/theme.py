@@ -1108,6 +1108,24 @@ def stylesheet(palette: Palette = DARK) -> str:
     return _SHEET.substitute(values) + _usage_rules()
 
 
+def sized_font(base: QtGui.QFont, points: int) -> QtGui.QFont:
+    """A copy of a font at another point size, for text that is painted."""
+    font = QtGui.QFont(base)
+    font.setPointSize(points)
+    return font
+
+
+def paint_error_badge(painter: QtGui.QPainter, center: QtCore.QPointF, radius: float) -> None:
+    """The mark of a thing with an error on a painted tile or graph node: a red disc with a white "!" in the painter's
+    font. It leaves the painter's pen and brush changed."""
+    painter.setBrush(QtGui.QColor(GRAPH_ERROR))
+    painter.setPen(QtCore.Qt.PenStyle.NoPen)
+    painter.drawEllipse(center, radius, radius)
+    painter.setPen(QtGui.QColor(DARK.accent_text))
+    painter.drawText(QtCore.QRectF(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius),
+                     QtCore.Qt.AlignmentFlag.AlignCenter, "!")
+
+
 def set_flag(widget: QtWidgets.QWidget, name: str, value: bool | str) -> None:
     """Sets a theme property (error, muted, warning, tone) on a widget that is already shown, and applies it. A property
     is only read again by a polish, and widget.style() hands back a deleted object in a GUI Maya, so the widget's
@@ -1119,9 +1137,7 @@ def set_flag(widget: QtWidgets.QWidget, name: str, value: bool | str) -> None:
 def apply(widget: QtWidgets.QWidget, palette: Palette = DARK) -> None:
     """Styles a top-level widget and everything inside it. A style sheet and the font are set on the widget itself,
     never on the application, so Maya's own windows keep their look."""
-    font = widget.font()
-    font.setPointSize(FONT_SIZE_PT)
-    widget.setFont(font)
+    widget.setFont(sized_font(widget.font(), FONT_SIZE_PT))
     # A plain QWidget paints no background of its own, and a rule for every QWidget would also paint the labels.
     window_palette = widget.palette()
     window_palette.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor(palette.window))

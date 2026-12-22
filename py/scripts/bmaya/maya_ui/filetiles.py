@@ -134,11 +134,7 @@ class FileTileWidget(QtWidgets.QWidget):
         icon = theme.sized_icon(theme.FILE_TYPE_ICONS.get(tile.key, "dot"), BIG_ICON).pixmap(BIG_ICON, BIG_ICON)
         painter.drawPixmap(left, top, icon)   # the file type's icon, large, so a tile reads at a glance
         if problem:
-            painter.setBrush(QtGui.QColor(theme.GRAPH_ERROR))
-            painter.setPen(QtCore.Qt.PenStyle.NoPen)
-            painter.drawEllipse(QtCore.QPointF(self.width() - 16, top + 8), 8, 8)
-            painter.setPen(QtGui.QColor(theme.Palette.accent_text))
-            painter.drawText(QtCore.QRectF(self.width() - 24, top, 16, 16), QtCore.Qt.AlignmentFlag.AlignCenter, "!")
+            theme.paint_error_badge(painter, QtCore.QPointF(self.width() - 16, top + 8), 8)
         width = self.width() - left - 8
         title_font = QtGui.QFont(self.font())
         title_font.setBold(True)

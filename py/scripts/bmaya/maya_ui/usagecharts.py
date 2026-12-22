@@ -63,12 +63,6 @@ def nice_maximum(value: float) -> int:
     return magnitude * 10
 
 
-def _font(widget: QtWidgets.QWidget, points: int = 8) -> QtGui.QFont:
-    font = QtGui.QFont(widget.font())
-    font.setPointSize(points)
-    return font
-
-
 def _empty_text(painter: QtGui.QPainter, rect: QtCore.QRectF, text: str) -> None:
     painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))
     painter.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, text)
@@ -94,7 +88,7 @@ class LineGraph(QtWidgets.QWidget):
 
     def _plot(self) -> QtCore.QRectF:
         """The plot area, inside margins sized to the font so the axis figures and dates are not cut off."""
-        metrics = QtGui.QFontMetricsF(_font(self))
+        metrics = QtGui.QFontMetricsF(theme.sized_font(self.font(), 8))
         left = metrics.horizontalAdvance("0000") + 10.0
         if self._days:
             top = nice_maximum(max([day.count for day in self._days] + [1]))
@@ -135,7 +129,7 @@ class LineGraph(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setFont(_font(self))
+        painter.setFont(theme.sized_font(self.font(), 8))
         plot = self._plot()
         if not self._days or not any(day.count for day in self._days):
             _empty_text(painter, QtCore.QRectF(self.rect()), "No runs in this range")
@@ -273,7 +267,7 @@ class SessionLanes(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setFont(_font(self))
+        painter.setFont(theme.sized_font(self.font(), 8))
         if not self._lanes:
             _empty_text(painter, QtCore.QRectF(self.rect()), "No sessions in this range")
             return
@@ -370,7 +364,7 @@ class Treemap(QtWidgets.QWidget):
             painter.setBrush(color)
             painter.drawRoundedRect(rect, 4.0, 4.0)
             painter.setPen(color.darker(330))
-            bold = _font(self, 9)
+            bold = theme.sized_font(self.font(), 9)
             bold.setWeight(QtGui.QFont.Weight.Medium)
             painter.setFont(bold)
             share = f"{counts[editor]:,} · {counts[editor] / total * 100:.0f}%"
@@ -379,7 +373,7 @@ class Treemap(QtWidgets.QWidget):
             if rect.height() >= title_height * 2 + 16:
                 painter.drawText(inner, QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft,
                                  editor_label(editor))
-                painter.setFont(_font(self, 8))
+                painter.setFont(theme.sized_font(self.font(), 8))
                 painter.drawText(inner.adjusted(0, title_height + 2, 0, 0),
                                  QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft, share)
             else:
@@ -427,7 +421,7 @@ class PillRow(QtWidgets.QWidget):
         self.update()
 
     def _boxes(self, width: float) -> list[QtCore.QRectF]:
-        metrics = QtGui.QFontMetricsF(_font(self, 9))
+        metrics = QtGui.QFontMetricsF(theme.sized_font(self.font(), 9))
         boxes, x, y = [], 0.0, 0.0
         for label, figure in self._items:
             box_width = metrics.horizontalAdvance(f"{label}  {figure}") + 20.0
@@ -447,7 +441,7 @@ class PillRow(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setFont(_font(self, 9))
+        painter.setFont(theme.sized_font(self.font(), 9))
         if not self._items:
             _empty_text(painter, QtCore.QRectF(self.rect()), "Nothing yet")
             return
