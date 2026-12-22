@@ -152,6 +152,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.model = model
         self._run = run
         self._status = status
+        self._picking = False   # a row of the tree is being picked: reload must not rebuild the tree under its own signal
         self.setWidgetResizable(True)
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         self.setMinimumWidth(0)
@@ -282,12 +283,15 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.properties_note = QtWidgets.QLabel()
         self.properties_note.setProperty("muted", True)
         self.properties_note.setWordWrap(True)
+        self.properties_warnings = QtWidgets.QLabel()
+        self.properties_warnings.setProperty("warning", True)
+        self.properties_warnings.setWordWrap(True)
         self.properties_form = MixedFieldForm(bmaya.core.asset.guidefields.FIELDS)
         self.properties_form.field_edited.connect(self._on_field_edited)
         self.properties_form.field_nudged.connect(self._on_field_nudged)
         self.properties_form.scrub_started.connect(self.model.begin_scrub)
         self.properties_form.scrub_finished.connect(self.model.end_scrub)
-        for widget in (self.properties_hint, self.properties_note, self.properties_form):
+        for widget in (self.properties_hint, self.properties_note, self.properties_warnings, self.properties_form):
             layout.addWidget(widget)
         return self.properties_section
 
@@ -299,7 +303,8 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.size_spin.blockSignals(True)
         self.size_spin.setValue(model.display_size)
         self.size_spin.blockSignals(False)
-        self._fill_tree()
+        if not self._picking:
+            self._fill_tree()
         self._fill_presets()
         has_guides = bool(model.guides)
         has_selection = bool(model.selected)
@@ -328,6 +333,9 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.properties_hint.setVisible(not guides)
         self.properties_note.setText(note)
         self.properties_note.setVisible(bool(note))
+        warnings = bmaya.core.asset.guidefields.warning_text(guides)
+        self.properties_warnings.setText(warnings)
+        self.properties_warnings.setVisible(bool(warnings))
         form.setVisible(bool(guides))
 
     def _fill_tree(self) -> None:
@@ -375,7 +383,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
             if self.properties_form.specs[name].label and self.properties_form.editors[name].isEnabled():
                 self._status(f"{self.properties_form.specs[name].label} is Mixed: type a value to set it on every selected guide.")
             return
-        self._on_field_edited(name, max(2, int(current + amount)))
+        self._on_field_edited(name, max(bmaya.core.asset.guidefields.MINIMUMS.get(name, 0), int(current + amount)))
 
     def _edit_field(self, name: str, value: object) -> None:
         """One edit of a property: its commands, one per selected guide it applies to. A change of placement applies at once (the joints move by
@@ -383,11 +391,15 @@ class GuidesPanel(QtWidgets.QScrollArea):
         calls = self.model.plan_edit(name, value)
         if not calls:
             return
+        before = list(self.model.guides)
         results = self.model.apply_calls(calls)
         if name in bmaya.core.asset.guidefields.PLACEMENT_FIELDS:
-            self._status(bmaya.core.asset.guidefields.placement_summary(results))
+            text = bmaya.core.asset.guidefields.placement_summary(results)
         else:
-            self._status(f"Changed {len(calls)} guide(s)")
+            text = f"Changed {len(calls)} guide(s)"
+        clash = bmaya.core.asset.guidefields.new_clashes(before, self.model.guides)
+        more = f" (and {len(clash) - 1} more)" if len(clash) > 1 else ""
+        self._status(text + (f". Warning: {clash[0]}{more}" if clash else ""))
 
     def _on_size_edited(self, *_value: float) -> None:
         size = self.size_spin.value()
@@ -396,7 +408,13 @@ class GuidesPanel(QtWidgets.QScrollArea):
 
     def _on_rows_picked(self) -> None:
         names = sorted(item.text(0) for item in self.tree.selectedItems())
-        self._run(lambda: self.model.select(names))
+        # The model reads the scene again after the selecting and tells the panel to reload. Clearing the tree inside its own
+        # selection signal crashed a GUI Maya, and the rows already show what was picked.
+        self._picking = True
+        try:
+            self._run(lambda: self.model.select(names))
+        finally:
+            self._picking = False
 
     def _add_guide(self) -> None:
         dialog = AddGuideDialog(self, self.model.guides, self.model.selected)

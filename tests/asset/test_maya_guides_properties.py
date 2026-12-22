@@ -100,6 +100,28 @@ class GuideProperties(unittest.TestCase):
                 self.assertEqual(sorted(self.cmds.ls(selection=True)), sorted(picked), f"undo of {label} with {picked} selected")
                 self.model.refresh()
 
+    def test_the_start_index_renames_the_guide_keeps_the_selection_and_a_clash_warns(self):
+        from maya import cmds
+        if not hasattr(cmds, "setRigGuideStartIndex"):
+            self.skipTest("this RigModules.mll has no setRigGuideStartIndex")
+        import bmaya.core.asset.guidefields as fields
+        cmds.createRigGuide(kind="chain", name="armRibbon", side="Center", jointCount=3)
+        cmds.createRigGuide(kind="chain", name="armRibbon", side="Center", jointCount=3, startIndex=3)
+        self.model.refresh()
+        self.assertEqual(sorted(guide["name"] for guide in self.model.guides), ["armRibbon_00_M_GDE", "armRibbon_03_M_GDE"])
+        self.assertEqual(self.guide("armRibbon_03_M_GDE")["startIndex"], 3)
+        self.assertEqual(fields.clashes(self.model.guides), [])
+        before = list(self.model.guides)
+        self.select("armRibbon_03_M_GDE_pin1")
+        self.model.apply_calls(self.model.plan_edit("startIndex", 1))   # joints 1, 2, 3 against 0, 1, 2: they clash
+        self.assertEqual(sorted(guide["name"] for guide in self.model.guides), ["armRibbon_00_M_GDE", "armRibbon_01_M_GDE"])
+        self.assertEqual(self.cmds.ls(selection=True), ["armRibbon_01_M_GDE_pin1"], "the selected pin follows the rename")
+        self.assertTrue(fields.new_clashes(before, self.model.guides), "the clash is reported as new")
+        self.cmds.undo()
+        self.model.refresh()
+        self.assertEqual(sorted(guide["name"] for guide in self.model.guides), ["armRibbon_00_M_GDE", "armRibbon_03_M_GDE"])
+        self.assertEqual(self.cmds.ls(selection=True), ["armRibbon_03_M_GDE_pin1"], "undo is one step and selects it again")
+
     def test_the_panel_state_reads_the_placement_the_scene_holds(self):
         import bmaya.core.asset.guidefields as fields
         self.chain("tail")

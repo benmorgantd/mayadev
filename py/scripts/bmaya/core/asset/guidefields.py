@@ -25,6 +25,10 @@ FIELDS = (
     FieldSpec("kind", "Type", "choice", KINDS, tip="Fixed when the guide is made"),
     FieldSpec("side", "Side", "choice", SIDES, tip="Fixed when the guide is made: it is part of the name"),
     FieldSpec("jointCount", "Joints", "int", tip="A chain's joint count. A chain keeps its length"),
+    FieldSpec("startIndex", "Start index", "int",
+              tip="The number of the chain's first joint (a ribbon half that continues another starts at 3). Only one guide at a time. "
+                  "The guide and its nodes are renamed to match. Joints are never renumbered for you: two guides that make the "
+                  "same joint show a warning"),
     FieldSpec("placement", "Placement", "choice", PLACEMENTS,
               tip="pins: a pin on every joint. curve: a few shape pins shape a curve the joints ride. Changing it shows how far each "
                   "joint moves before it is applied"),
@@ -33,11 +37,15 @@ FIELDS = (
                   "passes through every shape pin"),
     FieldSpec("shapeCount", "Shape pins", "int", tip="A curve chain's shape pins, 2 or more and fewer than its joints"),
 )
-CHAIN_FIELDS = ("jointCount", "placement")
+CHAIN_FIELDS = ("jointCount", "startIndex", "placement")
 CURVE_FIELDS = ("fit", "shapeCount")
 # An edit of these moves joints by the fit's error. It applies at once, and the panel says the average error afterwards.
 PLACEMENT_FIELDS = ("placement", "fit", "shapeCount")
 PLACEMENT_COMMAND = "setRigGuidePlacement"
+START_INDEX_COMMAND = "setRigGuideStartIndex"
+RENAMING_COMMANDS = ("renameRigGuide", START_INDEX_COMMAND)   # they return the guide's new name
+MINIMUMS = {"jointCount": 2, "shapeCount": 2, "startIndex": 0}   # what a drag stops at
+CLASH_MARK = "makes the joint"   # a getRigGuides warning: "makes the joint X that <guide> makes too"
 AVERAGE_ERROR_FLAG = 0.001   # the tolerance the report flags above, as a fraction of the chain's length (RigModules' default)
 
 
@@ -80,6 +88,9 @@ def field_views(guides: list[dict]) -> dict[str, FieldView]:
         "kind": FieldView(combine([guide["kind"] for guide in guides]), True, False),
         "side": FieldView(combine([guide["side"] for guide in guides]), True, False),
         "jointCount": FieldView(combine([guide["jointCount"] for guide in chains]), bool(chains), True),
+        # Only a plugin that reports the index shows it, and only one guide at a time can have it set.
+        "startIndex": FieldView(combine([guide.get("startIndex") for guide in chains]),
+                                bool(chains) and all("startIndex" in guide for guide in chains), len(chains) == 1),
         "placement": FieldView(combine([guide.get("placement", "pins") for guide in chains]), bool(chains), True),
         "fit": FieldView(combine([guide.get("fit") or "through" for guide in curves]), bool(curves), True),
         "shapeCount": FieldView(combine([guide.get("shapeCount") for guide in curves]), bool(curves), True),
@@ -110,6 +121,10 @@ def plan_edit(guides: list[dict], field: str, value: object) -> list[Call]:
     if field == "jointCount":
         return [Call("setRigGuideJointCount", guide["name"], {"jointCount": value}) for guide in _chains(guides)
                 if guide["jointCount"] != value]
+    if field == "startIndex":
+        chains = _chains(guides)
+        return [Call(START_INDEX_COMMAND, guide["name"], {"startIndex": value}) for guide in chains
+                if len(chains) == 1 and guide.get("startIndex") != value]
     if field == "placement":
         return [Call(PLACEMENT_COMMAND, guide["name"], {"placement": value}) for guide in _chains(guides)
                 if guide.get("placement", "pins") != value]
@@ -120,6 +135,25 @@ def plan_edit(guides: list[dict], field: str, value: object) -> list[Call]:
         return [Call(PLACEMENT_COMMAND, guide["name"], {"shapeCount": value}) for guide in _curves(guides)
                 if guide.get("shapeCount") != value]
     raise ValueError(f"Unknown guide field {field!r}.")
+
+
+def clashes(guides: list[dict]) -> list[str]:
+    """The joint-clash warnings of the guides ("<guide>: makes the joint X that <other> makes too")."""
+    return [f"{guide['name']}: {warning}" for guide in guides for warning in guide.get("warnings", []) if CLASH_MARK in warning]
+
+
+def new_clashes(before: list[dict], after: list[dict]) -> list[str]:
+    """The clash warnings the guides have now that they did not have before an edit."""
+    seen = {warning.split(": ", 1)[1] for warning in clashes(before)}
+    return [text for text in clashes(after) if text.split(": ", 1)[1] not in seen]
+
+
+def warning_text(guides: list[dict], limit: int = 4) -> str:
+    """The warnings of the given guides as lines for the properties panel, the first `limit` and a count of the rest."""
+    lines = [f"{guide['name']}: {warning}" for guide in guides for warning in guide.get("warnings", [])]
+    if len(lines) > limit:
+        lines = lines[:limit] + [f"and {len(lines) - limit} more (see the Guides list)"]
+    return "\n".join(lines)
 
 
 def exceeds_tolerance(report: dict) -> bool:

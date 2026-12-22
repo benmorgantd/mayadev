@@ -3,7 +3,7 @@ GP_WORK, GP_SHOTS and GP_PLUGIN. Writes ok / FAIL lines to the log and screensho
 
 Checks: the tab's menus and their actions are alive (a menu made with addMenu(text) or addAction(text) is found deleted in a
 GUI Maya), no Presets section, the properties follow a selection made in the viewport and by the tree rows, Mixed over chains that
-differ, a multi-selection switched to curve through the real setRigGuidePlacement with no dialog and the error on the status line, one Maya undo putting them
+differ, a Start index drag over two ribbon halves (rename, selection, clash warning), a multi-selection switched to curve through the real setRigGuidePlacement with no dialog and the error on the status line, one Maya undo putting them
 back, and the tools menu running a command."""
 import os
 import traceback
@@ -201,7 +201,44 @@ def steps_rest():
     cmds.undo()
     window.session.guides.refresh()
     check(shape_pins() == before, "one Maya undo takes the whole Shape pins drag back: %d" % shape_pins())
+    ribbon_halves(window, tab)
     popups(window, tab)
+
+
+def ribbon_halves(window, tab):
+    """Two halves of one ribbon: a Start index edit renames the guide, keeps the pin selected, warns of a joint clash on the status
+    line, in the panel and in the tree, and never renumbers anything itself."""
+    if not hasattr(cmds, "setRigGuideStartIndex"):
+        log("skipped the Start index steps: this RigModules.mll has no setRigGuideStartIndex")
+        return
+    cmds.file(new=True, force=True)
+    cmds.createRigGuide(kind="chain", name="armRibbon", side="Center", jointCount=3)
+    cmds.createRigGuide(kind="chain", name="armRibbon", side="Center", jointCount=3, startIndex=3)
+    window.session.guides.refresh()
+    cmds.select("armRibbon_03_M_GDE_pin1", replace=True)
+    pump(500)
+    box = tab.properties_form.editors["startIndex"]
+    check(box.isEnabled() and tab.properties_form.values()["startIndex"] == 3, "the Start index shows 3 for one guide")
+    check(tab.properties_warnings.isHidden(), "no clash, no warning in the panel")
+    box.scrub_started.emit()
+    box.nudged.emit(-1.0)
+    box.nudged.emit(-1.0)     # 3 -> 2 -> 1: the second step clashes with joints 1 and 2 of the other half
+    box.scrub_finished.emit()
+    pump(500)
+    names = sorted(guide["name"] for guide in window.session.guides.guides)
+    check(names == ["armRibbon_00_M_GDE", "armRibbon_01_M_GDE"], "the drag renamed the guide to match: %s" % names)
+    check(cmds.ls(selection=True) == ["armRibbon_01_M_GDE_pin1"], "the selected pin follows the rename: %s" % cmds.ls(selection=True))
+    status = window.status_label.text()
+    check("Warning:" in status and "makes the joint" in status, "the status line warns of the clash: %s" % status)
+    check(tab.properties_warnings.isVisibleTo(tab) and "makes the joint" in tab.properties_warnings.text(), "the panel shows the clash")
+    shot(window, "8_clash")
+    cmds.undo()
+    window.session.guides.refresh()
+    names = sorted(guide["name"] for guide in window.session.guides.guides)
+    check(names == ["armRibbon_00_M_GDE", "armRibbon_03_M_GDE"], "one Maya undo takes the whole drag back: %s" % names)
+    cmds.select("armRibbon_00_M_GDE", "armRibbon_03_M_GDE", replace=True)
+    pump(500)
+    check(not tab.properties_form.editors["startIndex"].isEnabled(), "the Start index is off for several guides")
 
 
 def grab(window, name, *widgets):

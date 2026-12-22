@@ -260,7 +260,7 @@ class FakeGuides:
         self.guides = [
             {"name": "arm_00_L_GDE", "kind": "limb", "side": "Left", "jointCount": 3, "parent": None, "warnings": []},
             {"name": "hand_00_L_GDE", "kind": "chain", "side": "Left", "jointCount": 2, "parent": ["arm_00_L_GDE", 2],
-             "warnings": ["pins 2 and 3 are in the same place"], "placement": "pins"},
+             "warnings": ["pins 2 and 3 are in the same place"], "placement": "pins", "startIndex": 0},
             {"name": "spine_00_M_GDE", "kind": "chain", "side": "Center", "jointCount": 4, "parent": None, "warnings": [],
              "placement": "pins"},
         ]
@@ -1399,6 +1399,49 @@ class EditorView(unittest.TestCase):
         self.assertEqual(session.guides.calls, [("scrub", True), ("apply", (("setRigGuidePlacement", "spine_00_M_GDE", (("shapeCount", 5),)),)),
                                                 ("scrub", False)])
 
+    def test_the_start_index_edits_for_one_chain_and_a_drag_stops_at_zero(self):
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        box = tab.properties_form.editors["startIndex"]
+        self.assertTrue(box.isEnabled() and tab.properties_form.values()["startIndex"] == 0)
+        box.setText("3")
+        box.setModified(True)
+        box.editingFinished.emit()
+        self.assertEqual(session.guides.calls, [("apply", (("setRigGuideStartIndex", "hand_00_L_GDE", (("startIndex", 3),)),))])
+        session.guides.calls.clear()
+        box.scrub_started.emit()
+        box.nudged.emit(-1.0)
+        box.scrub_finished.emit()
+        self.assertEqual(session.guides.calls, [("scrub", True), ("scrub", False)], "0 minus 1 is not a start index")
+
+    def test_the_start_index_is_off_for_several_chains(self):
+        session = FakeSession(self.root)
+        session.guides.guides[2]["startIndex"] = 0
+        session.guides.selected = ["hand_00_L_GDE", "spine_00_M_GDE"]
+        tab = self.window(session).guides_tab
+        self.assertFalse(tab.properties_form.editors["startIndex"].isEnabled())
+
+    def test_an_edit_that_causes_a_clash_says_so_on_the_status_line_and_in_the_panel_without_a_dialog(self):
+        session = FakeSession(self.root)
+        window = self.window(session)
+        tab = window.guides_tab
+        clash = "makes the joint arm_04_M_JNT that spine_00_M_GDE makes too"
+
+        def apply_calls(calls):
+            session.guides.calls.append(("apply",))
+            session.guides.guides = [dict(g, warnings=list(g["warnings"])) for g in session.guides.guides]   # a read makes new dicts
+            session.guides.guides[1]["warnings"].append(clash)
+            session.guides.changed.emit()
+            return [c.guide for c in calls]
+        session.guides.apply_calls = apply_calls
+        box = tab.properties_form.editors["jointCount"]
+        box.setText("6")
+        box.setModified(True)
+        box.editingFinished.emit()
+        self.assertEqual(window.status_label.text(), "Changed 1 guide(s). Warning: hand_00_L_GDE: " + clash)
+        self.assertIn(clash, tab.properties_warnings.text())
+        self.assertTrue(tab.properties_warnings.isVisibleTo(tab))
+
     def test_a_drag_on_a_mixed_field_changes_nothing_and_the_status_line_says_why(self):
         session = FakeSession(self.root)
         session.guides.selected = ["arm_00_L_GDE", "hand_00_L_GDE", "spine_00_M_GDE"]
@@ -1544,6 +1587,21 @@ class EditorView(unittest.TestCase):
         tab.presets_button.click()
         QtTest.QTest.keyClick(popup, QtCore.Qt.Key.Key_Escape)
         self.assertFalse(popup.isVisible())
+
+    def test_picking_a_row_does_not_rebuild_the_tree_under_its_own_signal(self):
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        row = tab.tree.topLevelItem(0)
+        original_select = session.guides.select
+
+        def select(names):
+            original_select(names)
+            session.guides.changed.emit()   # the real model reads the scene again and emits
+        session.guides.select = select
+        row.setSelected(True)
+        self.assertIs(tab.tree.topLevelItem(0), row, "the same row objects: the tree was not cleared inside its signal")
+        session.guides.changed.emit()
+        self.assertIsNot(tab.tree.topLevelItem(0), row, "an outside change still rebuilds it")
 
     def test_a_guides_error_goes_to_the_status_line(self):
         session = FakeSession(self.root)

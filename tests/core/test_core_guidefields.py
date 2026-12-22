@@ -23,6 +23,11 @@ def chain(name, count=5, placement="pins", fit=None, shapes=None, side="Center")
 LIMB = {"name": "arm_00_L_GDE", "kind": "limb", "side": "Left", "jointCount": 3, "warnings": []}
 
 
+def with_index(guide, index):
+    guide["startIndex"] = index
+    return guide
+
+
 def report(guide, **changes):
     base = {"guide": guide, "placement": "curve", "fit": "cv", "jointCount": 5, "shapeCount": 3, "changed": True,
             "errors": [0.0, 0.01, 0.02, 0.01, 0.0], "averageError": 0.008, "maxError": 0.02, "chainLength": 20.0,
@@ -57,6 +62,16 @@ class FieldViews(unittest.TestCase):
         self.assertTrue(views["jointCount"].state.mixed)
         self.assertTrue(views["name"].state.mixed)
         self.assertFalse(views["name"].editable, "only one guide is renamed at a time")
+
+    def test_the_start_index_shows_for_a_chain_and_edits_for_one_guide_only(self):
+        one = guidefields.field_views([with_index(chain("a_00_M_GDE"), 3)])["startIndex"]
+        self.assertEqual((one.state.value, one.visible, one.editable), (3, True, True))
+        two = guidefields.field_views([with_index(chain("a_00_M_GDE"), 0), with_index(chain("b_00_M_GDE"), 0)])["startIndex"]
+        self.assertEqual((two.state.value, two.editable), (0, False))
+        mixed = guidefields.field_views([with_index(chain("a_00_M_GDE"), 0), with_index(chain("b_00_M_GDE"), 3)])["startIndex"]
+        self.assertTrue(mixed.state.mixed)
+        self.assertFalse(guidefields.field_views([chain("a_00_M_GDE")])["startIndex"].visible, "an older plugin does not report it")
+        self.assertFalse(guidefields.field_views([LIMB])["startIndex"].visible)
 
     def test_the_curve_fields_are_the_curve_chains_alone(self):
         guides = [chain("a_00_M_GDE", 6, "curve", "cv", 4), chain("b_00_M_GDE", 6), chain("c_00_M_GDE", 6, "curve", "cv", 4)]
@@ -117,6 +132,29 @@ class PlanEdit(unittest.TestCase):
         self.assertEqual(guidefields.plan_edit([LIMB], "placement", "curve"), [])
         with self.assertRaises(ValueError):
             guidefields.plan_edit([LIMB], "side", "Right")
+
+
+class StartIndexAndClashes(unittest.TestCase):
+
+    def test_a_start_index_edit_calls_the_command_for_one_chain_only(self):
+        calls = guidefields.plan_edit([with_index(chain("a_00_M_GDE"), 0)], "startIndex", 3)
+        self.assertEqual([(c.command, c.guide, c.flags) for c in calls], [("setRigGuideStartIndex", "a_00_M_GDE", {"startIndex": 3})])
+        self.assertEqual(guidefields.plan_edit([with_index(chain("a_00_M_GDE"), 3)], "startIndex", 3), [])
+        self.assertEqual(guidefields.plan_edit([with_index(chain("a_00_M_GDE"), 0), with_index(chain("b_00_M_GDE"), 0)], "startIndex", 3), [])
+
+    def test_only_the_new_clashes_are_reported_and_other_warnings_are_not_clashes(self):
+        old = [dict(chain("a_00_M_GDE"), warnings=["pins 2 and 3 are in the same place", "makes the joint arm_01_M_JNT that b_03_M_GDE makes too"])]
+        new = old + [dict(chain("b_03_M_GDE"), warnings=["makes the joint arm_04_M_JNT that a_00_M_GDE makes too"])]
+        self.assertEqual(guidefields.new_clashes(old, new), ["b_03_M_GDE: makes the joint arm_04_M_JNT that a_00_M_GDE makes too"])
+        self.assertEqual(guidefields.new_clashes(new, new), [])
+        self.assertEqual(len(guidefields.clashes(old)), 1)
+
+    def test_the_warning_text_lists_the_selected_guides_warnings_and_counts_the_rest(self):
+        guides = [dict(chain("a_00_M_GDE"), warnings=["w%d" % i for i in range(6)])]
+        text = guidefields.warning_text(guides)
+        self.assertEqual(text.splitlines()[0], "a_00_M_GDE: w0")
+        self.assertEqual(text.splitlines()[-1], "and 2 more (see the Guides list)")
+        self.assertEqual(guidefields.warning_text([chain("b_00_M_GDE")]), "")
 
 
 class Summary(unittest.TestCase):

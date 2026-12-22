@@ -89,6 +89,8 @@ class FakeCmds:
             if name == "setRigGuidePlacement" and flags.get("query"):
                 return json.dumps({"guide": guide, "placement": flags.get("placement", "pins"), "changed": True, "errors": [0.0],
                                    "averageError": 0.0, "maxError": 0.0, "chainLength": 1.0, "jointCount": 1})
+            if name == "setRigGuideStartIndex":
+                return guide.replace("_00_", "_%02d_" % flags["startIndex"])
             return flags.get("name", guide)
         return call
 
@@ -160,6 +162,13 @@ class GuidesModelProperties(unittest.TestCase):
         fake.gone = {"a_00_M_GDE_pin4"}
         model.apply_calls(model.plan_edit("jointCount", 3))
         self.assertEqual(fake.selection, ["a_00_M_GDE", "b_00_M_GDE_pin1"])
+
+    def test_a_start_index_edit_keeps_a_selected_pin_under_the_new_name(self):
+        guide = dict(chain("a_00_M_GDE"), startIndex=0)
+        model, fake = self.model([guide], ["a_00_M_GDE_pin2", "a_00_M_GDE_socket1"])
+        model.apply_calls(model.plan_edit("startIndex", 3))
+        self.assertEqual(fake.calls[1], ("setRigGuideStartIndex", "a_00_M_GDE", {"startIndex": 3}))
+        self.assertEqual(fake.selection, ["a_03_M_GDE_pin2", "a_03_M_GDE_socket1"])
 
     def test_a_rename_keeps_a_selected_pin_under_the_new_name(self):
         model, fake = self.model([chain("a_00_M_GDE")], ["a_00_M_GDE_pin2"])

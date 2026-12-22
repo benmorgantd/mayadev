@@ -82,23 +82,28 @@ class GuidesModel:
         The roll pins (the shared one and each joint's) stay shown: an author turns them to fix a joint's orientation. A socket with a guide under it stays shown, because Maya hides a hidden node's whole subtree and
         would take the guide with it. Only the outliner row changes (hiddenInOutliner); the viewport and the solver do not.
         Not undoable, and only for the guides the scene has when the tab reads it."""
+        if self._scrubbing:
+            return   # switching the undo state inside the drag's chunk could split it: end_scrub hides them
+        changes: list[tuple[str, bool]] = []
+        for guide in self.guides:
+            name = guide["name"]
+            for child in cmds.listRelatives(name, children=True, type="transform", fullPath=True) or []:
+                short = child.rsplit("|", 1)[-1]
+                nodes = [child]
+                if short.startswith(name + "_socket"):
+                    hidden = not cmds.listRelatives(child, children=True, type="transform")
+                elif short == name + "_roll":
+                    hidden = False
+                    nodes += cmds.listRelatives(child, children=True, type="transform", fullPath=True) or []
+                else:
+                    hidden = True
+                changes += [(node, hidden) for node in nodes if bool(cmds.getAttr(node + ".hiddenInOutliner")) != hidden]
+        if not changes:
+            return
         cmds.undoInfo(stateWithoutFlush=False)
         try:
-            for guide in self.guides:
-                name = guide["name"]
-                for child in cmds.listRelatives(name, children=True, type="transform", fullPath=True) or []:
-                    short = child.rsplit("|", 1)[-1]
-                    nodes = [child]
-                    if short.startswith(name + "_socket"):
-                        hidden = not cmds.listRelatives(child, children=True, type="transform")
-                    elif short == name + "_roll":
-                        hidden = False
-                        nodes += cmds.listRelatives(child, children=True, type="transform", fullPath=True) or []
-                    else:
-                        hidden = True
-                    for node in nodes:
-                        if bool(cmds.getAttr(node + ".hiddenInOutliner")) != hidden:
-                            cmds.setAttr(node + ".hiddenInOutliner", hidden)
+            for node, hidden in changes:
+                cmds.setAttr(node + ".hiddenInOutliner", hidden)
         finally:
             cmds.undoInfo(stateWithoutFlush=True)
 
@@ -210,6 +215,7 @@ class GuidesModel:
         if self._scrubbing:
             self._scrubbing = False
             cmds.undoInfo(closeChunk=True)
+            self.hide_helpers()
 
     def selected_guides(self) -> list[dict]:
         """The dicts of the selected guides."""
@@ -229,7 +235,7 @@ class GuidesModel:
             for call in calls:
                 results.append(getattr(cmds, call.command)(call.guide, **call.flags))
             # The selection is inside the chunk: outside it, the first undo would only undo the selecting.
-            renamed = {call.guide: result for call, result in zip(calls, results) if call.command == "renameRigGuide"}
+            renamed = {call.guide: result for call, result in zip(calls, results) if call.command in bmaya.core.asset.guidefields.RENAMING_COMMANDS}
             cmds.select(self._reselection(picked, renamed), replace=True)
         finally:
             cmds.undoInfo(closeChunk=True)
