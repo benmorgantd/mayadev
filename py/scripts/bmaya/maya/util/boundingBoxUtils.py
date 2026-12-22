@@ -11,25 +11,22 @@ import maya.api.OpenMaya as om
 def get_scene_bounding_box():
     """Returns the bounding box around the DAGs in the scene"""
 
-    sel = om.MSelectionList()
-
     bounding_box = om.MBoundingBox()
 
     it_dag = om.MItDag(om.MItDag.kDepthFirst, om.MFn.kMesh)
 
     while not it_dag.isDone():
 
-        dag = om.MDagPath()
-
-        it_dag.getPath(dag)
+        dag = it_dag.getPath()
 
         fn_dag = om.MFnDagNode(dag)
 
-        dag_bounding_box = fn_dag.boundingBox()
+        if not fn_dag.isIntermediateObject:   # a deformer's original shape is not drawn
+            dag_bounding_box = fn_dag.boundingBox   # a property in the Python API 2.0, in the shape's own space
 
-        dag_bounding_box.transformUsing(dag.inclusiveMatrix())
+            dag_bounding_box.transformUsing(dag.inclusiveMatrix())
 
-        bounding_box.expand(dag_bounding_box)
+            bounding_box.expand(dag_bounding_box)
 
         it_dag.next()
 
@@ -38,6 +35,6 @@ def get_scene_bounding_box():
 
 def get_bounding_box_center(bounding_box):
 
-    center = bounding_box.center()
+    center = bounding_box.center   # a property in the Python API 2.0
 
     return [center.x, center.y, center.z]
