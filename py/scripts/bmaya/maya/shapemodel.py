@@ -26,6 +26,8 @@ import bmaya.core.observable
 import bmaya.maya.posetools
 from bmaya.core import shapemath
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
+from bmaya.maya.tabmodel import TabModel
+from bmaya.maya.util.undo import undo_chunk
 
 SET, ADJUST = "set", "adjust"
 AXES = ("X", "Y", "Z")
@@ -72,27 +74,19 @@ def get_shape_transform(control: str) -> tuple[float, ...]:
     return shapemath.IDENTITY
 
 
-class ShapeModel:
+class ShapeModel(TabModel):
     """The shapes of the selected rig controls. changed emits with no arguments after a read."""
 
     def __init__(self, selection_changed: bmaya.core.observable.Event) -> None:
-        self.changed = bmaya.core.observable.Event()
-        self.active = False
+        super().__init__(selection_changed)
         self.controls: list[str] = []
         self.fields: dict[str, FieldState] = {}
         self.enum_names: list[str] = []          # the shape types, in the library's order
         self.summary = ""
         self._scrubbing = False                  # a begin_scrub chunk is open
         self.clipboard: dict = {}               # the shape copy_shape took, for paste_shape
-        selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
-
-    def set_active(self, active: bool) -> None:
-        """A view calls it with True while the tab shows (and reads the selection then), False when it hides."""
-        self.active = active
-        if active:
-            self.refresh()
 
     def refresh(self) -> None:
         """Reads the selected rig controls' shapes again."""
@@ -141,8 +135,7 @@ class ShapeModel:
         if not self.controls:
             raise RuntimeError("Select rig controls.")
         controls = list(self.controls)
-        cmds.undoInfo(openChunk=True, chunkName="Set Control Shapes")
-        try:
+        with undo_chunk("Set Control Shapes"):
             if name == "shapeType":
                 if value not in self.enum_names:
                     raise RuntimeError(f"{value!r} is not a shape. The shapes are: {', '.join(self.enum_names)}.")
@@ -151,8 +144,6 @@ class ShapeModel:
                 edit = self._make_edit(name, value, mode)
                 for control in controls:
                     edit(control)
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh()
         return controls
 
@@ -249,15 +240,12 @@ class ShapeModel:
         if not self.controls:
             raise RuntimeError("Select the rig controls to paste the shape onto.")
         controls, copied = list(self.controls), self.clipboard
-        cmds.undoInfo(openChunk=True, chunkName="Paste Control Shape")
-        try:
+        with undo_chunk("Paste Control Shape"):
             cmds.setRigControlShape(*controls, shapeType=copied["shapeType"], shapeTransform=copied["transform"])
             for control in controls:
                 for curve in get_curve_shapes(control):
                     cmds.setAttr(curve + "." + XRAY_ATTR, copied["xray"])
                     cmds.setAttr(curve + "." + ALPHA_ATTR, copied["alpha"])
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh()
         return controls
 
@@ -281,19 +269,12 @@ class ShapeModel:
         if not roots:
             raise RuntimeError("Select rig controls, or choose a rig that is in the scene.")
         changed: list[str] = []
-        cmds.undoInfo(openChunk=True, chunkName="Mirror Control Shapes")
-        try:
+        with undo_chunk("Mirror Control Shapes"):
             for root in roots:
                 changed.extend(cmds.mirrorRigControlShapes(root, leftToRight=left_to_right) or [])
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh()
         return changed
 
     def select_module_controls(self) -> list[str]:
         """Selects every control of the modules of the selected controls. Returns the controls selected."""
         return bmaya.maya.posetools.select_module_controls(self.controls)
-
-    def _on_selection_changed(self) -> None:
-        if self.active:
-            self.refresh()

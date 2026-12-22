@@ -19,6 +19,7 @@ import bmaya.core.posesolvers
 import bmaya.core.prompts
 import bmaya.maya.posesolvers
 from bmaya.core.nodenames import namespace_of, short_name
+from bmaya.core.util.paths import forward_slashes
 
 SOLVER_TYPE = "rigPoseSolver"
 REMAP_TYPE = "rigRemap"
@@ -27,10 +28,6 @@ SOLVER_LIST_FILTER = "Pose solver lists or templates (*.json)"
 NEW_POSE = "<new pose>"
 ADD_TARGET, REMOVE_TARGET, ADD_DRIVER, REMOVE_DRIVER = "Add target", "Remove target", "Add driver", "Remove driver"
 EDIT_ACTIONS = (ADD_TARGET, REMOVE_TARGET, ADD_DRIVER, REMOVE_DRIVER)
-
-
-def _prompter(prompter: bmaya.core.prompts.Prompter | None) -> bmaya.core.prompts.Prompter:
-    return prompter or bmaya.core.prompts.current()
 
 
 def list_nodes(node_type: str, namespace: str | None = None) -> list[str]:
@@ -54,7 +51,7 @@ def _pick_node(node_type: str, label: str, title: str, prompter: bmaya.core.prom
     if len(nodes) == 1:
         return nodes[0]
     names = [short_name(node) for node in nodes]
-    chosen = _prompter(prompter).choose(title, f"Select a {label}, or choose one:", names)
+    chosen = bmaya.core.prompts.or_current(prompter).choose(title, f"Select a {label}, or choose one:", names)
     return nodes[names.index(chosen)] if chosen in names else None
 
 
@@ -72,7 +69,7 @@ def pick_pose(solver: str, title: str, prompter: bmaya.core.prompts.Prompter | N
     names = get_pose_names(solver)
     if not names:
         raise RuntimeError(f"{short_name(solver)} has no poses.")
-    return _prompter(prompter).choose(title, f"Pose of {short_name(solver)}:", names)
+    return bmaya.core.prompts.or_current(prompter).choose(title, f"Pose of {short_name(solver)}:", names)
 
 
 def get_opposite_solver(solver: str) -> str | None:
@@ -124,7 +121,7 @@ def add_pose_interactive(capture: bool = False, prompter: bmaya.core.prompts.Pro
     solver = pick_solver(title, prompter)
     if solver is None:
         return None
-    asker = _prompter(prompter)
+    asker = bmaya.core.prompts.or_current(prompter)
     names = get_pose_names(solver)
     pose = None
     if capture and names:
@@ -157,7 +154,7 @@ def rename_pose_interactive(prompter: bmaya.core.prompts.Prompter | None = None)
     pose = pick_pose(solver, "Rename Pose", prompter)
     if pose is None:
         return None
-    name = _prompter(prompter).ask_text("Rename Pose", f"New name for {pose!r}:", pose)
+    name = bmaya.core.prompts.or_current(prompter).ask_text("Rename Pose", f"New name for {pose!r}:", pose)
     if not name or name == pose:
         return None
     renamed = cmds.renameRigPose(solver, pose=pose, name=name)
@@ -179,7 +176,7 @@ def mirror_pose_to_solver_interactive(prompter: bmaya.core.prompts.Prompter | No
         others = [short_name(node) for node in list_nodes(SOLVER_TYPE) if node != solver]
         if not others:
             raise RuntimeError(f"{short_name(solver)} has no opposite-side solver to mirror onto.")
-        chosen = _prompter(prompter).choose("Mirror Solver Pose", f"Solver that gets {pose!r}:", others)
+        chosen = bmaya.core.prompts.or_current(prompter).choose("Mirror Solver Pose", f"Solver that gets {pose!r}:", others)
         if chosen is None:
             return None
         target = chosen
@@ -195,7 +192,7 @@ def delete_solver_interactive(prompter: bmaya.core.prompts.Prompter | None = Non
     solver = pick_solver("Delete Pose Solver", prompter)
     if solver is None:
         return None
-    if not _prompter(prompter).confirm("Delete Pose Solver", f"Delete {short_name(solver)}? Its targets go back to following their parents. "
+    if not bmaya.core.prompts.or_current(prompter).confirm("Delete Pose Solver", f"Delete {short_name(solver)}? Its targets go back to following their parents. "
                                        "Undo brings it back.", "Delete"):
         return None
     names = list(cmds.deleteRigPoseSolver(solver) or [])
@@ -214,7 +211,7 @@ def edit_solver_interactive(prompter: bmaya.core.prompts.Prompter | None = None,
     session = session or bmaya.maya.posesolvers.make_session()
     session.select_solver(solver)
     info = session.solver
-    asker = _prompter(prompter)
+    asker = bmaya.core.prompts.or_current(prompter)
     action = asker.choose("Edit Pose Solver", f"Change {info.name}:", list(EDIT_ACTIONS))
     if action is None:
         return None
@@ -281,10 +278,10 @@ def save_solver_poses_interactive(prompter: bmaya.core.prompts.Prompter | None =
     solver = pick_solver("Save Solver Poses", prompter)
     if solver is None:
         return None
-    path = _prompter(prompter).ask_file("Save Solver Poses", POSE_FILE_FILTER, save=True)
+    path = bmaya.core.prompts.or_current(prompter).ask_file("Save Solver Poses", POSE_FILE_FILTER, save=True)
     if not path:
         return None
-    saved = cmds.saveRigSolverPoses(solver, file=path.replace("\\", "/"))
+    saved = cmds.saveRigSolverPoses(solver, file=forward_slashes(path))
     bmaya.core.log.info(f"Saved the poses of {short_name(solver)}: {saved}")
     return saved
 
@@ -294,10 +291,10 @@ def load_solver_poses_interactive(prompter: bmaya.core.prompts.Prompter | None =
     solver = pick_solver("Load Solver Poses", prompter)
     if solver is None:
         return None
-    path = _prompter(prompter).ask_file("Load Solver Poses", POSE_FILE_FILTER, save=False)
+    path = bmaya.core.prompts.or_current(prompter).ask_file("Load Solver Poses", POSE_FILE_FILTER, save=False)
     if not path:
         return None
-    status = cmds.loadRigSolverPoses(solver, file=path.replace("\\", "/"))
+    status = cmds.loadRigSolverPoses(solver, file=forward_slashes(path))
     if status == "ok":
         bmaya.core.log.info(f"Loaded the poses of {short_name(solver)}: {path}")
     else:
@@ -337,7 +334,7 @@ def create_pose_solvers_interactive(prompter: bmaya.core.prompts.Prompter | None
     namespace = bmaya.maya.posesolvers.active_namespace()
     if namespace is None:
         raise RuntimeError("No RigModules rig in the scene.")
-    path = _prompter(prompter).ask_file("Create Pose Solvers", SOLVER_LIST_FILTER, save=False)
+    path = bmaya.core.prompts.or_current(prompter).ask_file("Create Pose Solvers", SOLVER_LIST_FILTER, save=False)
     if not path:
         return None
     solvers, is_template = bmaya.core.posesolvers.solver_entries(bmaya.core.posesolvers.read_json(path), path)

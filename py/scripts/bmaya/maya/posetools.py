@@ -18,7 +18,10 @@ import rigmodules.query
 import rigmodules.selection
 
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.maya.activerig
+from bmaya.core.util.paths import forward_slashes
+from bmaya.maya.util.undo import undo_chunk
 
 
 def get_controls(nodes: list[str] | None = None, long: bool = False, limit: int | None = None) -> list[str]:
@@ -89,11 +92,8 @@ def load_pose(scope: list[str], file: str, mirror: bool = False, blend: float = 
     pose instead (RigModules D72): 0.25 goes a quarter of the way to the pose, 1.5 goes past it. A weight below 0 is
     an error. Repeated blends compound. Returns the controls it changed."""
     kwargs = {} if blend == 1.0 else {"blend": blend}
-    cmds.undoInfo(openChunk=True, chunkName="Load pose")
-    try:
-        changed = cmds.loadRigPose(*scope, file=file.replace("\\", "/"), mirror=mirror, **kwargs) or []
-    finally:
-        cmds.undoInfo(closeChunk=True)
+    with undo_chunk("Load pose"):
+        changed = cmds.loadRigPose(*scope, file=forward_slashes(file), mirror=mirror, **kwargs) or []
     blended = f" blended by {blend:g}" if kwargs else ""
     bmaya.core.log.info(f"Loaded the pose onto {len(changed)} control(s){' mirrored' if mirror else ''}{blended}: {file}")
     return changed
@@ -106,11 +106,11 @@ class PoseBlend:
 
     def __init__(self, scope: list[str], file: str, mirror: bool, folder: str) -> None:
         self.scope = scope
-        self.file = file.replace("\\", "/")
+        self.file = forward_slashes(file)
         self.mirror = mirror
         self.weight = 0.0
         self._folder = folder
-        self._reference = os.path.join(folder, "reference.controlpose.json").replace("\\", "/")
+        self._reference = forward_slashes(os.path.join(folder, "reference.controlpose.json"))
         self._open = False
 
     @classmethod
@@ -151,11 +151,8 @@ def load_animation(scope: list[str], file: str, offset: float = 0, mirror: bool 
     """Loads a ControlAnim file onto scope in one undo step. The keys land on the frames they were saved on, moved by
     offset frames. mirror puts the file's Left side's keys on the Right and the Right's on the Left. Returns the
     controls it changed."""
-    cmds.undoInfo(openChunk=True, chunkName="Load animation")
-    try:
-        changed = cmds.loadRigAnimation(*scope, file=file.replace("\\", "/"), offset=offset, mirror=mirror) or []
-    finally:
-        cmds.undoInfo(closeChunk=True)
+    with undo_chunk("Load animation"):
+        changed = cmds.loadRigAnimation(*scope, file=forward_slashes(file), offset=offset, mirror=mirror) or []
     bmaya.core.log.info(f"Loaded the animation onto {len(changed)} control(s){' mirrored' if mirror else ''}: {file}")
     return changed
 
@@ -198,7 +195,7 @@ def select_module_controls(controls: list[str]) -> list[str]:
         info = rigmodules.query.find_rig_info(node) if control else None
         if control is None or info is None:
             continue
-        module = control.module.rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+        module = bmaya.core.nodenames.leaf_name(control.module)
         module_set = rigmodules.selection.find_set(info.rig_root, "controls", side=None, module=module)
         for member in (cmds.sets(module_set, query=True) or []) if module_set else []:
             if member not in members:

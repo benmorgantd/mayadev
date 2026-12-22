@@ -33,6 +33,7 @@ def setUpModule():
     import bmaya.core.asset.guidepresets
     import bmaya.core.observable
     import bmaya.maya.guidesmodel
+    import bmaya.maya.util.undo
 
 
 class FakeCmds:
@@ -124,9 +125,10 @@ class GuidesModelProperties(unittest.TestCase):
     def model(self, guides, selected):
         fake = FakeCmds(guides)
         fake.selection = list(selected)
-        patcher = mock.patch.object(bmaya.maya.guidesmodel, "cmds", fake)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for module in (bmaya.maya.guidesmodel, bmaya.maya.util.undo):   # the model's commands, and its undo chunks
+            patcher = mock.patch.object(module, "cmds", fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         context = bmaya.core.asset.context.AssetContext(os.path.join(os.path.dirname(__file__), "no_projects"))
         model = bmaya.maya.guidesmodel.GuidesModel(context, bmaya.core.observable.Event())
         with mock.patch.object(bmaya.core.asset.guidepresets, "list_presets", return_value=[]):

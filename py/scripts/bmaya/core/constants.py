@@ -38,3 +38,7 @@ UNIT_VECTORS = {"X": [1, 0, 0], "Y": [0, 1, 0], "Z": [0, 0, 1]}
 LAYOUT_CONTROL_COUNT = 3
 
 MODULE_SUFFIX = "LIMB"
+
+# the sides RigModules' guides, joint markup, names and markers use, and the side across from each
+SIDES = ("Center", "Left", "Right")
+OPPOSITE_SIDES = {"Left": "Right", "Right": "Left"}

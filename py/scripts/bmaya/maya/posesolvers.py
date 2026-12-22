@@ -16,6 +16,7 @@ import bmaya.core.posesolvers
 import bmaya.maya.activerig
 import bmaya.maya.posefiles
 import bmaya.maya.posetools
+from bmaya.core.util.paths import forward_slashes
 
 
 def active_namespace() -> str | None:
@@ -73,7 +74,7 @@ def create_pose_solvers(solvers: list, namespace: str, template_file: str | None
     template is not changed. Shared by Create Pose Solvers and the Pose Solvers window's New Solver. Returns the node names."""
     kwargs = {"solvers": json.dumps(solvers), "namespace": namespace}
     if template_file:
-        kwargs["templateFile"] = template_file.replace("\\", "/")
+        kwargs["templateFile"] = forward_slashes(template_file)
     made = cmds.createRigPoseSolvers(**kwargs) or []
     bmaya.core.log.info(f"Created {len(made)} pose solver(s): {', '.join(made)}")
     return made

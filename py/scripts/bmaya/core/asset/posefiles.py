@@ -21,10 +21,12 @@ The state is worked out each time from the files and the scene's solvers, and ne
 from __future__ import annotations
 
 import dataclasses
-import json
 import os
 import re
 from collections.abc import Iterable, Sequence
+
+from bmaya.core.util.paths import forward_slashes
+from bmaya.core.util import jsonfile
 
 SUFFIX = ".rigposes.json"
 TOLERANCE = 1.0e-6   # two floats this close are the same number: a file is written with fewer digits than the scene holds
@@ -167,8 +169,7 @@ def template_solvers(template_path: str) -> dict[str, TemplateSolver]:
     """The `poseSolvers` entries of a rig template by solver name. Nothing is written. A template that is missing or is not
     JSON gives {}: the template is checked when it is saved, and the row says what it can without it."""
     try:
-        with open(template_path, encoding="utf-8") as handle:
-            data = json.load(handle)
+        data = jsonfile.read(template_path)
     except (OSError, ValueError):
         return {}
     entries = data.get("poseSolvers") if isinstance(data, dict) else None
@@ -186,10 +187,9 @@ def template_solvers(template_path: str) -> dict[str, TemplateSolver]:
 def read(path: str) -> dict:
     """A pose file's content. Raises PoseFileError for a file that is not valid JSON or has no list of poses, and OSError
     when it can't be read."""
-    with open(path, encoding="utf-8") as handle:
-        try:
-            data = json.load(handle)
-        except ValueError as error:
+    try:
+        data = jsonfile.read(path)
+    except ValueError as error:
             raise PoseFileError(f"it is not valid JSON ({error})") from error
     if not isinstance(data, dict) or not isinstance(data.get("poses"), list) or not all(
             isinstance(pose, dict) and isinstance(pose.get("name"), str) for pose in data["poses"]):
@@ -259,10 +259,10 @@ def solver_file(asset_folder: str, poses_relative: str, solver: SolverData, entr
         # A template mirror copy exists only in the scene: its source's file, and never written.
         source_entry = entries[source_name]
         relative = source_entry.pose_file or default_relative(poses_relative, source_name)
-        return SolverFile(solver.node, solver.name, relative.replace("\\", "/"), resolve(asset_folder, relative), "mirror", MIRRORED,
+        return SolverFile(solver.node, solver.name, forward_slashes(relative), resolve(asset_folder, relative), "mirror", MIRRORED,
                           f"reflects {source_name}")
     if entry is not None and entry.pose_file:
-        relative, origin = entry.pose_file.replace("\\", "/"), "template"
+        relative, origin = forward_slashes(entry.pose_file), "template"
     else:
         relative, origin = default_relative(poses_relative, solver.name), "default"
     path = resolve(asset_folder, relative)

@@ -130,6 +130,11 @@ def current() -> Prompter:
     return _prompter
 
 
+def or_current(prompter: Prompter | None) -> Prompter:
+    """The prompter a caller passed, else the one in the slot."""
+    return prompter or current()
+
+
 def register_prompter(prompter: Prompter) -> None:
     """Fills the prompter slot. Called only from a layer's startup.register()."""
     global _prompter
