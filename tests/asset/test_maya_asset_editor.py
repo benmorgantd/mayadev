@@ -727,11 +727,11 @@ class GuideFiles(EditorBase):
         self.assertTrue(joints)
         self.assertEqual(len(self.cmds.ls(type="joint")), len(joints))
 
-
-class GuidesFromSkeleton(EditorBase):
     def test_the_row_tool_makes_guides_from_the_skeleton_in_the_scene(self):
         files = self.session(HERO).files
-        self.make_guides()
+        # A skeleton has one root, so unlike make_guides the horn hangs from the tail.
+        self.cmds.createRigGuide(kind="chain", name="tail", side="Left", jointCount=3)
+        self.cmds.createRigGuide(kind="chain", name="horn", side="Left", jointCount=2, parent="tail_00_L_GDE.end")
         self.tools.make_skeleton_from_guides()
         self.cmds.delete(self.cmds.ls("guides_*", assemblies=True))
         self.assertEqual(self.tools.guide_names(), [])

@@ -28,7 +28,7 @@ What this shows, and what the rest of the system relies on (`GuideScene.cpp`, `r
 - **Pins are what the user moves in the viewport**, so they are interaction nodes, not only helpers. What is pure helper: sockets, the limb plane transform, the draw transform and shape, the solver (not a DAG node at all).
 - **A follower** (`wing_00_R_GDE`) is not listed by `getRigGuides` and has no pins.
 - **Selection mapping in mayadev** (`GuidesModel._selected_guides`) is by name: a selected node belongs to the guide whose name it equals or starts with followed by `_`. That is why a pin, a socket or the handle all pick the same row, and why a follower picks none.
-- Nothing in the C++ sets `inheritsTransform` or `hiddenInOutliner`.
+- Nothing in the C++ sets `inheritsTransform`. It colors each guide node in the outliner by role and hides the later pins, the draw transforms and limb planes.
 
 ## Why the obvious move is risky: reparenting changes the computation
 
