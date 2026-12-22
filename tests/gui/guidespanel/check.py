@@ -134,6 +134,7 @@ def steps_rest():
     cmds.undo()
     window.session.guides.refresh()
     check(joint_count() == 8, "one Maya undo takes the whole drag back: %d" % joint_count())
+    ticker(window, tab, joint_count)
     tab.guides_section.set_expanded(False)
     pump(300)
     check(not tab.tree.isVisibleTo(tab), "the Guides list folds")
@@ -202,6 +203,33 @@ def steps_rest():
     window.session.guides.refresh()
     check(shape_pins() == before, "one Maya undo takes the whole Shape pins drag back: %d" % shape_pins())
     popups(window, tab)
+
+
+def ticker(window, tab, joint_count):
+    """The up and down arrows of Joints: a click is one step and one undo, and a refused one puts the number back."""
+    from PySide6 import QtTest
+    box = tab.properties_form.editors["jointCount"]
+
+    def click(up):
+        point = QtCore.QPoint(box.width() - 8, 6 if up else box.height() - 6)
+        QtTest.QTest.mouseClick(box, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, point)
+        pump(300)
+
+    click(True)
+    click(True)
+    check(joint_count() == 10 and box.value() == 10, "two clicks on the up arrow of Joints add two: %d" % joint_count())
+    grab(window, "5_ticker", tab)
+    cmds.undo()
+    window.session.guides.refresh()
+    check(joint_count() == 9, "one Maya undo takes one click back: %d" % joint_count())
+    cmds.undo()
+    window.session.guides.refresh()
+    check(joint_count() == 8, "a second undo takes the other: %d" % joint_count())
+    box.lineEdit().selectAll()
+    QtTest.QTest.keyClicks(box, "0")   # one joint is a chain the plugin makes; none is refused
+    QtTest.QTest.keyClick(box, QtCore.Qt.Key.Key_Return)
+    pump(300)
+    check(joint_count() == 8 and box.text() == "8", "a refused count puts the old one back: %d, %s" % (joint_count(), box.text()))
 
 
 def grab(window, name, *widgets):

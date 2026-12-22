@@ -89,6 +89,7 @@ PLACEHOLDER = "placeholder"   # the item data of a choice's Mixed or blank row
 SCRUB_PIXELS = 8      # a middle-button drag of this many pixels is one step
 SCRUB_STEP = 1.0      # what one step changes the value by
 SCRUB_FINE_STEP = 0.1  # and with Ctrl held
+INT_LIMIT = 999999     # an integer box takes anything up to this either way: what a field allows is the command's rule
 
 
 class ScrubLineEdit(QtWidgets.QLineEdit):
@@ -146,11 +147,76 @@ class ScrubLineEdit(QtWidgets.QLineEdit):
             self.scrub_finished.emit()
 
 
+class ScrubSpinBox(QtWidgets.QSpinBox):
+    """A whole-number ticker: up and down arrows that step by 1, a box to type in, and the middle-button drag of
+    ScrubLineEdit (nudged, scrub_started and scrub_finished, the owner decides what a nudge means). entered emits the value
+    the user typed or stepped to, never one set_number showed. A blank box (no value, or Mixed) stays blank: its arrows are
+    off until a number is typed. The mouse wheel does nothing to it, so it scrolls the panel, and a held arrow steps once,
+    so a press is one edit."""
+
+    entered = QtCore.Signal(int)
+    nudged = QtCore.Signal(float)
+    scrub_started = QtCore.Signal()
+    scrub_finished = QtCore.Signal()
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._no_value = False   # what set_number showed was blank
+        self._blank = False      # and the box is still blank: no number has been typed over it
+        self._typed = False
+        edit = ScrubLineEdit()
+        self.setLineEdit(edit)
+        self.setRange(-INT_LIMIT, INT_LIMIT)
+        self.setKeyboardTracking(False)   # a typed number counts once, on Return or on leaving the box
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)   # the wheel does not give it the focus
+        edit.textEdited.connect(self._on_typed)
+        edit.nudged.connect(self.nudged)
+        edit.scrub_started.connect(self.scrub_started)
+        edit.scrub_finished.connect(self.scrub_finished)
+        self.editingFinished.connect(self._commit)
+
+    def set_number(self, value: int | None) -> None:
+        """Shows value, or a blank box (with its placeholder) for None, without emitting entered."""
+        self._no_value = self._blank = value is None
+        self._typed = False
+        self.setValue(0 if value is None else value)
+
+    def textFromValue(self, value: int) -> str:
+        return "" if self._blank else super().textFromValue(value)
+
+    def stepEnabled(self) -> QtWidgets.QAbstractSpinBox.StepEnabledFlag:
+        return QtWidgets.QAbstractSpinBox.StepEnabledFlag.StepNone if self._blank else super().stepEnabled()
+
+    def stepBy(self, steps: int) -> None:
+        """One step of 1, whatever asks for more (Ctrl, Page Up)."""
+        if self._blank or not steps:
+            return
+        super().stepBy(1 if steps > 0 else -1)
+        self._typed = False
+        self.entered.emit(self.value())
+
+    def timerEvent(self, event: QtCore.QTimerEvent) -> None:
+        event.accept()   # the timer of a held arrow: it is not repeated
+
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        event.ignore()
+
+    def _on_typed(self, text: str) -> None:
+        self._typed = True
+        if self._no_value:
+            self._blank = not any(character.isdigit() for character in text)
+
+    def _commit(self) -> None:
+        if self._typed and self.text():
+            self._typed = False
+            self.entered.emit(self.value())
+
+
 class MixedFieldForm(QtWidgets.QWidget):
     """A form for fields edited across several objects (bmaya.core.fieldset). set_states shows each field's value over
     the selection, and a field the objects disagree on says Mixed. field_edited emits (name, value) when the user
     changes a field, never when set_states does. A choice is a drop-down, text an editable drop-down of suggestions, a
-    bool a check box (partly checked when mixed), a float or an int a line edit. values() reads what is on screen: None for a
+    bool a check box (partly checked when mixed), a float a line edit, an int a ScrubSpinBox. values() reads what is on screen: None for a
     field that is blank or mixed. A field can be hidden (with its label) or disabled for the objects shown."""
 
     field_edited = QtCore.Signal(str, object)
@@ -171,7 +237,7 @@ class MixedFieldForm(QtWidgets.QWidget):
             if isinstance(editor, QtWidgets.QComboBox):
                 editor.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
                 editor.setMinimumContentsLength(MIN_FIELD_CHARS)
-            elif isinstance(editor, QtWidgets.QLineEdit):
+            elif isinstance(editor, (QtWidgets.QLineEdit, ScrubSpinBox)):
                 editor.setMinimumWidth(MIN_FIELD_WIDTH)
             editor.setToolTip(spec.tip)
             self.editors[spec.name] = editor
@@ -200,14 +266,13 @@ class MixedFieldForm(QtWidgets.QWidget):
             box.clicked.connect(lambda checked=False, name=name, box=box: self._emit_bool(name, box))
             return box
         if spec.kind == "int":
-            edit = ScrubLineEdit()
-            edit.setPlaceholderText(MIXED_TEXT)
-            edit.setValidator(QtGui.QIntValidator(edit))
-            edit.editingFinished.connect(lambda name=name, edit=edit: self._emit_int(name, edit))
-            edit.nudged.connect(lambda amount, name=name: self._emit_int_nudge(name, amount))
-            edit.scrub_started.connect(self.scrub_started)
-            edit.scrub_finished.connect(self.scrub_finished)
-            return edit
+            spin = ScrubSpinBox()
+            spin.lineEdit().setPlaceholderText(MIXED_TEXT)
+            spin.entered.connect(lambda value, name=name: self.field_edited.emit(name, value))
+            spin.nudged.connect(lambda amount, name=name: self._emit_int_nudge(name, amount))
+            spin.scrub_started.connect(self.scrub_started)
+            spin.scrub_finished.connect(self.scrub_finished)
+            return spin
         edit = ScrubLineEdit()
         edit.setPlaceholderText(MIXED_TEXT)
         edit.setValidator(QtGui.QDoubleValidator(edit))
@@ -246,14 +311,6 @@ class MixedFieldForm(QtWidgets.QWidget):
         """A drag nudges an int field by whole numbers: the Ctrl fine step (a tenth) is not a count, so it is dropped."""
         if amount == int(amount):
             self.field_nudged.emit(name, amount)
-
-    def _emit_int(self, name: str, edit: QtWidgets.QLineEdit) -> None:
-        if edit.isModified() and edit.text().strip():
-            edit.setModified(False)
-            try:
-                self.field_edited.emit(name, int(edit.text()))
-            except ValueError:
-                pass
 
     # ---- showing and reading ---------------------------------------------------------------
 
@@ -304,8 +361,7 @@ class MixedFieldForm(QtWidgets.QWidget):
             editor.setCheckState(QtCore.Qt.CheckState.PartiallyChecked if state.mixed else
                                  (QtCore.Qt.CheckState.Checked if shown else QtCore.Qt.CheckState.Unchecked))
         elif spec.kind == "int":
-            editor.setText("" if shown is None else str(shown))
-            editor.setModified(False)
+            editor.set_number(shown)
         else:
             editor.setText("" if shown is None else f"{shown:.6g}")
             editor.setModified(False)

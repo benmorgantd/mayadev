@@ -59,6 +59,14 @@ def window_row_tool(name, label, blocked=""):
     return bmaya.maya.assetfiles.RowTool(name, label, "", blocked)
 
 
+def type_number(spin, text):
+    """Types text over an integer field's number and presses Return."""
+    from PySide6 import QtCore, QtTest
+    spin.selectAll()
+    QtTest.QTest.keyClicks(spin, text)
+    QtTest.QTest.keyClick(spin, QtCore.Qt.Key.Key_Return)
+
+
 class FakeFiles:
 
     def __init__(self):
@@ -1323,9 +1331,7 @@ class EditorView(unittest.TestCase):
         tab = self.window(session).guides_tab
         self.assertIn("2 chain(s) of the 3", tab.properties_note.text())
         edit = tab.properties_form.editors["jointCount"]
-        edit.setText("6")
-        edit.setModified(True)
-        edit.editingFinished.emit()
+        type_number(edit, "6")
         self.assertEqual(session.guides.calls, [("apply", (("setRigGuideJointCount", "hand_00_L_GDE", (("jointCount", 6),)),
                                                            ("setRigGuideJointCount", "spine_00_M_GDE", (("jointCount", 6),))))])
 
@@ -1351,9 +1357,7 @@ class EditorView(unittest.TestCase):
         form = tab.properties_form
         self.assertEqual((form.values()["fit"], form.values()["shapeCount"]), ("through", 4))
         edit = form.editors["shapeCount"]
-        edit.setText("5")
-        edit.setModified(True)
-        edit.editingFinished.emit()
+        type_number(edit, "5")
         self.assertEqual(session.guides.calls, [("apply", (("setRigGuidePlacement", "spine_00_M_GDE", (("shapeCount", 5),)),))])
 
     def test_a_rename_in_the_properties_calls_the_rename_command(self):
@@ -1370,9 +1374,7 @@ class EditorView(unittest.TestCase):
         tab = window.guides_tab
         session.guides.error = "A chain needs at least 2 joints."
         edit = tab.properties_form.editors["jointCount"]
-        edit.setText("1")
-        edit.setModified(True)
-        edit.editingFinished.emit()
+        type_number(edit, "1")
         self.assertEqual(window.status_label.text(), "A chain needs at least 2 joints.")
         self.assertEqual(tab.properties_form.values()["jointCount"], 2)
 
