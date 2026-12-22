@@ -587,6 +587,9 @@ class CollapsibleSection(QtWidgets.QFrame):
     def _on_toggled(self, expanded: bool) -> None:
         self.header.setIcon(theme.icon("chevron_down" if expanded else "chevron_right"))
         self.body.setVisible(expanded)
+        # A folded section is as tall as its title bar and no taller, however much spare height its layout has.
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
+                           QtWidgets.QSizePolicy.Policy.Preferred if expanded else QtWidgets.QSizePolicy.Policy.Fixed)
         self.toggled.emit(expanded)
 
 

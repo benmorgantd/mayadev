@@ -50,6 +50,7 @@ class GuidesModel:
         self.presets: list[Preset] = []
         self.summary = ""
         self.display_size = 2.0
+        self._scrubbing = False
         selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
@@ -190,6 +191,19 @@ class GuidesModel:
             for guide in self.selected:
                 cmds.setRigGuideMirror(guide, mirror=mirror)
         self.refresh()
+
+    def begin_scrub(self) -> None:
+        """Opens one undo chunk that the edits of a middle-button drag share, so one undo takes the whole drag back. Does nothing
+        when a drag is already open."""
+        if not self._scrubbing:
+            cmds.undoInfo(openChunk=True, chunkName="Scrub Guide Property")
+            self._scrubbing = True
+
+    def end_scrub(self) -> None:
+        """Closes the chunk begin_scrub opened. Does nothing when none is open."""
+        if self._scrubbing:
+            self._scrubbing = False
+            cmds.undoInfo(closeChunk=True)
 
     def selected_guides(self) -> list[dict]:
         """The dicts of the selected guides."""

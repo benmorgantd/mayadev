@@ -2,8 +2,8 @@
 panel for the selected ones, and menus for the tools, Make Skeleton (with a preview first) and the guide presets.
 
 Qt only, no Maya. Every menu entry is one call on the GuidesModel, run through the editor's run(), which sends an error to
-the log and the status line. A scroll area holds everything, so a window shorter than the tab never squeezes it, and a
-splitter gives the guides list the spare height: drag its handle to make the list taller or shorter.
+the log and the status line. A scroll area holds everything, so a window shorter than the tab scrolls and never squeezes
+a section. The Guides list, Properties and Presets are sections that fold (and stay folded between sessions).
 
 The properties panel (bmaya.core.asset.guidefields says what it shows and which command an edit calls) follows the
 selection, in the tree or in the viewport. It is a MixedFieldForm, so a setting the selected guides disagree on says Mixed,
@@ -146,7 +146,8 @@ class GuidesPanel(QtWidgets.QScrollArea):
     """The tab. status is called with a line for the editor's status label."""
 
     def __init__(self, model: bmaya.maya.guidesmodel.GuidesModel, run: Callable[[Callable[[], object]], None],
-                 status: Callable[[str], None], parent: QtWidgets.QWidget | None = None) -> None:
+                 status: Callable[[str], None], settings: QtCore.QSettings | None = None,
+                 parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.model = model
         self._run = run
@@ -165,18 +166,14 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.summary = QtWidgets.QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
-        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
-        self.splitter.setChildrenCollapsible(False)
-        self.splitter.addWidget(self._build_guides_box())
-        lower = QtWidgets.QWidget()
-        lower_layout = QtWidgets.QVBoxLayout(lower)
-        lower_layout.setContentsMargins(0, 0, 0, 0)
-        lower_layout.addWidget(self._build_properties_section())
-        lower_layout.addWidget(self._build_presets_section())
-        self.splitter.addWidget(lower)
-        self.splitter.setStretchFactor(0, 1)
-        self.splitter.setStretchFactor(1, 0)
-        layout.addWidget(self.splitter, 1)
+        # The sections stack, and the open guides section takes the spare height. A window shorter than their content scrolls.
+        layout.addWidget(self._build_guides_section(), 1)
+        layout.addWidget(self._build_properties_section())
+        layout.addWidget(self._build_presets_section())
+        layout.addStretch(0)
+        for section, key in ((self.guides_section, "guides/listOpen"), (self.properties_section, "guides/propertiesOpen"),
+                             (self.presets_section, "guides/presetsOpen")):
+            section.remember(settings, key)
         self.setWidget(content)
         model.changed.connect(self.reload)
         self.reload()
@@ -192,6 +189,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         """The menus (Tools, Make, Presets) and the display size, which is how the guides look."""
         row = QtWidgets.QHBoxLayout()
         self.menu_bar = QtWidgets.QMenuBar()
+        self.menu_bar.setObjectName("tabMenuBar")   # theme.py styles it by this name
         self.menu_bar.setNativeMenuBar(False)
         self.menu_bar.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum, QtWidgets.QSizePolicy.Policy.Fixed)
         self.tools_menu = bmaya.maya_ui.helpmenu.add_menu(self.menu_bar, "Tools")
@@ -249,9 +247,9 @@ class GuidesPanel(QtWidgets.QScrollArea):
         row.addWidget(self.size_spin)
         return row
 
-    def _build_guides_box(self) -> QtWidgets.QGroupBox:
-        box = QtWidgets.QGroupBox("Guides")
-        layout = QtWidgets.QVBoxLayout(box)
+    def _build_guides_section(self) -> CollapsibleSection:
+        self.guides_section = CollapsibleSection("Guides")
+        layout = self.guides_section.content_layout
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setColumnCount(len(TREE_COLUMNS))
         self.tree.setHeaderLabels(TREE_COLUMNS)
@@ -259,7 +257,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.tree.setMinimumHeight(160)
         self.tree.itemSelectionChanged.connect(self._on_rows_picked)
         layout.addWidget(self.tree)
-        return box
+        return self.guides_section
 
     def _build_properties_section(self) -> CollapsibleSection:
         """The settings of the selected guides: one form, each field its value over the selection or Mixed."""
@@ -272,6 +270,9 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.properties_note.setWordWrap(True)
         self.properties_form = MixedFieldForm(bmaya.core.asset.guidefields.FIELDS)
         self.properties_form.field_edited.connect(self._on_field_edited)
+        self.properties_form.field_nudged.connect(self._on_field_nudged)
+        self.properties_form.scrub_started.connect(self.model.begin_scrub)
+        self.properties_form.scrub_finished.connect(self.model.end_scrub)
         for widget in (self.properties_hint, self.properties_note, self.properties_form):
             layout.addWidget(widget)
         return self.properties_section
@@ -313,6 +314,10 @@ class GuidesPanel(QtWidgets.QScrollArea):
         views = bmaya.core.asset.guidefields.field_views(guides)
         form = self.properties_form
         form.set_states({name: view.state for name, view in views.items()})
+        # The name box fits the longest guide name of the scene, so no name is cut off.
+        name_box = form.editors["name"]
+        widest = max((name_box.fontMetrics().horizontalAdvance(guide["name"]) for guide in self.model.guides), default=0)
+        name_box.setMinimumWidth(max(widest + 40, name_box.minimumSizeHint().width()))   # 40: the drop-down arrow and padding
         for name, view in views.items():
             form.set_field_visible(name, view.visible)
             form.set_field_enabled(name, view.editable)
@@ -378,6 +383,16 @@ class GuidesPanel(QtWidgets.QScrollArea):
     def _on_field_edited(self, name: str, value: object) -> None:
         self._run(lambda: self._edit_field(name, value))
         self._show_properties()   # shows what the scene holds: the edit may have been refused, cancelled or changed nothing
+
+    def _on_field_nudged(self, name: str, amount: float) -> None:
+        """A middle-button drag on a number field: the value, shifted by amount, goes through the same edit. A mixed field is not
+        nudged (there is no one value to shift), and a previewed edit is not either (a report per step would pop up)."""
+        if name in bmaya.core.asset.guidefields.PREVIEWED_FIELDS:
+            return
+        current = self.properties_form.values().get(name)
+        if current is None:
+            return
+        self._on_field_edited(name, max(2, int(current + amount)))
 
     def _edit_field(self, name: str, value: object) -> None:
         """One edit of a property: its commands, one per selected guide it applies to. A change of placement shows its report first

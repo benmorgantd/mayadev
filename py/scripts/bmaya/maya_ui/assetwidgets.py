@@ -154,8 +154,8 @@ class MixedFieldForm(QtWidgets.QWidget):
     field that is blank or mixed. A field can be hidden (with its label) or disabled for the objects shown."""
 
     field_edited = QtCore.Signal(str, object)
-    field_nudged = QtCore.Signal(str, float)   # a float field was dragged with the middle button: (name, amount)
-    scrub_started = QtCore.Signal()            # a middle-button drag began on a float field
+    field_nudged = QtCore.Signal(str, float)   # a float or int field was dragged with the middle button: (name, amount)
+    scrub_started = QtCore.Signal()            # a middle-button drag began on a float or int field
     scrub_finished = QtCore.Signal()           # and it ended
 
     def __init__(self, specs: tuple[FieldSpec, ...], parent: QtWidgets.QWidget | None = None) -> None:
@@ -200,10 +200,13 @@ class MixedFieldForm(QtWidgets.QWidget):
             box.clicked.connect(lambda checked=False, name=name, box=box: self._emit_bool(name, box))
             return box
         if spec.kind == "int":
-            edit = QtWidgets.QLineEdit()
+            edit = ScrubLineEdit()
             edit.setPlaceholderText(MIXED_TEXT)
             edit.setValidator(QtGui.QIntValidator(edit))
             edit.editingFinished.connect(lambda name=name, edit=edit: self._emit_int(name, edit))
+            edit.nudged.connect(lambda amount, name=name: self._emit_int_nudge(name, amount))
+            edit.scrub_started.connect(self.scrub_started)
+            edit.scrub_finished.connect(self.scrub_finished)
             return edit
         edit = ScrubLineEdit()
         edit.setPlaceholderText(MIXED_TEXT)
@@ -238,6 +241,11 @@ class MixedFieldForm(QtWidgets.QWidget):
                 self.field_edited.emit(name, float(edit.text()))
             except ValueError:
                 pass
+
+    def _emit_int_nudge(self, name: str, amount: float) -> None:
+        """A drag nudges an int field by whole numbers: the Ctrl fine step (a tenth) is not a count, so it is dropped."""
+        if amount == int(amount):
+            self.field_nudged.emit(name, amount)
 
     def _emit_int(self, name: str, edit: QtWidgets.QLineEdit) -> None:
         if edit.isModified() and edit.text().strip():

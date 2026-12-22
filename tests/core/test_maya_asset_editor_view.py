@@ -309,6 +309,9 @@ class FakeGuides:
         self.active = active
         self.active_calls.append(active)
 
+    def begin_scrub(self): self._record("scrub", True)
+    def end_scrub(self): self._record("scrub", False)
+
     def select(self, names): self._record("select", tuple(names))
     def duplicate_selected(self): return self._record("duplicate")
     def delete_selected(self): return self._record("delete")
@@ -1390,12 +1393,44 @@ class EditorView(unittest.TestCase):
         self.assertEqual(window.status_label.text(), "A chain needs at least 2 joints.")
         self.assertEqual(tab.properties_form.values()["jointCount"], 2)
 
-    def test_the_guides_list_has_a_splitter_that_gives_it_the_spare_height(self):
-        from PySide6 import QtCore
+    def test_a_middle_button_drag_on_the_joint_count_nudges_it_in_one_undo_chunk(self):
+        session = FakeSession(self.root)
+        tab = self.window(session).guides_tab
+        edit = tab.properties_form.editors["jointCount"]
+        edit.scrub_started.emit()
+        edit.nudged.emit(1.0)
+        edit.nudged.emit(0.1)       # the Ctrl fine step is not a count
+        edit.scrub_finished.emit()
+        self.assertEqual(session.guides.calls, [("scrub", True), ("apply", (("setRigGuideJointCount", "hand_00_L_GDE", (("jointCount", 3),)),)),
+                                                ("scrub", False)])
+
+    def test_a_drag_does_not_nudge_a_mixed_field_or_one_that_shows_a_report(self):
+        session = FakeSession(self.root)
+        session.guides.selected = ["arm_00_L_GDE", "hand_00_L_GDE", "spine_00_M_GDE"]
+        tab = self.window(session).guides_tab
+        tab.properties_form.field_nudged.emit("jointCount", 1.0)    # the chains disagree: Mixed
+        tab.properties_form.field_nudged.emit("shapeCount", 1.0)
+        self.assertEqual(session.guides.calls, [])
+
+    def test_a_folded_section_is_as_tall_as_its_title_bar_and_the_tree_folds(self):
+        from PySide6 import QtWidgets
         tab = self.window().guides_tab
-        self.assertEqual(tab.splitter.count(), 2)
-        self.assertEqual(tab.splitter.orientation(), QtCore.Qt.Orientation.Vertical)
-        self.assertFalse(tab.splitter.childrenCollapsible())
+        policy = QtWidgets.QSizePolicy.Policy
+        self.assertEqual(tab.presets_section.sizePolicy().verticalPolicy(), policy.Fixed)
+        self.assertNotEqual(tab.guides_section.sizePolicy().verticalPolicy(), policy.Fixed)
+        tab.guides_section.set_expanded(False)
+        self.assertEqual(tab.guides_section.sizePolicy().verticalPolicy(), policy.Fixed)
+        self.assertFalse(tab.tree.isVisibleTo(tab))
+
+    def test_the_name_box_is_wide_enough_for_the_longest_guide_name(self):
+        session = FakeSession(self.root)
+        session.guides.guides[0]["name"] = "aVeryLongGuideNameIndeed_00_L_GDE"
+        tab = self.window(session).guides_tab
+        box = tab.properties_form.editors["name"]
+        self.assertGreaterEqual(box.minimumWidth(), box.fontMetrics().horizontalAdvance("aVeryLongGuideNameIndeed_00_L_GDE"))
+
+    def test_the_tabs_menu_bar_has_a_theme_name(self):
+        self.assertEqual(self.window().guides_tab.menu_bar.objectName(), "tabMenuBar")
 
     def test_the_display_size_box_shows_the_scenes_size_and_sets_it_when_edited(self):
         session = FakeSession(self.root)

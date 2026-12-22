@@ -86,7 +86,7 @@ class AssetEditor(QtWidgets.QWidget):
         self.tabs.addTab(self.shapes_tab, SHAPES_TAB)
         self.naming_tab = scroll_page(self._build_naming_tab())
         self.tabs.addTab(self.naming_tab, NAMING_TAB)
-        self.guides_tab = bmaya.maya_ui.guidespanel.GuidesPanel(self.session.guides, self.run, self.status_label_text)
+        self.guides_tab = bmaya.maya_ui.guidespanel.GuidesPanel(self.session.guides, self.run, self.status_label_text, self.settings)
         self.tabs.addTab(self.guides_tab, GUIDES_TAB)
         self.published_loader = bmaya.maya_ui.publishedload.PublishedLoader(self.session.published)
         self.published_loader.loaded.connect(lambda rig_root: self.status_label.setText(f"Built {rig_root}"))

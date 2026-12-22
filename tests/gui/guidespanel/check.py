@@ -117,6 +117,30 @@ def steps_rest():
     check(window.session.guides.selected == ["tail_00_M_GDE"] and values["name"] == "tail_00_M_GDE" and values["jointCount"] == 8
           and values["placement"] == "pins", "a pin picked in the viewport shows its guide's properties: %s" % values)
     check(not tab.properties_form.editors["fit"].isVisibleTo(tab.properties_form), "a pins chain shows no curve fit")
+    check(tab.presets_section.height() <= tab.presets_section.header.height() + 6,
+          "the folded Presets section is its title bar tall: %d vs %d" % (tab.presets_section.height(), tab.presets_section.header.height()))
+    name_box = tab.properties_form.editors["name"]
+    check(name_box.width() >= name_box.fontMetrics().horizontalAdvance("tail_00_M_GDE"), "the name box fits the longest guide name")
+
+    def joint_count():
+        return next(guide["jointCount"] for guide in window.session.guides.guides if guide["name"] == "tail_00_M_GDE")
+
+    jointbox = tab.properties_form.editors["jointCount"]
+    jointbox.scrub_started.emit()
+    jointbox.nudged.emit(1.0)
+    jointbox.nudged.emit(1.0)
+    jointbox.scrub_finished.emit()
+    pump(400)
+    check(joint_count() == 10, "a drag on Joints nudged the count twice: %d" % joint_count())
+    cmds.undo()
+    window.session.guides.refresh()
+    check(joint_count() == 8, "one Maya undo takes the whole drag back: %d" % joint_count())
+    tab.guides_section.set_expanded(False)
+    pump(300)
+    check(not tab.tree.isVisibleTo(tab), "the Guides list folds")
+    shot(window, "1b_list_folded")
+    tab.guides_section.set_expanded(True)
+    pump(300)
 
     # Several chains: Mixed where they differ.
     cmds.select(["tail_00_M_GDE", "hair_00_M_GDE", "arm_00_M_GDE"], replace=True)

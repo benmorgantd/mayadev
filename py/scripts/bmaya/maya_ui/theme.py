@@ -587,9 +587,28 @@ QSplitter::handle
 
 /* ---- menus ---- */
 
+QMenuBar#tabMenuBar
+{
+    background: transparent;
+}
+
+QMenuBar#tabMenuBar::item
+{
+    background: $window;
+    border: 1px solid $border;
+    border-radius: 4px;
+    padding: 4px 10px;
+    margin-right: 4px;
+}
+
+QMenuBar#tabMenuBar::item:selected, QMenuBar#tabMenuBar::item:pressed
+{
+    background: $header_hover;
+}
+
 QMenu
 {
-    background: $header;
+    background: $window;
     border: 1px solid $border_strong;
     padding: 4px 0;
 }
