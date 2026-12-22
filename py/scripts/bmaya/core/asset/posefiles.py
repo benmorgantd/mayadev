@@ -26,6 +26,8 @@ import os
 import re
 from collections.abc import Iterable, Sequence
 
+from bmaya.core.util.paths import forward_slashes
+
 SUFFIX = ".rigposes.json"
 TOLERANCE = 1.0e-6   # two floats this close are the same number: a file is written with fewer digits than the scene holds
 
@@ -259,10 +261,10 @@ def solver_file(asset_folder: str, poses_relative: str, solver: SolverData, entr
         # A template mirror copy exists only in the scene: its source's file, and never written.
         source_entry = entries[source_name]
         relative = source_entry.pose_file or default_relative(poses_relative, source_name)
-        return SolverFile(solver.node, solver.name, relative.replace("\\", "/"), resolve(asset_folder, relative), "mirror", MIRRORED,
+        return SolverFile(solver.node, solver.name, forward_slashes(relative), resolve(asset_folder, relative), "mirror", MIRRORED,
                           f"reflects {source_name}")
     if entry is not None and entry.pose_file:
-        relative, origin = entry.pose_file.replace("\\", "/"), "template"
+        relative, origin = forward_slashes(entry.pose_file), "template"
     else:
         relative, origin = default_relative(poses_relative, solver.name), "default"
     path = resolve(asset_folder, relative)

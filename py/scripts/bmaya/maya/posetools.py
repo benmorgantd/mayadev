@@ -20,6 +20,7 @@ import rigmodules.selection
 import bmaya.core.log
 import bmaya.core.nodenames
 import bmaya.maya.activerig
+from bmaya.core.util.paths import forward_slashes
 from bmaya.maya.util.undo import undo_chunk
 
 
@@ -92,7 +93,7 @@ def load_pose(scope: list[str], file: str, mirror: bool = False, blend: float = 
     an error. Repeated blends compound. Returns the controls it changed."""
     kwargs = {} if blend == 1.0 else {"blend": blend}
     with undo_chunk("Load pose"):
-        changed = cmds.loadRigPose(*scope, file=file.replace("\\", "/"), mirror=mirror, **kwargs) or []
+        changed = cmds.loadRigPose(*scope, file=forward_slashes(file), mirror=mirror, **kwargs) or []
     blended = f" blended by {blend:g}" if kwargs else ""
     bmaya.core.log.info(f"Loaded the pose onto {len(changed)} control(s){' mirrored' if mirror else ''}{blended}: {file}")
     return changed
@@ -105,11 +106,11 @@ class PoseBlend:
 
     def __init__(self, scope: list[str], file: str, mirror: bool, folder: str) -> None:
         self.scope = scope
-        self.file = file.replace("\\", "/")
+        self.file = forward_slashes(file)
         self.mirror = mirror
         self.weight = 0.0
         self._folder = folder
-        self._reference = os.path.join(folder, "reference.controlpose.json").replace("\\", "/")
+        self._reference = forward_slashes(os.path.join(folder, "reference.controlpose.json"))
         self._open = False
 
     @classmethod
@@ -151,7 +152,7 @@ def load_animation(scope: list[str], file: str, offset: float = 0, mirror: bool 
     offset frames. mirror puts the file's Left side's keys on the Right and the Right's on the Left. Returns the
     controls it changed."""
     with undo_chunk("Load animation"):
-        changed = cmds.loadRigAnimation(*scope, file=file.replace("\\", "/"), offset=offset, mirror=mirror) or []
+        changed = cmds.loadRigAnimation(*scope, file=forward_slashes(file), offset=offset, mirror=mirror) or []
     bmaya.core.log.info(f"Loaded the animation onto {len(changed)} control(s){' mirrored' if mirror else ''}: {file}")
     return changed
 

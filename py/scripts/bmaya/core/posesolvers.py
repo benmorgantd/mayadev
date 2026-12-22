@@ -25,6 +25,7 @@ import bmaya.core.log
 import bmaya.core.observable
 from bmaya.core.nodenames import split_node
 from bmaya.core.asset.posefiles import SolverFile
+from bmaya.core.util.paths import forward_slashes
 
 SOLVER_TYPE = "rigPoseSolver"
 GHOST_TYPE = "rigControlNode"
@@ -1144,7 +1145,7 @@ class PoseSolverSession:
     def save(self, file: str) -> str:
         """Writes the solver's poses to file. Not undoable. Returns the path the command wrote."""
         solver = self._need_solver()
-        saved = self.commands.saveRigSolverPoses(solver.node, file=file.replace("\\", "/")) or file
+        saved = self.commands.saveRigSolverPoses(solver.node, file=forward_slashes(file)) or file
         self.write_solver_list(saved)
         return saved
 
@@ -1157,13 +1158,13 @@ class PoseSolverSession:
     def load(self, file: str) -> str:
         """Replaces the solver's poses with the file's, in one undo step. Returns 'ok' or 'idMismatch'."""
         solver = self._need_solver()
-        return self._edit("Load poses", lambda: self.commands.loadRigSolverPoses(solver.node, file=file.replace("\\", "/")),
+        return self._edit("Load poses", lambda: self.commands.loadRigSolverPoses(solver.node, file=forward_slashes(file)),
                           lambda result: [])
 
     # --- a new solver
 
     def _create_with_commands(self, solvers: list[dict], namespace: str, template_file: str | None = None) -> list[str]:
-        kwargs = {"templateFile": template_file.replace("\\", "/")} if template_file else {}
+        kwargs = {"templateFile": forward_slashes(template_file)} if template_file else {}
         return list(self.commands.createRigPoseSolvers(solvers=json.dumps(solvers), namespace=namespace, **kwargs) or [])
 
     def create_namespace(self) -> str | None:

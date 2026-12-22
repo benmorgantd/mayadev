@@ -13,17 +13,17 @@ from __future__ import annotations
 import dataclasses
 import json
 
+import bmaya.core.constants
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
 
 KINDS = ("point", "chain", "limb", "aim", "marker")
-SIDES = ("Center", "Left", "Right")
 PLACEMENTS = ("pins", "curve")
 FITS = ("cv", "through")
 FIELDS = (
     FieldSpec("name", "Name", "text", tip="The full name, <name>_##_<L|R|M>_GDE. Only one guide is renamed at a time. "
                                           "Its nodes and its Right guide are renamed with it."),
     FieldSpec("kind", "Type", "choice", KINDS, tip="Fixed when the guide is made"),
-    FieldSpec("side", "Side", "choice", SIDES, tip="Fixed when the guide is made: it is part of the name"),
+    FieldSpec("side", "Side", "choice", bmaya.core.constants.SIDES, tip="Fixed when the guide is made: it is part of the name"),
     FieldSpec("jointCount", "Joints", "int", tip="A chain's joint count. A chain keeps its length"),
     FieldSpec("startIndex", "Start index", "int",
               tip="The number of the chain's first joint (a ribbon half that continues another starts at 3). Only one guide at a time. "

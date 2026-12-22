@@ -29,6 +29,7 @@ import bmaya.core.log
 import bmaya.core.nodenames
 
 from bmaya.core.asset.textures import Image, Material, MeshEntry, Slot, TextureMap, TexturesError
+from bmaya.core.util.paths import forward_slashes
 
 MATERIAL_TAG = "bmayaTextureMaterial"   # on every shading engine this module builds
 BUILT_TYPES = ("standardSurface", "file", "place2dTexture", "bump2d", "remapValue", "multiplyDivide")
@@ -258,7 +259,7 @@ def _folder_relative(file_node: str, textures_folder: str, outside: dict[str, st
         name = os.path.basename(path)
         outside[path] = name
         return name
-    return relative.replace("\\", "/")
+    return forward_slashes(relative)
 
 
 def _copy_in(source: str, target: str) -> None:
@@ -426,7 +427,7 @@ def _build_file(name: str, path: str, color_space: str, normal: bool = False) ->
         cmds.connectAttr(f"{place}.{plug}", f"{file_node}.{plug}")
     cmds.connectAttr(place + ".outUV", file_node + ".uvCoord")
     cmds.connectAttr(place + ".outUvFilterSize", file_node + ".uvFilterSize")
-    cmds.setAttr(file_node + ".fileTextureName", path.replace("\\", "/"), type="string")
+    cmds.setAttr(file_node + ".fileTextureName", forward_slashes(path), type="string")
     cmds.setAttr(file_node + ".colorSpace", color_space, type="string")
     cmds.setAttr(file_node + ".alphaIsLuminance", normal)
     return file_node

@@ -17,6 +17,7 @@ import json
 import maya.cmds as cmds
 import rigmodules.query
 
+import bmaya.core.constants
 import bmaya.core.log
 import bmaya.core.nodenames
 import bmaya.core.observable
@@ -26,10 +27,9 @@ import bmaya.maya.posetools
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
 from bmaya.maya.util.undo import undo_chunk
 
-SIDES = ("Center", "Left", "Right")
 JOINT_FIELDS = (
     FieldSpec("usage", "Usage", "text", tip="What the joint is, for example upperArm. Templates select joints by it."),
-    FieldSpec("side", "Side", "choice", SIDES),
+    FieldSpec("side", "Side", "choice", bmaya.core.constants.SIDES),
     FieldSpec("export", "Export", "bool", tip="The joint is exported to the engine."),
     FieldSpec("skin", "Skin", "bool", tip="The joint is a skin joint."),
 )
@@ -206,8 +206,8 @@ class MarkupModel:
                 raise RuntimeError("A usage can't be empty.")
             return value.strip()
         if name == "side":
-            if value not in SIDES:
-                raise RuntimeError(f"The side must be one of {', '.join(SIDES)}, not {value!r}.")
+            if value not in bmaya.core.constants.SIDES:
+                raise RuntimeError(f"The side must be one of {', '.join(bmaya.core.constants.SIDES)}, not {value!r}.")
             return value
         return bool(value)
 

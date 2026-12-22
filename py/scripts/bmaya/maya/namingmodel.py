@@ -14,11 +14,11 @@ from __future__ import annotations
 import maya.cmds as cmds
 import rigmodules.naming
 
+import bmaya.core.constants
 import bmaya.core.nodenames
 import bmaya.core.observable
 
 SIDES = ("Left", "Right", "Center")
-OPPOSITE = {"Left": "Right", "Right": "Left"}
 MAX_SELECTED = 2000   # a bigger selection is not read
 
 
@@ -108,13 +108,13 @@ class NamingModel:
         for node, name in parts.items():
             if name is None:
                 raise RuntimeError(f"{bmaya.core.nodenames.short_name(node)} is not in the naming convention. Rename it first.")
-            if name.side not in OPPOSITE:
+            if name.side not in bmaya.core.constants.OPPOSITE_SIDES:
                 raise RuntimeError(f"{bmaya.core.nodenames.short_name(node)} is on the Center, so it has no other side.")
         names: list[str] = []
         cmds.undoInfo(openChunk=True, chunkName="Mirror Names")
         try:
             for node, name in parts.items():
-                names += rigmodules.naming.rename_nodes([node], base=name.base, side=OPPOSITE[name.side],
+                names += rigmodules.naming.rename_nodes([node], base=name.base, side=bmaya.core.constants.OPPOSITE_SIDES[name.side],
                                                         start_index=name.index)
         except RuntimeError:
             cmds.undoInfo(closeChunk=True)

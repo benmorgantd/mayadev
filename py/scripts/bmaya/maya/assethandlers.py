@@ -43,6 +43,7 @@ import bmaya.maya.eventsregistry
 
 from bmaya.core.asset import animproperties, handlers, library, sourcecontrol, versions
 from bmaya.core.asset.asset import Asset
+from bmaya.core.util.paths import forward_slashes
 from bmaya.maya.util.undo import undo_chunk
 
 # The namespace a model's meshes are copied into while they are exported, so the file is written without it.
@@ -168,13 +169,13 @@ class RigSkeletonHandler(handlers.FileHandler):
         Returns the skeleton hash."""
         if not joints:
             raise ValueError("Pass joints, the joints of the skeleton.")
-        return cmds.saveRigSkeleton(*joints, file=path.replace("\\", "/"))
+        return cmds.saveRigSkeleton(*joints, file=forward_slashes(path))
 
     def load(self, asset: Asset | None, path: str, namespace: str | None = None, **context) -> list[str]:
         """Creates the file's joints, at rest and marked, in namespace (the current one when left out). Returns
         them."""
         flags = {"namespace": namespace} if namespace is not None else {}
-        return cmds.loadRigSkeleton(file=path.replace("\\", "/"), **flags) or []
+        return cmds.loadRigSkeleton(file=forward_slashes(path), **flags) or []
 
 
 class RigGuidesHandler(handlers.FileHandler):
@@ -187,7 +188,7 @@ class RigGuidesHandler(handlers.FileHandler):
         if not cmds.getRigGuides():
             raise ValueError("There are no guides in the scene to save.")
         flags = {"guides": list(guides)} if guides else {}
-        return cmds.saveRigGuides(file=path.replace("\\", "/"), **flags)
+        return cmds.saveRigGuides(file=forward_slashes(path), **flags)
 
     def load(self, asset: Asset | None, path: str, guides: list[str] | None = None, parent: str | None = None,
              **context) -> list[str]:
@@ -198,7 +199,7 @@ class RigGuidesHandler(handlers.FileHandler):
             flags["guides"] = list(guides)
         if parent:
             flags["parent"] = parent
-        return cmds.loadRigGuides(file=path.replace("\\", "/"), **flags) or []
+        return cmds.loadRigGuides(file=forward_slashes(path), **flags) or []
 
 
 class RigMarkersHandler(handlers.FileHandler):
@@ -210,13 +211,13 @@ class RigMarkersHandler(handlers.FileHandler):
         markers hash."""
         if not markers:
             raise ValueError("Pass markers, the marker locators to save.")
-        return cmds.saveRigMarkers(*markers, file=path.replace("\\", "/"))
+        return cmds.saveRigMarkers(*markers, file=forward_slashes(path))
 
     def load(self, asset: Asset | None, path: str, namespace: str | None = None, **context) -> list[str]:
         """Creates a marked locator for each marker, on the marked joints of namespace (the current one when left out),
         and in it. Returns them."""
         flags = {"namespace": namespace} if namespace is not None else {}
-        return cmds.loadRigMarkers(file=path.replace("\\", "/"), **flags) or []
+        return cmds.loadRigMarkers(file=forward_slashes(path), **flags) or []
 
 
 class RigShapesHandler(handlers.FileHandler):
@@ -283,7 +284,7 @@ class RigSkinWeightsHandler(handlers.FileHandler):
         written = {}
         for mesh in meshes:
             file_path = os.path.join(path, bmaya.core.nodenames.leaf_name(mesh) + ".json")
-            cmds.saveRigSkinWeights(mesh, file=file_path.replace("\\", "/"))
+            cmds.saveRigSkinWeights(mesh, file=forward_slashes(file_path))
             written[rigmodules.skinweights.get_mesh_id(mesh)] = os.path.normcase(file_path)
         for stale in self.files(path):
             if os.path.normcase(stale) not in written.values() and rigmodules.skinweights.read_file_mesh_id(stale) in written:
@@ -320,7 +321,7 @@ class RigSkinWeightsHandler(handlers.FileHandler):
                         bmaya.core.log.warning(f"No mesh in namespace {namespace!r} has meshId {mesh_id}: skipped {file_path}")
                 if mesh is None:
                     continue
-                cmds.loadRigSkinWeights(mesh, file=file_path.replace("\\", "/"))
+                cmds.loadRigSkinWeights(mesh, file=forward_slashes(file_path))
                 loaded.append(mesh)
         if changed:
             bmaya.core.log.warning("These meshes took their weight file's meshId: " + ", ".join(changed)
@@ -457,7 +458,7 @@ class AnimClipHandler(handlers.FileHandler):
                 animproperties.write(properties_path, properties or animproperties.AnimProperties())
             if captured:
                 cmds.saveRigAnimation(
-                    rig_root, file=self.control_anim_path(fbx).replace("\\", "/"), startFrame=start_frame, endFrame=end_frame)
+                    rig_root, file=forward_slashes(self.control_anim_path(fbx)), startFrame=start_frame, endFrame=end_frame)
         finally:
             if captured and os.path.exists(captured):
                 os.remove(captured)
@@ -532,7 +533,7 @@ class ControlDataHandler(handlers.FileHandler):
         if not scope:
             raise ValueError("Pass scope: a rig root, or controls of one rig.")
         os.makedirs(path, exist_ok=True)
-        self._write(scope, file.replace("\\", "/"), **context)
+        self._write(scope, forward_slashes(file), **context)
         return file
 
     def load(self, asset: Asset | None, path: str, name: str | None = None, scope: list[str] | None = None, **context) -> list[str]:
@@ -543,7 +544,7 @@ class ControlDataHandler(handlers.FileHandler):
             raise FileNotFoundError(f"{path} has no file {name!r}. It has: {', '.join(self.names(path)) or 'none'}.")
         if not scope:
             raise ValueError("Pass scope: a rig root, or controls of one rig.")
-        return self._read(scope, file.replace("\\", "/"), **context) or []
+        return self._read(scope, forward_slashes(file), **context) or []
 
 
 class PoseFilesHandler(handlers.FileHandler):
@@ -558,7 +559,7 @@ class PoseFilesHandler(handlers.FileHandler):
         written = []
         for node, file in files:
             os.makedirs(os.path.dirname(file), exist_ok=True)
-            written.append(cmds.saveRigSolverPoses(node, file=file.replace("\\", "/")) or file)
+            written.append(cmds.saveRigSolverPoses(node, file=forward_slashes(file)) or file)
             bmaya.core.posesolvers.save_solver_list(cmds, node, file)   # the solver's definition beside its poses
         return written
 
@@ -570,7 +571,7 @@ class PoseFilesHandler(handlers.FileHandler):
         results: dict[str, str] = {}
         with undo_chunk("Load pose files"):
             for node, file in files:
-                results[node] = cmds.loadRigSolverPoses(node, file=file.replace("\\", "/"))
+                results[node] = cmds.loadRigSolverPoses(node, file=forward_slashes(file))
         return results
 
 
