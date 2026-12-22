@@ -18,7 +18,7 @@ import bmaya.maya.rigpanel
 import bmaya.maya_ui.driver_picker
 import bmaya.maya_ui.publishedload
 from bmaya.maya_ui import host, theme
-from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox
+from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox, command_button
 
 OBJECT_NAME = "bmayaRigPanel"
 EMPTY_TEXT = "There is no RigModules rig in the scene."
@@ -177,11 +177,7 @@ class RigPanel(QtWidgets.QWidget):
 
     def _button(self, name: str, text: str, command: Callable[[], None], tip: str,
                 icon: str = "") -> QtWidgets.QPushButton:
-        button = QtWidgets.QPushButton(text)
-        if icon:
-            button.setIcon(theme.icon(icon))
-        button.setToolTip(tip)
-        button.clicked.connect(lambda checked=False: self.run(command, f"rig_panel.{name}"))
+        button = command_button(text, icon, tip, lambda: self.run(command, f"rig_panel.{name}"))
         self.buttons[name] = button
         return button
 

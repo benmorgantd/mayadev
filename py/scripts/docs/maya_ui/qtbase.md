@@ -6,24 +6,6 @@ Base classes for qt widgets compatible with Python 3 and PySide6
 ---
 ## Object Taxonomy Reference (Dynamic Introspection)
 
-### 🏷️ `CLASS` :: **ConfirmDialog**
-
-**Description Summary:**
-Modal confirm dialog that pauses execution and returns a boolean result.
-
-#### Methods & Interceptors
-
-#### 🛠️ `__init__(self, message, parent=None, windowTitle='Confirm Dialog')`
-
-```text
-__init__(self, parent: Optional[PySide6.QtWidgets.QWidget] = None, f: PySide6.QtCore.Qt.WindowType = Default(Qt.WindowFlags)) -> None
-
-Initialize self.  See help(type(self)) for accurate signature.
-```
-
-
-
----
 ### 🏷️ `CLASS` :: **Dialog**
 
 **Description Summary:**
@@ -105,50 +87,6 @@ Initialize self.  See help(type(self)) for accurate signature.
 
 ```text
 Syncs the Qt widgets to the current state of the pure python singleton.
-```
-
-
-
----
-### 🏷️ `CLASS` :: **PythonSyntaxHighlighter**
-
-**Description Summary:**
-Provides fundamental Python syntax highlighting for the embedded script editor.
-
-#### Methods & Interceptors
-
-#### 🛠️ `__init__(self, parent: PySide6.QtGui.QTextDocument | None = None) -> None`
-
-```text
-__init__(self, parent: PySide6.QtCore.QObject) -> None
-__init__(self, parent: PySide6.QtGui.QTextDocument) -> None
-
-Initialize self.  See help(type(self)) for accurate signature.
-```
-
-
-#### 🛠️ `highlightBlock(self, text: str) -> None`
-
-```text
-Applies formatting rules across the text block contextually.
-```
-
-
-
----
-### 🏷️ `CLASS` :: **SimpleWidget**
-
-**Description Summary:**
-QWidget(self, parent: Optional[PySide6.QtWidgets.QWidget] = None, f: PySide6.QtCore.Qt.WindowType = Default(Qt.WindowFlags)) -> None
-
-#### Methods & Interceptors
-
-#### 🛠️ `__init__(self, parent=None, designerFile=None, title='Simple Widget')`
-
-```text
-__init__(self, parent: Optional[PySide6.QtWidgets.QWidget] = None, f: PySide6.QtCore.Qt.WindowType = Default(Qt.WindowFlags)) -> None
-
-Initialize self.  See help(type(self)) for accurate signature.
 ```
 
 

@@ -208,13 +208,13 @@ class Buttons(WindowTest):
         self.window.show()
         label = self.window.status_label
         self.window.show_error("broken")
-        self.assertEqual(label.palette().windowText().color().name(), theme.DARK.error)
+        self.assertEqual(label.palette().windowText().color().name(), theme.DARK.error_text)
         self.window.say("fine")
-        self.assertNotEqual(label.palette().windowText().color().name(), theme.DARK.error)
+        self.assertNotEqual(label.palette().windowText().color().name(), theme.DARK.error_text)
         self.window.show_error("broken again")
         self.window.run(lambda: None)   # a later success clears the line and the colour
         self.assertEqual(label.text(), "")
-        self.assertNotEqual(label.palette().windowText().color().name(), theme.DARK.error)
+        self.assertNotEqual(label.palette().windowText().color().name(), theme.DARK.error_text)
 
     def test_combo_uses_the_selected_base_poses(self):
         self.add_captured("a", "b")

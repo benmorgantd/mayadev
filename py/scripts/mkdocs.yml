@@ -59,8 +59,6 @@ nav:
               - Nameutils: maya/util/nameUtils.md
               - Selectionutils: maya/util/selectionUtils.md
       - Maya Ui:
-          - Namingtool:
-              - Namingtool: maya_ui/namingTool/namingTool.md
           - Qtbase: maya_ui/qtbase.md
           - Tool Registry Editor: maya_ui/tool_registry_editor.md
           - Tool Views:

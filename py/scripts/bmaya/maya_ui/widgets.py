@@ -24,18 +24,15 @@ from bmaya.core.tool_registry import unwrap_optional
 from bmaya.maya_ui import theme
 
 SPIN_LIMIT = 1_000_000_000
-ERROR_STYLE = f"color: {theme.DARK.error};"
 ICON_BUTTON_SIZE = 32   # a NoticeBar's icon button, in pixels
 LIST_POPUP_MIN_WIDTH = 260   # a ListPopup's list, in pixels
 LIST_POPUP_MIN_HEIGHT = 120
 
 
-def menu_action(menu: QtWidgets.QMenu, text: str) -> QtGui.QAction:
-    """A new action of the menu. It is made here and parented to the menu, because the action addAction(text) makes was
-    found deleted in a GUI Maya while the window still held it."""
-    action = QtGui.QAction(text, menu)
-    menu.addAction(action)
-    return action
+def show_message(label: QtWidgets.QLabel, text: str, error: bool) -> None:
+    """Sets a label's text, as the error pill when it reports a problem. An empty label never shows a pill."""
+    label.setText(text)
+    theme.set_flag(label, "error", error and bool(text))
 
 
 def show_text_dialog(parent: QtWidgets.QWidget | None, title: str, text: str) -> QtWidgets.QDialog:
@@ -280,6 +277,27 @@ def scroll_page(contents: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
     return scroll
 
 
+def command_button(text: str, icon: str | None, tip: str, on_click: Callable[[], object] | None = None) -> QtWidgets.QPushButton:
+    """A push button with a tool tip, a theme icon (theme.icon's names; None or "" for none) and what a click runs. on_click takes
+    no argument, so a caller binds what it runs, such as its own run() that logs a problem."""
+    button = QtWidgets.QPushButton(text)
+    if icon:
+        button.setIcon(theme.icon(icon))
+    button.setToolTip(tip)
+    if on_click is not None:
+        button.clicked.connect(lambda checked=False: on_click())
+    return button
+
+
+def search_edit(placeholder: str, parent: QtWidgets.QWidget | None = None) -> QtWidgets.QLineEdit:
+    """A search box's line: a hint of what to type and a clear button. What matches is the caller's, with
+    bmaya.core.textfilter (every word, any order, ignoring case) unless it says otherwise."""
+    line = QtWidgets.QLineEdit(parent)
+    line.setPlaceholderText(placeholder)
+    line.setClearButtonEnabled(True)
+    return line
+
+
 class PathEdit(QtWidgets.QWidget):
     """A line for a file's path with a Browse button, for an ImagePath field. line is the editable text."""
 
@@ -509,7 +527,7 @@ class SignatureForm(QtWidgets.QWidget):
 
     def _add_stale_row(self, name: str, value: object) -> None:
         label = QtWidgets.QLabel(f"{name} = {json.dumps(value)}  (not a parameter any more)")
-        label.setStyleSheet(ERROR_STYLE)
+        theme.set_flag(label, "error", True)
         remove = QtWidgets.QPushButton("Remove")
         remove.clicked.connect(lambda: self.remove_stale(name))
         self._stale[name] = (value, label, remove)

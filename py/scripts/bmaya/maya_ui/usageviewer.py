@@ -19,7 +19,7 @@ import sys
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core import textfilter, usage, usage_report
-from bmaya.maya_ui import host, theme, usagecharts
+from bmaya.maya_ui import host, theme, usagecharts, widgets
 
 OBJECT_NAME = "bmayaUsageViewer"
 DEFAULT_SIZE = (1100, 720)
@@ -32,35 +32,11 @@ ROLE_COUNT = ROLE_ACTION + 1
 ROLE_TAGS = ROLE_ACTION + 2
 PAIN_FILTERS = (("All", ""), ("Slow", "slow"), ("Repeated", "repeated"), ("Retried", "retried"),
                 ("Sequences", "sequence"))
-TAG_STYLES = {   # tag: (fill, text, bar and edge)
-    "slow": (theme.DARK.warning_fill, theme.DARK.warning_text, theme.DARK.warning),
-    "repeated": ("#1f3047", "#7fb0ee", theme.GRAPH_SELECT),
-    "sequence": ("#1f3047", "#7fb0ee", theme.GRAPH_SELECT),
-    "retried": (theme.DARK.error_fill, theme.DARK.error_text, theme.DARK.error),
-}
 NOTE_REPEATED = "The ids don't record which file, so this can't tell the same asset from different ones."
 NOTE_SEQUENCE = "Candidate for one button."
 LOG_LIMIT = 15
 DETAIL_GRAPH_MAX_HEIGHT = 260
 GAPS_SHOWN = 2
-
-_SHEET = f"""
-QFrame#usagePanel {{ background: {usagecharts.PANEL}; border: 1px solid {usagecharts.PANEL_LINE}; border-radius: 6px; }}
-QFrame#usageTile {{ background: {usagecharts.PANEL}; border: 1px solid {usagecharts.PANEL_LINE}; border-radius: 6px; }}
-QLabel#panelTitle, QLabel#tileLabel, QLabel#muted {{ color: {theme.GRAPH_TEXT_MUTED}; }}
-QLabel#tileValue {{ font-size: 15pt; font-weight: 500; }}
-QLabel#heading {{ font-size: 11pt; font-weight: 500; }}
-QPushButton#chip, QPushButton#range {{ border-radius: 9px; padding: 2px 9px; background: #2b2d31; color: {theme.GRAPH_TEXT_MUTED};
-    border: none; }}
-QPushButton#chip:checked {{ background: #1f3047; color: {theme.GRAPH_SELECT}; }}
-QPushButton#range {{ border-radius: 4px; padding: 4px 10px; }}
-QPushButton#range:checked {{ background: {theme.GRAPH_SELECT}; color: #ffffff; }}
-QFrame#sidebar {{ background: {theme.SIDEBAR_BACKGROUND}; border-right: 1px solid {usagecharts.PANEL_LINE}; }}
-QFrame#topBar {{ background: {theme.SIDEBAR_BACKGROUND}; border-bottom: 1px solid {usagecharts.PANEL_LINE}; }}
-QListWidget#actionList {{ background: transparent; border: none; }}
-QLabel#pill {{ border-radius: 9px; padding: 1px 8px; }}
-"""
-
 
 def open_database(path: str) -> sqlite3.Connection | None:
     """The usage file opened read-only, or None when it does not exist. Never creates it."""
@@ -153,9 +129,7 @@ class ActionDelegate(QtWidgets.QStyledItemDelegate):
         self.maximum = 1
 
     def _font(self, base: QtGui.QFont) -> QtGui.QFont:
-        font = QtGui.QFont(base)
-        font.setPointSize(9)
-        return font
+        return theme.sized_font(base, 9)
 
     def sizeHint(self, option: QtWidgets.QStyleOptionViewItem, index: QtCore.QModelIndex) -> QtCore.QSize:
         """A row is the text line plus the bar under it, so a large font grows the row instead of clipping."""
@@ -186,12 +160,11 @@ class ActionDelegate(QtWidgets.QStyledItemDelegate):
                          QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter, count_text)
         right -= count_width + 8.0
         for tag in tags:
-            small = QtGui.QFont(font)
-            small.setPointSize(7)
+            small = theme.sized_font(font, 7)
             painter.setFont(small)
             small_metrics = QtGui.QFontMetricsF(small)
             width = small_metrics.horizontalAdvance(tag) + 10.0
-            painter.setPen(QtGui.QPen(QtGui.QColor(usagecharts.PANEL_LINE), 1.0))
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_PANEL_LINE), 1.0))
             painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
             tag_height = small_metrics.height() + 2.0
             tag_rect = QtCore.QRectF(right - width, rect.top() + 4.0 + (line - tag_height) / 2.0, width, tag_height)
@@ -206,7 +179,7 @@ class ActionDelegate(QtWidgets.QStyledItemDelegate):
         x, baseline = left, QtCore.QRectF(left, rect.top() + 4.0, right - left, line)
         position = 0
         for start, end in lit + [(len(shown), len(shown))]:
-            for text, color in ((shown[position:start], theme.GRAPH_TEXT if selected else "#c9ccd2"),
+            for text, color in ((shown[position:start], theme.GRAPH_TEXT if selected else theme.USAGE_ROW_TEXT),
                                 (shown[start:end], theme.GRAPH_PILL_SELECT)):
                 if text:
                     painter.setPen(QtGui.QColor(color))
@@ -245,20 +218,20 @@ def make_panel(title: str = "", expanding: bool = False) -> tuple[QtWidgets.QFra
     return frame, body
 
 
-def make_label(text: str = "", name: str = "", color: str = "", wrap: bool = False) -> QtWidgets.QLabel:
+def make_label(text: str = "", name: str = "", tone: str = "", wrap: bool = False) -> QtWidgets.QLabel:
     label = QtWidgets.QLabel(text)
     if name:
         label.setObjectName(name)
-    if color:
-        label.setStyleSheet(f"color: {color};")
+    if tone:
+        label.setProperty("tone", tone)   # theme.py colours it
     label.setWordWrap(wrap)
     return label
 
 
 def make_pill(text: str, tag: str = "") -> QtWidgets.QLabel:
-    fill, color, _ = TAG_STYLES.get(tag, ("#2b2d31", theme.GRAPH_TEXT_MUTED, ""))
     label = make_label(text, "pill")
-    label.setStyleSheet(f"QLabel#pill {{ background: {fill}; color: {color}; }}")
+    if tag:
+        label.setProperty("tag", tag)
     return label
 
 
@@ -282,9 +255,9 @@ class Tile(QtWidgets.QFrame):
         layout.addWidget(self.label)
         layout.addLayout(row)
 
-    def set(self, value: str, note: str = "", color: str = "") -> None:
+    def set(self, value: str, note: str = "", tone: str = "") -> None:
         self.value.setText(value)
-        self.value.setStyleSheet(f"color: {color};" if color else "")
+        theme.set_flag(self.value, "tone", tone)
         self.note.setText(note)
 
 
@@ -296,17 +269,6 @@ def tiles_row(tiles: list[Tile]) -> QtWidgets.QHBoxLayout:
     return row
 
 
-def scrolling(content: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
-    area = QtWidgets.QScrollArea()
-    area.setObjectName("transparentScroll")
-    area.setWidgetResizable(True)
-    area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-    area.viewport().setObjectName("transparentScrollViewport")
-    content.setObjectName("transparentScrollContents")
-    area.setWidget(content)
-    return area
-
-
 def clear(layout: QtWidgets.QLayout) -> None:
     while layout.count():
         item = layout.takeAt(0)
@@ -316,23 +278,13 @@ def clear(layout: QtWidgets.QLayout) -> None:
             clear(item.layout())
 
 
-def reset_panel(layout: QtWidgets.QVBoxLayout) -> None:
-    """Empties a panel's layout."""
-    while layout.count():
-        item = layout.takeAt(0)
-        if item.widget() is not None:
-            item.widget().deleteLater()
-        elif item.layout() is not None:
-            clear(item.layout())
-
-
 def list_rows(layout: QtWidgets.QVBoxLayout, rows: list[tuple[str, str, str]], empty: str) -> None:
-    """Rows of (left, right, left colour) in a panel, or the empty text."""
+    """Rows of (left, right, left tone) in a panel, or the empty text."""
     if not rows:
         layout.addWidget(make_label(empty, "muted"))
-    for left, right, color in rows:
+    for left, right, tone in rows:
         line = QtWidgets.QHBoxLayout()
-        line.addWidget(make_label(left, color=color), 1)
+        line.addWidget(make_label(left, tone=tone), 1)
         line.addWidget(make_label(right, "muted"))
         layout.addLayout(line)
 
@@ -366,7 +318,7 @@ class OverviewTab(QtWidgets.QWidget):
         rate = overview.errors / overview.actions * 100.0 if overview.actions else 0.0
         self.tiles[0].set(f"{overview.sessions:,}")
         self.tiles[1].set(f"{overview.actions:,}")
-        self.tiles[2].set(f"{rate:.1f}%", color=theme.GRAPH_ERROR if overview.errors else "")
+        self.tiles[2].set(f"{rate:.1f}%", tone="error" if overview.errors else "")
         self.tiles[3].set(usagecharts.format_duration_ms(overview.median_session_s * 1000.0) if overview.sessions else "–")
         self.graph.set_days(days)
         self.treemap.set_shares(shares)
@@ -382,7 +334,7 @@ class DetailTab(QtWidgets.QWidget):
         outer.setSpacing(8)
         head = QtWidgets.QHBoxLayout()
         self.title = make_label("Pick a tool in the list", "heading")
-        self.kind = make_pill("")
+        self.kind = make_pill("", "kind")
         self.merged = make_label("", "muted")
         head.addWidget(self.title)
         head.addWidget(self.kind)
@@ -417,23 +369,22 @@ class DetailTab(QtWidgets.QWidget):
         stats = detail.stats
         self.title.setText(stats.action)
         self.kind.setText(detail.kind)
-        self.kind.setStyleSheet(f"QLabel#pill {{ background: #3a2f17; color: {theme.GRAPH_PILL_TEXT}; }}")
         self.kind.show()
         self.merged.setText(f"merged from {detail.merged_from} old id{'s' if detail.merged_from != 1 else ''}"
                             if detail.merged_from else "")
         rate = stats.errors / stats.count * 100.0
         self.tiles[0].set(f"{stats.count:,}")
-        self.tiles[1].set(f"{stats.errors:,}", f"{rate:.1f}%", theme.GRAPH_ERROR if stats.errors else "")
+        self.tiles[1].set(f"{stats.errors:,}", f"{rate:.1f}%", "error" if stats.errors else "")
         self.tiles[2].set(usagecharts.format_duration_ms(stats.median_ms),
                           f"{usagecharts.format_duration_ms(detail.total_ms)} in all")
-        self.tiles[3].set(f"{detail.first_share * 100:.0f}%", color=theme.GRAPH_OK if detail.first_share else "")
+        self.tiles[3].set(f"{detail.first_share * 100:.0f}%", tone="ok" if detail.first_share else "")
         self.graph.set_days(days)
-        reset_panel(self.neighbours)
-        reset_panel(self.errors)
+        clear(self.neighbours)
+        clear(self.errors)
         list_rows(self.neighbours, [(f"{name}", f"{share * 100:.0f}% before", "") for name, share in detail.before[:3]]
                   + [(f"{name}", f"{share * 100:.0f}% after", "") for name, share in detail.after[:3]],
                   "Never used with another action")
-        list_rows(self.errors, [(kind, f"{count} · {message}" if message else str(count), theme.GRAPH_ERROR)
+        list_rows(self.errors, [(kind, f"{count} · {message}" if message else str(count), "error")
                                 for kind, message, count in detail.errors[:5]], "No errors")
 
 
@@ -446,7 +397,7 @@ class PainTab(QtWidgets.QWidget):
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         content = QtWidgets.QWidget()
-        outer.addWidget(scrolling(content))
+        outer.addWidget(widgets.scroll_page(content))
         self.body = QtWidgets.QVBoxLayout(content)
         self.body.setContentsMargins(14, 12, 14, 12)
         self.body.setSpacing(6)
@@ -493,28 +444,26 @@ class PainTab(QtWidgets.QWidget):
         most = max([point.minutes_per_week for point in shown] + [0.001])
         for point in shown:
             self.cards.addWidget(self._card(point, most))
-        reset_panel(self.log_layout)
+        clear(self.log_layout)
         list_rows(self.log_layout, [(f"{issue.level}  {issue.action}  {issue.message}", f"{issue.count}×",
-                                     theme.GRAPH_ERROR if issue.level == "ERROR" else theme.DARK.warning_text)
+                                     "error" if issue.level == "ERROR" else "warning")
                                     for issue in self._issues[:LOG_LIMIT]], "No warnings or errors logged")
         self.log_layout.addWidget(make_label(
             f"A message is kept {usage.MAX_LOG_REPEATS} times per session, so a count is a floor.", "muted"))
 
     def _card(self, point: usage_report.PainPoint, most: float) -> QtWidgets.QFrame:
-        edge = TAG_STYLES[point.tags[0]][2]
+        edge = theme.USAGE_TAG_STYLES[point.tags[0]][2]
         frame = QtWidgets.QFrame()
         frame.setObjectName("painCard")
-        frame.setStyleSheet(f"QFrame#painCard {{ background: {usagecharts.PANEL}; border: 1px solid "
-                            f"{usagecharts.PANEL_LINE}; border-left: 3px solid {edge}; border-radius: 6px; }}")
+        frame.setProperty("tag", point.tags[0])
         layout = QtWidgets.QVBoxLayout(frame)
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(4)
         head = QtWidgets.QHBoxLayout()
-        title = make_label("  →  ".join(point.actions), wrap=True)
-        title.setStyleSheet("font-weight: 500;")
+        title = make_label("  →  ".join(point.actions), "cardTitle", wrap=True)
         head.addWidget(title, 1)
         head.addWidget(make_label(f"{usagecharts.format_minutes(point.minutes_per_week)} / week",
-                                  color=TAG_STYLES[point.tags[0]][1]))
+                                  tone=point.tags[0]))
         layout.addLayout(head)
         pills = QtWidgets.QHBoxLayout()
         pills.setSpacing(6)
@@ -584,8 +533,8 @@ class SessionsTab(QtWidgets.QWidget):
             self._describe(lane, event)
 
     def _describe(self, lane: usage_report.SessionLane | None, event: usage_report.LaneEvent | None) -> None:
-        reset_panel(self.hover_layout)
-        reset_panel(self.gaps_layout)
+        clear(self.hover_layout)
+        clear(self.gaps_layout)
         if lane is None:
             list_rows(self.hover_layout, [], "No sessions in this range")
             return
@@ -614,7 +563,7 @@ def scrolling_panel(panel: QtWidgets.QFrame) -> QtWidgets.QScrollArea:
     layout.setContentsMargins(0, 0, 0, 0)
     layout.addWidget(panel)
     layout.addStretch(1)
-    return scrolling(holder)
+    return widgets.scroll_page(holder)
 
 
 class UsageViewerWindow(QtWidgets.QWidget):
@@ -637,7 +586,6 @@ class UsageViewerWindow(QtWidgets.QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self.body = QtWidgets.QWidget()
-        self.body.setStyleSheet(_SHEET)
         root.addWidget(self.body)
         layout = QtWidgets.QVBoxLayout(self.body)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -674,9 +622,7 @@ class UsageViewerWindow(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout(bar)
         row.setContentsMargins(12, 8, 12, 8)
         row.setSpacing(10)
-        self.search = QtWidgets.QLineEdit()
-        self.search.setPlaceholderText("Search tools")
-        self.search.setClearButtonEnabled(True)
+        self.search = widgets.search_edit("Search tools")
         self.search.textChanged.connect(self._search_changed)
         self.search.returnPressed.connect(self._select_first)
         self.count_label = make_label("", "muted")

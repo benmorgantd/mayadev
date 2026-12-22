@@ -684,6 +684,7 @@ class QtPrompterTest(MayaUiTest):
         dialog.accept()
         self.assertNotEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
         self.assertIn("data: not valid JSON", dialog.problem.text())
+        self.assertTrue(dialog.problem.property("error"))
 
 
 if __name__ == "__main__":

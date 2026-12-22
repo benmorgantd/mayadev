@@ -20,7 +20,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import bmaya.core.asset.guidefields
 import bmaya.core.asset.guidepresets
 import bmaya.maya.guidesmodel
-import bmaya.maya_ui.helpmenu
+import bmaya.maya_ui.menuactions
 from bmaya.maya_ui.assetwidgets import MixedFieldForm
 from bmaya.maya_ui.widgets import CollapsibleSection, ListPopup, confirm_report   # confirm_report: Make Skeleton
 
@@ -182,7 +182,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
     def _entry(self, menu: QtWidgets.QMenu, text: str, tip: str, command: Callable[[], object],
                checkable: bool = False) -> QtGui.QAction:
         """A menu entry that runs command through the editor's run() (an error goes to the log and the status line)."""
-        return bmaya.maya_ui.helpmenu.add_action(menu, text, lambda: self._run(command), tip, checkable)
+        return bmaya.maya_ui.menuactions.add_action(menu, text, lambda: self._run(command), tip, checkable)
 
     def _build_top_row(self) -> QtWidgets.QHBoxLayout:
         """The Tools and Make menus, the Presets button and the display size, which is how the guides look."""
@@ -191,8 +191,8 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.menu_bar.setObjectName("tabMenuBar")   # theme.py styles it by this name
         self.menu_bar.setNativeMenuBar(False)
         self.menu_bar.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum, QtWidgets.QSizePolicy.Policy.Fixed)
-        self.tools_menu = bmaya.maya_ui.helpmenu.add_menu(self.menu_bar, "Tools")
-        self.make_menu = bmaya.maya_ui.helpmenu.add_menu(self.menu_bar, "Make")
+        self.tools_menu = bmaya.maya_ui.menuactions.add_menu(self.menu_bar, "Tools")
+        self.make_menu = bmaya.maya_ui.menuactions.add_menu(self.menu_bar, "Make")
         for menu in (self.tools_menu, self.make_menu):
             menu.setToolTipsVisible(True)
         self.add_action = self._entry(self.tools_menu, "Add Guide...", "Make a new guide: pick its type, side and joint count",
@@ -219,7 +219,7 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.make_markers_action = self._entry(self.make_menu, "Make Markers", "Make the markers the marker guides describe, on the "
                                                "skeleton", self.model.make_markers)
         self.make_menu.addSeparator()
-        self.remove_unguided_action = bmaya.maya_ui.helpmenu.add_action(
+        self.remove_unguided_action = bmaya.maya_ui.menuactions.add_action(
             self.make_menu, "Remove joints no guide makes", None, "Off by default: a joint made by hand is left alone.", checkable=True)
         row.addWidget(self.menu_bar)
         row.addWidget(self._build_presets_button())

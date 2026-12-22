@@ -51,6 +51,15 @@ class MenuEditor(EditorTest):
         import bmaya.maya_ui.menus as tool_menu
         return tool_menu.ToolMenuEditorWindow(parent=None)
 
+    def test_the_filter_takes_every_word_in_any_order(self):
+        window = self.editor()
+        tool = window.registry.tools["rigmodules.pose.flip"]
+        words = f"{tool.name} {tool.short_name}".split()
+        window.search_input.setText(" ".join(reversed(words)).upper())
+        shown = [window.tool_list.item(i) for i in range(window.tool_list.count()) if not window.tool_list.item(i).isHidden()]
+        self.assertIn("rigmodules.pose.flip", [item.toolTip() for item in shown])
+        self.assertLess(len(shown), window.tool_list.count())
+
     def test_a_layout_round_trips_through_the_tree(self):
         from bmaya.core import tool_registry as tr
         window = self.editor()
