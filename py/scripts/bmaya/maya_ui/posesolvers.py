@@ -39,14 +39,6 @@ CAPTURE_TEXT = {None: "Capture", bmaya.core.posesolvers.UNDEFINED: "Capture loca
                 bmaya.core.posesolvers.COMBO: "Capture combo"}
 
 
-def _button(text: str, icon: str | None, tip: str) -> QtWidgets.QPushButton:
-    button = QtWidgets.QPushButton(text)
-    if icon:
-        button.setIcon(theme.icon(icon))
-    button.setToolTip(tip)
-    return button
-
-
 def _tree(columns: list[str]) -> QtWidgets.QTreeWidget:
     tree = QtWidgets.QTreeWidget()
     tree.setColumnCount(len(columns))
@@ -105,8 +97,8 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.space_combo = self._combo("Optional, matrix mode only. The driver's motion is measured in the frame of this control or socket, such as "
                                        "spine_00_M_MOD.end: the pose then holds when the spine moves. Left empty, it is measured from the driver's rest in the world.")
         self.space_combo.lineEdit().setPlaceholderText("measure relative to (optional)")
-        self.add_driver_button = _button("Add driver", "plus", "Add this driver to the solver.")
-        self.remove_driver_button = _button("", "minus", "Remove the selected driver.")
+        self.add_driver_button = widgets.command_button("Add driver", "plus", "Add this driver to the solver.")
+        self.remove_driver_button = widgets.command_button("", "minus", "Remove the selected driver.")
         row.addWidget(self.source_combo, 2)
         row.addWidget(self.space_combo, 2)
         row.addWidget(self.add_driver_button)
@@ -119,8 +111,8 @@ class NewSolverDialog(QtWidgets.QDialog):
         layout.addWidget(self.target_list, 1)   # takes the extra height when the dialog is made taller
         row = QtWidgets.QHBoxLayout()
         self.target_combo = self._combo("A child plug that has a control and gets a fixup, such as deltoidHelper_00_L_MOD.start. A plug has one solver at most. Type to filter.")
-        self.add_target_button = _button("Add target", "plus", "Add this child plug to the solver.")
-        self.remove_target_button = _button("", "minus", "Remove the selected target.")
+        self.add_target_button = widgets.command_button("Add target", "plus", "Add this child plug to the solver.")
+        self.remove_target_button = widgets.command_button("", "minus", "Remove the selected target.")
         row.addWidget(self.target_combo, 1)
         row.addWidget(self.add_target_button)
         row.addWidget(self.remove_target_button)
@@ -399,11 +391,11 @@ class PoseSolversWindow(QtWidgets.QWidget):
         toolbar = QtWidgets.QHBoxLayout()
         self.namespace_combo = QtWidgets.QComboBox()
         self.namespace_combo.setToolTip("The rig whose pose solvers are listed. It follows the active rig until you pick one.")
-        self.new_button = _button("New solver", "plus", "Make a pose solver on this rig: a name, drivers and targets. It lives in the scene only; Copy template entry gives the JSON to paste into the rig template.")
-        self.ghosts_button = _button("Ghosts", "eye", "Optional. Show the ghosts and the pose display (the weight bars). To author a fixup, pose the target's own control and Capture: a ghost you move is read too, but not together with its control. Hidden when the window closes.")
+        self.new_button = widgets.command_button("New solver", "plus", "Make a pose solver on this rig: a name, drivers and targets. It lives in the scene only; Copy template entry gives the JSON to paste into the rig template.")
+        self.ghosts_button = widgets.command_button("Ghosts", "eye", "Optional. Show the ghosts and the pose display (the weight bars). To author a fixup, pose the target's own control and Capture: a ghost you move is read too, but not together with its control. Hidden when the window closes.")
         self.ghosts_button.setCheckable(True)
-        self.zero_button = _button("Zero", None, "Put every control of this rig back to rest (the bind pose), in one undo step.")
-        self.refresh_button = _button("", "rotate", "Read the scene again.")
+        self.zero_button = widgets.command_button("Zero", None, "Put every control of this rig back to rest (the bind pose), in one undo step.")
+        self.refresh_button = widgets.command_button("", "rotate", "Read the scene again.")
         toolbar.addWidget(self.namespace_combo, 1)
         for button in (self.new_button, self.ghosts_button, self.zero_button, self.refresh_button):
             toolbar.addWidget(button)
@@ -433,7 +425,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.note_label = QtWidgets.QLabel()
         self.note_label.setWordWrap(True)
         self.note_label.setProperty("muted", True)
-        self.copy_entry_button = _button("Copy template entry", None, "Put the solver's poseSolvers entry (JSON) on the clipboard, to paste into the rig template.")
+        self.copy_entry_button = widgets.command_button("Copy template entry", None, "Put the solver's poseSolvers entry (JSON) on the clipboard, to paste into the rig template.")
         note_layout.addWidget(self.note_label, 1)
         note_layout.addWidget(self.copy_entry_button)
         solver_layout.addWidget(self.note_row)
@@ -447,11 +439,11 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.pose_tree.setMinimumHeight(110)
         pose_layout.addWidget(self.pose_tree, 1)
         row = QtWidgets.QHBoxLayout()
-        self.add_button = _button("Add", "plus", "Add an undefined pose slot (weight 0). Capture it with the rig posed.")
-        self.combo_button = _button("Combo", "plus", "Add a combo of the 2 to 4 base poses selected, captured with the rig posed at the combination.")
-        self.rename_button = _button("Rename", "pencil", "Rename the pose (F2). Combos that name it follow.")
-        self.remove_button = _button("Remove", "minus", "Remove the selected poses.")
-        self.mirror_button = _button("Mirror to", "mirror", "Copy the pose to the other side's solver, reflected across X.")
+        self.add_button = widgets.command_button("Add", "plus", "Add an undefined pose slot (weight 0). Capture it with the rig posed.")
+        self.combo_button = widgets.command_button("Combo", "plus", "Add a combo of the 2 to 4 base poses selected, captured with the rig posed at the combination.")
+        self.rename_button = widgets.command_button("Rename", "pencil", "Rename the pose (F2). Combos that name it follow.")
+        self.remove_button = widgets.command_button("Remove", "minus", "Remove the selected poses.")
+        self.mirror_button = widgets.command_button("Mirror to", "mirror", "Copy the pose to the other side's solver, reflected across X.")
         for button in (self.add_button, self.combo_button, self.rename_button, self.remove_button, self.mirror_button):
             row.addWidget(button)
         pose_layout.addLayout(row)
@@ -467,8 +459,8 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.detail_tree.setMinimumHeight(70)
         detail_layout.addWidget(self.detail_tree, 1)
         row = QtWidgets.QHBoxLayout()
-        self.go_button = _button("Go to Pose", "pose", "Set the controls to the pose stored with it. Nothing is keyed. Double click a pose does the same.")
-        self.capture_button = _button("Capture", "target", "Pose the target's control, then Capture: stores the drivers as they are now as the pose's location and the control's offset as its fixup, and puts the control back to rest. A locked, keyed or driven channel that is off rest refuses it.")
+        self.go_button = widgets.command_button("Go to Pose", "pose", "Set the controls to the pose stored with it. Nothing is keyed. Double click a pose does the same.")
+        self.capture_button = widgets.command_button("Capture", "target", "Pose the target's control, then Capture: stores the drivers as they are now as the pose's location and the control's offset as its fixup, and puts the control back to rest. A locked, keyed or driven channel that is off rest refuses it.")
         self.capture_button.setProperty("primary", True)
         row.addWidget(self.go_button)
         row.addWidget(self.capture_button)

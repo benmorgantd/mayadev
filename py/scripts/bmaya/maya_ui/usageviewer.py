@@ -19,7 +19,7 @@ import sys
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core import textfilter, usage, usage_report
-from bmaya.maya_ui import host, theme, usagecharts
+from bmaya.maya_ui import host, theme, usagecharts, widgets
 
 OBJECT_NAME = "bmayaUsageViewer"
 DEFAULT_SIZE = (1100, 720)
@@ -272,28 +272,7 @@ def tiles_row(tiles: list[Tile]) -> QtWidgets.QHBoxLayout:
     return row
 
 
-def scrolling(content: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
-    area = QtWidgets.QScrollArea()
-    area.setObjectName("transparentScroll")
-    area.setWidgetResizable(True)
-    area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-    area.viewport().setObjectName("transparentScrollViewport")
-    content.setObjectName("transparentScrollContents")
-    area.setWidget(content)
-    return area
-
-
 def clear(layout: QtWidgets.QLayout) -> None:
-    while layout.count():
-        item = layout.takeAt(0)
-        if item.widget() is not None:
-            item.widget().deleteLater()
-        elif item.layout() is not None:
-            clear(item.layout())
-
-
-def reset_panel(layout: QtWidgets.QVBoxLayout) -> None:
-    """Empties a panel's layout."""
     while layout.count():
         item = layout.takeAt(0)
         if item.widget() is not None:
@@ -403,8 +382,8 @@ class DetailTab(QtWidgets.QWidget):
                           f"{usagecharts.format_duration_ms(detail.total_ms)} in all")
         self.tiles[3].set(f"{detail.first_share * 100:.0f}%", tone="ok" if detail.first_share else "")
         self.graph.set_days(days)
-        reset_panel(self.neighbours)
-        reset_panel(self.errors)
+        clear(self.neighbours)
+        clear(self.errors)
         list_rows(self.neighbours, [(f"{name}", f"{share * 100:.0f}% before", "") for name, share in detail.before[:3]]
                   + [(f"{name}", f"{share * 100:.0f}% after", "") for name, share in detail.after[:3]],
                   "Never used with another action")
@@ -421,7 +400,7 @@ class PainTab(QtWidgets.QWidget):
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         content = QtWidgets.QWidget()
-        outer.addWidget(scrolling(content))
+        outer.addWidget(widgets.scroll_page(content))
         self.body = QtWidgets.QVBoxLayout(content)
         self.body.setContentsMargins(14, 12, 14, 12)
         self.body.setSpacing(6)
@@ -468,7 +447,7 @@ class PainTab(QtWidgets.QWidget):
         most = max([point.minutes_per_week for point in shown] + [0.001])
         for point in shown:
             self.cards.addWidget(self._card(point, most))
-        reset_panel(self.log_layout)
+        clear(self.log_layout)
         list_rows(self.log_layout, [(f"{issue.level}  {issue.action}  {issue.message}", f"{issue.count}×",
                                      "error" if issue.level == "ERROR" else "warning")
                                     for issue in self._issues[:LOG_LIMIT]], "No warnings or errors logged")
@@ -557,8 +536,8 @@ class SessionsTab(QtWidgets.QWidget):
             self._describe(lane, event)
 
     def _describe(self, lane: usage_report.SessionLane | None, event: usage_report.LaneEvent | None) -> None:
-        reset_panel(self.hover_layout)
-        reset_panel(self.gaps_layout)
+        clear(self.hover_layout)
+        clear(self.gaps_layout)
         if lane is None:
             list_rows(self.hover_layout, [], "No sessions in this range")
             return
@@ -587,7 +566,7 @@ def scrolling_panel(panel: QtWidgets.QFrame) -> QtWidgets.QScrollArea:
     layout.setContentsMargins(0, 0, 0, 0)
     layout.addWidget(panel)
     layout.addStretch(1)
-    return scrolling(holder)
+    return widgets.scroll_page(holder)
 
 
 class UsageViewerWindow(QtWidgets.QWidget):

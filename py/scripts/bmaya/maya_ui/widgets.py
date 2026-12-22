@@ -285,6 +285,18 @@ def scroll_page(contents: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
     return scroll
 
 
+def command_button(text: str, icon: str | None, tip: str, on_click: Callable[[], object] | None = None) -> QtWidgets.QPushButton:
+    """A push button with a tool tip, a theme icon (theme.icon's names; None or "" for none) and what a click runs. on_click takes
+    no argument, so a caller binds what it runs, such as its own run() that logs a problem."""
+    button = QtWidgets.QPushButton(text)
+    if icon:
+        button.setIcon(theme.icon(icon))
+    button.setToolTip(tip)
+    if on_click is not None:
+        button.clicked.connect(lambda checked=False: on_click())
+    return button
+
+
 class PathEdit(QtWidgets.QWidget):
     """A line for a file's path with a Browse button, for an ImagePath field. line is the editable text."""
 

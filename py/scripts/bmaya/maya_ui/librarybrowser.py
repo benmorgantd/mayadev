@@ -20,7 +20,7 @@ import bmaya.core.prompts
 import bmaya.core.usage
 import bmaya.maya.librarybrowser
 from bmaya.maya_ui import host, prompter, theme
-from bmaya.maya_ui.widgets import ListModel, TagsEdit, menu_action
+from bmaya.maya_ui.widgets import ListModel, TagsEdit, command_button, menu_action
 
 LIBRARY = bmaya.core.asset.library
 SESSION = bmaya.maya.librarybrowser
@@ -406,12 +406,7 @@ class LibraryBrowser(QtWidgets.QWidget):
 
     def _button(self, text: str, command: Callable[[], object], tip: str, icon: str = "",
                 action: str = "") -> QtWidgets.QPushButton:
-        button = QtWidgets.QPushButton(text)
-        if icon:
-            button.setIcon(theme.icon(icon))
-        button.setToolTip(tip)
-        button.clicked.connect(lambda checked=False: self.run(command, action))
-        return button
+        return command_button(text, icon, tip, lambda: self.run(command, action))
 
     # ---- running a command --------------------------------------------------------------------------------
 
