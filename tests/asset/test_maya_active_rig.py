@@ -5,46 +5,19 @@ loaded), and the rigmodules package on the path (RigModules.mod puts it there). 
 Run with tests/asset/run.bat.
 """
 
-import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv, projects, rigs  # noqa: E402  (also adds py/scripts)
 
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
-
-PLUGIN = os.environ.get("RIGMODULES_PLUGIN", "")
-TEMPLATE = {
-    "rigVersion": 1,
-    "rigTemplateName": "ActiveRigTest",
-    "rigName": "game",
-    "rigAuthor": "tests",
-    "rigModules": [
-        {"moduleType": "FkChain", "name": "spine_00_M_MOD", "shapeType": "Box",
-         "moduleArgs": {"joints": [["Center", "spine1"], ["Center", "spine2"]]}},
-    ],
-}
+TEMPLATE = rigs.spine_template("ActiveRigTest")
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    if not os.path.isfile(PLUGIN):
-        raise unittest.SkipTest("set RIGMODULES_PLUGIN to a RigModules.mll")
-    maya.standalone.initialize(name="python")
-    from maya import cmds
-    if not cmds.pluginInfo(PLUGIN, query=True, loaded=True):
-        cmds.loadPlugin(PLUGIN)
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.load_plugin()
+    mayaenv.require_rigmodules()
 
 
 class ActiveRig(unittest.TestCase):
@@ -55,11 +28,8 @@ class ActiveRig(unittest.TestCase):
 
         self.cmds = cmds
         self.activerig = bmaya.maya.activerig
-        temp = tempfile.mkdtemp(prefix="bmaya_active_rig_")
-        self.addCleanup(shutil.rmtree, temp, True)
-        self.template = os.path.join(temp, "template.json").replace("\\", "/")
-        with open(self.template, "w", encoding="utf-8") as handle:
-            json.dump(TEMPLATE, handle)
+        temp = projects.temp_dir(self, "bmaya_active_rig_")
+        self.template = rigs.write_json(os.path.join(temp, "template.json").replace("\\", "/"), TEMPLATE)
         cmds.file(new=True, force=True)
 
     def tearDown(self):
@@ -70,13 +40,8 @@ class ActiveRig(unittest.TestCase):
     def build(self, asset_id):
         """Builds the template on a new two-joint skeleton. Returns the rig root and the joints."""
         cmds = self.cmds
-        cmds.select(clear=True)
         name = asset_id.split("\\")[-1]
-        joints = []
-        for i, usage in enumerate(("spine1", "spine2")):
-            joint = cmds.joint(name=f"{usage}_00_M_JNT", position=(0, i * 2, 0))
-            cmds.rigJointMarkup(joint, usage=usage, side="Center", export=True, skin=True)
-            joints.append(joint)
+        joints = rigs.spine_skeleton(cmds)
         cmds.createRigFromTemplate(*joints, template=self.template, asset=asset_id, namespace=name)
         import rigmodules.query
         rig_root = rigmodules.query.get_rigs(name)[0].rig_root

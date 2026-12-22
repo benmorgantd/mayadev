@@ -1,45 +1,20 @@
 """The active rig panel docked in a GUI Maya (RigModules D50): the checks mayapy can't make. Run by run.py through
-mayalaunch.run_gui, which sets PANEL_LOG, PANEL_PLUGIN and PANEL_TEMPLATE. Writes ok / FAIL lines to the log."""
+mayalaunch.run_gui, which sets the GUICHECK_ variables (support.guicheck). Writes ok / FAIL
+lines to the log."""
 import os
-import traceback
 
-LOG = os.environ["PANEL_LOG"]
+from support import rigs
+from support.guicheck import check, log, pump, start, template_path
+
 B = chr(92)
-
-
-def log(message):
-    with open(LOG, "a", encoding="utf-8") as handle:
-        handle.write(str(message) + "\n")
-
 
 log("start")
 
 import maya.cmds as cmds
-import maya.utils
-from PySide6 import QtCore, QtWidgets
-
-
-def pump(milliseconds=400):
-    loop = QtCore.QEventLoop()
-    QtCore.QTimer.singleShot(milliseconds, loop.quit)
-    loop.exec()
 
 
 def build(name):
-    cmds.namespace(add="skel_" + name)
-    cmds.select(clear=True)
-    spine1 = cmds.joint(name=":skel_%s:spine1_00_M_JNT" % name, position=(0, 10, 0))
-    cmds.rigJointMarkup(spine1, usage="spine1", side="Center", export=True, skin=True)
-    spine2 = cmds.joint(name=":skel_%s:spine2_00_M_JNT" % name, position=(0, 12, 0))
-    cmds.rigJointMarkup(spine2, usage="spine2", side="Center", export=True, skin=True)
-    joints = [spine1, spine2]
-    for side, x in (("Left", 2), ("Right", -2)):
-        cmds.select(spine2, replace=True)
-        joint = cmds.joint(name=":skel_%s:arm_00_%s_JNT" % (name, side[0]), position=(x, 12, 0))
-        cmds.rigJointMarkup(joint, usage="arm", side=side, export=True, skin=True)
-        joints.append(joint)
-    cmds.createRigFromTemplate(*joints, template=os.environ["PANEL_TEMPLATE"], asset="shooter" + B + name, namespace=name)
-    cmds.select(clear=True)
+    rigs.build_spine_arm_rig(cmds, "shooter" + B + name, template_path("template"))
 
 
 def build_limb(name):
@@ -50,20 +25,15 @@ def build_limb(name):
         joint = cmds.joint(name=":skel_%s:%s_00_M_JNT" % (name, usage), position=position)
         cmds.rigJointMarkup(joint, usage=usage, side="Left", export=export, skin=export)
     joints = cmds.ls("skel_%s:*" % name, type="joint")
-    cmds.createRigFromTemplate(*joints, template=os.environ["PANEL_LIMB_TEMPLATE"], asset="shooter" + B + name, namespace=name)
+    cmds.createRigFromTemplate(*joints, template=template_path("limb_template"), asset="shooter" + B + name, namespace=name)
     cmds.select(clear=True)
 
 
 STATE = {}
 
 
-def check(condition, message):
-    log(("ok   " if condition else "FAIL ") + message)
-    return condition
-
-
 def steps():
-    cmds.loadPlugin(os.environ["PANEL_PLUGIN"])
+    cmds.loadPlugin(os.environ["GUICHECK_PLUGIN"])
     build("hero")
     build("villain")
     import bmaya.maya.activerig
@@ -81,21 +51,6 @@ def steps():
     pump(6000)   # a user opens the panel long after startup has finished laying out the windows
     panel = bmaya.maya_ui.rigpanel.show_window()
     STATE.update(name=name, base=base, listeners=listeners, panel=panel)
-    maya.utils.executeDeferred(rest)   # queued after the dock's own deferred restore, as after a menu click
-
-
-def rest():
-    if not STATE.get("idle_passes"):
-        STATE["idle_passes"] = 1
-        maya.utils.executeDeferred(rest)   # one more idle pass: the dock's deferred restore has run by the next
-        return
-    try:
-        steps_rest()
-    except Exception:
-        log("EXCEPTION " + traceback.format_exc())
-    finally:
-        log("finished")
-        cmds.quit(force=True)
 
 
 def steps_rest():
@@ -197,13 +152,4 @@ def steps_rest():
     log("tracker listeners after: %d" % listeners())
 
 
-def run():
-    try:
-        steps()
-    except Exception:
-        log("EXCEPTION " + traceback.format_exc())
-        log("finished")
-        cmds.quit(force=True)
-
-
-maya.utils.executeDeferred(run)
+start(steps, steps_rest)

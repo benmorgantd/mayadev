@@ -10,24 +10,13 @@ import sys
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
-
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    import maya.cmds as cmds
-    if not hasattr(cmds, "about"):
-        maya.standalone.initialize(name="python")
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.standalone()
+    mayaenv.require_rigmodules()
     global bmaya
     import bmaya.core.asset.context
     import bmaya.core.asset.guidepresets

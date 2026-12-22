@@ -12,10 +12,11 @@ import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import rigmodules_plugin
+import rigmodules_plugin  # noqa: E402
 
 try:
     from PySide6 import QtCore, QtTest, QtWidgets
@@ -26,8 +27,7 @@ except ImportError:
 def setUpModule():
     if QtWidgets is None:
         raise unittest.SkipTest("needs PySide6 (mayapy)")
-    global _APP
-    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])   # before Maya starts, which would make a QCoreApplication
+    mayaenv.qapp()   # before Maya starts (support.mayaenv)
     rigmodules_plugin.load()   # the module and port lists are the plugin's
 
 

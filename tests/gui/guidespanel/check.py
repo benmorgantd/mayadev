@@ -1,49 +1,26 @@
-"""The Guides tab docked in a GUI Maya: what mayapy can't check. Run by run.py through mayalaunch.run_gui, which sets GP_LOG,
-GP_WORK, GP_SHOTS and GP_PLUGIN. Writes ok / FAIL lines to the log and screenshots of the window to GP_SHOTS.
+"""The Guides tab docked in a GUI Maya: what mayapy can't check. Run by run.py through mayalaunch.run_gui, which sets the
+GUICHECK_ variables (support.guicheck). Writes ok / FAIL lines to the log and screenshots of the window.
 
 Checks: the tab's menus and their actions are alive (a menu made with addMenu(text) or addAction(text) is found deleted in a
 GUI Maya), no Presets section, the properties follow a selection made in the viewport and by the tree rows, Mixed over chains that
 differ, a Start index drag over two ribbon halves (rename, selection, clash warning), a multi-selection switched to curve through the real setRigGuidePlacement with no dialog and the error on the status line, one Maya undo putting them
 back, and the tools menu running a command."""
 import os
-import traceback
 
-LOG = os.environ["GP_LOG"]
-SHOTS = os.environ["GP_SHOTS"]
+from support.guicheck import check, log, pump, shot, start
+
 HERO = "shooter" + chr(92) + "main" + chr(92) + "characters" + chr(92) + "hero"
-
-
-def log(message):
-    with open(LOG, "a", encoding="utf-8") as handle:
-        handle.write(str(message) + "\n")
-
 
 log("start")
 
 import maya.cmds as cmds
-import maya.utils
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore
 
 STATE = {}
 
 
-def pump(milliseconds=400):
-    loop = QtCore.QEventLoop()
-    QtCore.QTimer.singleShot(milliseconds, loop.quit)
-    loop.exec()
-
-
-def check(condition, message):
-    log(("ok   " if condition else "FAIL ") + message)
-    return condition
-
-
-def shot(window, name):
-    window.grab().save(os.path.join(SHOTS, name + ".png"))
-
-
 def steps():
-    cmds.loadPlugin(os.environ["GP_PLUGIN"])
+    cmds.loadPlugin(os.environ["GUICHECK_PLUGIN"])
     import bmaya.core.asset
     import bmaya.maya_ui.asseteditor
 
@@ -51,21 +28,6 @@ def steps():
     bmaya.core.asset.Asset.create(HERO, "Character")
     pump(6000)   # a user opens the window long after startup has finished laying out the windows
     STATE["window"] = bmaya.maya_ui.asseteditor.show_window()
-    maya.utils.executeDeferred(rest)
-
-
-def rest():
-    if not STATE.get("idle_passes"):
-        STATE["idle_passes"] = 1
-        maya.utils.executeDeferred(rest)
-        return
-    try:
-        steps_rest()
-    except Exception:
-        log("EXCEPTION " + traceback.format_exc())
-    finally:
-        log("finished")
-        cmds.quit(force=True)
 
 
 def make_chain(name, count, **flags):
@@ -275,7 +237,7 @@ def grab(window, name, *widgets):
     for widget in widgets[1:]:
         rect = widget.frameGeometry() if widget.isWindow() else widget.rect().translated(widget.mapToGlobal(widget.rect().topLeft()))
         area = area.united(rect)
-    window.screen().grabWindow(0, area.x(), area.y(), area.width(), area.height()).save(os.path.join(SHOTS, name + ".png"))
+    window.screen().grabWindow(0, area.x(), area.y(), area.width(), area.height()).save(os.path.join(os.environ["GUICHECK_SHOTS"], name + ".png"))
     log("saved " + name)
 
 
@@ -323,13 +285,4 @@ def popups(window, tab):
     check(not popup.isVisible(), "Escape closes the popup")
 
 
-def run():
-    try:
-        steps()
-    except Exception:
-        log("EXCEPTION " + traceback.format_exc())
-        log("finished")
-        cmds.quit(force=True)
-
-
-maya.utils.executeDeferred(run)
+start(steps, steps_rest)

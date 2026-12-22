@@ -12,7 +12,8 @@ import sys
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
@@ -22,10 +23,8 @@ except ImportError:
 
 
 def setUpModule():
-    if QtWidgets is None:
-        raise unittest.SkipTest("needs PySide6 (mayapy)")
     global _APP
-    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    _APP = mayaenv.qapp()
 
 
 LEFT, RIGHT, SPINE = "hero:shoulderFix_00_L_CON", "hero:shoulderFix_00_R_CON", "hero:spineFix_00_M_CON"

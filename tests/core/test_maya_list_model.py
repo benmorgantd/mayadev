@@ -10,20 +10,12 @@ import sys
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
-
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    from PySide6 import QtWidgets
-    global _APP
-    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    mayaenv.qapp()
 
 
 @dataclasses.dataclass(frozen=True)

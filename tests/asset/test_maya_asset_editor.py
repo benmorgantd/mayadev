@@ -14,41 +14,17 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv, projects, rigs  # noqa: E402  (also adds py/scripts)
 
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
-
-PLUGIN = os.environ.get("RIGMODULES_PLUGIN", "")
 HERO = "shooter\\main\\characters\\hero"
 VILLAIN = "shooter\\main\\characters\\villain"
-TEMPLATE = {
-    "rigVersion": 1,
-    "rigTemplateName": "AssetEditorTest",
-    "rigName": "game",
-    "rigAuthor": "tests",
-    "rigModules": [
-        {"moduleType": "FkChain", "name": "spine_00_M_MOD", "shapeType": "Box",
-         "moduleArgs": {"joints": [["Center", "spine1"], ["Center", "spine2"]]}},
-    ],
-}
+TEMPLATE = rigs.spine_template("AssetEditorTest")
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    if not os.path.isfile(PLUGIN):
-        raise unittest.SkipTest("set RIGMODULES_PLUGIN to a RigModules.mll")
-    maya.standalone.initialize(name="python")
-    from maya import cmds
-    if not cmds.pluginInfo(PLUGIN, query=True, loaded=True):
-        cmds.loadPlugin(PLUGIN)
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.load_plugin()
+    mayaenv.require_rigmodules()
 
 
 class EditorBase(unittest.TestCase):
@@ -73,19 +49,10 @@ class EditorBase(unittest.TestCase):
         self.editor = bmaya.maya.asseteditor
         self.tools = bmaya.maya.assettools
         self.registry = bmaya.maya.eventsregistry.EventsRegistry()
-        temp = tempfile.mkdtemp(prefix="bmaya_asset_editor_")
-        self.addCleanup(shutil.rmtree, temp, True)
+        temp, self.root = projects.temp_projects(self, "bmaya_asset_editor_")[:2]
         self.temp = temp
-        self.root = os.path.join(temp, "projects")
-        environ = {"RIGGING_PROJECT_DIR": self.root, "BMAYA_VERSIONS_DIR": os.path.join(temp, "local_versions")}
-        patcher = mock.patch.dict(os.environ, environ)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        bmaya.core.asset.Project.create(os.path.join(self.root, "shooter", "main"))
         self.hero = bmaya.core.asset.Asset.create(HERO, "Character")
-        self.template = os.path.join(temp, "template.json")
-        with open(self.template, "w", encoding="utf-8") as handle:
-            json.dump(TEMPLATE, handle)
+        self.template = rigs.write_json(os.path.join(temp, "template.json"), TEMPLATE)
         for file_type in ("skeleton", "guides", "markers", "model", "rig", "shapes", "template", "weights", "textures"):
             self.addCleanup(bmaya.core.asset.handlers.unregister, file_type)
         cmds.optionVar(remove=self.editor.LAST_ASSET_OPTION)
@@ -115,17 +82,8 @@ class EditorBase(unittest.TestCase):
                 if self.cmds.attributeQuery("controlMarkup", node=node, exists=True)]
 
     def make_skeleton(self):
-        cmds = self.cmds
-        joints = []
-        for i, usage in enumerate(("spine1", "spine2")):
-            if joints:
-                cmds.select(joints[-1], replace=True)
-            else:
-                cmds.select(clear=True)
-            joint = cmds.joint(name=f"spine_{i:02d}_M_JNT", position=(0, i * 2, 0))
-            cmds.rigJointMarkup(joint, usage=usage, side="Center", export=True, skin=True)
-            joints.append(joint)
-        cmds.select(clear=True)
+        joints = rigs.spine_skeleton(self.cmds, "spine_{index:02d}_M_JNT")
+        self.cmds.select(clear=True)
         return joints
 
     def make_buildable_hero(self):

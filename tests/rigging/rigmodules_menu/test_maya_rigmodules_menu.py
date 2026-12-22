@@ -10,23 +10,16 @@ import contextlib
 import io
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+from support import mayaenv, projects, rigs  # noqa: E402  (also adds py/scripts)
 
 from bmaya.core import tool_registry  # noqa: E402
 
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
-
 TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "toolsets")
-PLUGIN = os.environ.get("RIGMODULES_PLUGIN", "")
 TEMPLATE = {
     "rigVersion": 1,
     "rigTemplateName": "MenuTest",
@@ -123,9 +116,7 @@ class RegistryCalls(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if maya is None:
-            raise unittest.SkipTest("needs mayapy")
-        maya.standalone.initialize(name="python")
+        mayaenv.standalone()
 
     def test_every_registry_call_resolves_and_binds_to_its_function(self):
         issues = tool_registry.check_calls(_registry())
@@ -136,24 +127,15 @@ class MenuScripts(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if maya is None:
-            raise unittest.SkipTest("needs mayapy")
-        if not os.path.isfile(PLUGIN):
-            raise unittest.SkipTest("set RIGMODULES_PLUGIN to a RigModules.mll")
-        maya.standalone.initialize(name="python")
+        mayaenv.load_plugin()
         from maya import cmds
-        if not cmds.pluginInfo(PLUGIN, query=True, loaded=True):
-            cmds.loadPlugin(PLUGIN)
         cls.cmds = cmds
         cls.tools = _menu_tools()
 
     def setUp(self):
-        self.temp = tempfile.mkdtemp(prefix="bmaya_rigmodules_menu_")
-        self.addCleanup(shutil.rmtree, self.temp, True)
+        self.temp = projects.temp_dir(self, "bmaya_rigmodules_menu_")
         self.cmds.file(new=True, force=True)
-        path = os.path.join(self.temp, "template.json")
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(TEMPLATE, handle)
+        path = rigs.write_json(os.path.join(self.temp, "template.json"), TEMPLATE)
         self.cmds.createRigFromTemplate(*self.make_skeleton(), template=path.replace("\\", "/"), asset="shooter\\hero", namespace="hero")
         # The build moves the joints into the asset's namespace, so look them up afterwards.
         self.joints = self.cmds.ls(type="joint")
