@@ -63,6 +63,20 @@ class GuideProperties(unittest.TestCase):
     def guide(self, name):
         return next(guide for guide in self.model.guides if guide["name"] == name)
 
+    def test_the_outliner_hides_the_helpers_but_not_a_socket_with_a_guide_under_it(self):
+        parent = self.chain("arm", count=4)
+        child = self.cmds.createRigGuide(kind="chain", name="hand", side="Center", jointCount=3, parent=f"{parent}.2")
+        before = self.cmds.undoInfo(query=True, undoName=True)
+        self.model.refresh()
+        hidden = lambda node: bool(self.cmds.getAttr(node + ".hiddenInOutliner"))
+        self.assertTrue(hidden(f"{parent}_socket0"))
+        self.assertFalse(hidden(f"{parent}_socket2"))
+        self.assertTrue(hidden(f"{parent}_pin1"))
+        self.assertTrue(hidden(f"{parent}_draw"))
+        self.assertFalse(hidden(parent))
+        self.assertFalse(hidden(child))
+        self.assertEqual(self.cmds.undoInfo(query=True, undoName=True), before)   # hiding is not an undo step
+
     def test_the_panel_state_reads_the_placement_the_scene_holds(self):
         import bmaya.core.asset.guidefields as fields
         self.chain("tail")

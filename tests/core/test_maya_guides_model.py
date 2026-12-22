@@ -43,6 +43,8 @@ class FakeCmds:
         self.calls = []
         self.selection = []
         self.refused = {}
+        self.tree = {}
+        self.hidden = {}
 
     def getRigGuides(self):
         return [json.dumps(guide) for guide in self.guides]
@@ -58,7 +60,18 @@ class FakeCmds:
         return 2.0
 
     def undoInfo(self, **flags):
-        self.calls.append(("undoInfo", tuple(sorted(flags))))
+        if "stateWithoutFlush" not in flags:
+            self.calls.append(("undoInfo", tuple(sorted(flags))))
+
+    def listRelatives(self, node, children=False, type=None, fullPath=False):
+        short = node.rsplit("|", 1)[-1]
+        return [node + "|" + child for child in self.tree.get(short, [])]
+
+    def getAttr(self, plug):
+        return self.hidden.get(plug.rsplit(".", 1)[0].rsplit("|", 1)[-1], False)
+
+    def setAttr(self, plug, value):
+        self.hidden[plug.rsplit(".", 1)[0].rsplit("|", 1)[-1]] = value
 
     def deleteRigGuide(self, guide):
         self.calls.append(("deleteRigGuide", guide))
@@ -86,6 +99,19 @@ def chain(name, count=5, placement="pins"):
 
 
 class GuidesModelProperties(unittest.TestCase):
+
+    def test_the_outliner_hides_the_helpers_and_the_sockets_no_guide_hangs_from(self):
+        fake = FakeCmds([chain("a_00_M_GDE")])
+        fake.tree = {"a_00_M_GDE": ["a_00_M_GDE_pin1", "a_00_M_GDE_roll", "a_00_M_GDE_draw", "a_00_M_GDE_socket0", "a_00_M_GDE_socket1"],
+                     "a_00_M_GDE_socket1": ["b_00_M_GDE"]}
+        with mock.patch.object(bmaya.maya.guidesmodel, "cmds", fake), \
+                mock.patch.object(bmaya.core.asset.guidepresets, "list_presets", return_value=[]):
+            model = bmaya.maya.guidesmodel.GuidesModel(bmaya.core.asset.context.AssetContext(os.path.join(os.path.dirname(__file__), "no_projects")),
+                                                       bmaya.core.observable.Event())
+            model.refresh()
+        self.assertEqual(sorted(name for name, hidden in fake.hidden.items() if hidden),
+                         ["a_00_M_GDE_draw", "a_00_M_GDE_pin1", "a_00_M_GDE_roll", "a_00_M_GDE_socket0"])
+        self.assertFalse(fake.hidden.get("a_00_M_GDE_socket1", False))
 
     def model(self, guides, selected):
         fake = FakeCmds(guides)

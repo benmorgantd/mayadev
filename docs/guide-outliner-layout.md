@@ -1,6 +1,6 @@
 # Guides in the outliner: separating the guides from the pins and helper nodes
 
-**Status:** Proposal, for the author's sign-off. Nothing here is built. Touches D93 (guides) and D97 (guide handling). It is a RigModules scene change, so the page belongs in RigModules `design/` once it is accepted (it is in mayadev `docs/` now because the RigModules branch it would sit on, `guide-pin-types`, is not mine to edit). Read first: RigModules `docs/guides.md` ("What is in the scene"), `design/skeleton-guides.md`, `design/guides-authoritative.md`, `design/guide-pin-types.md`.
+**Status:** Decided and built (2026-12-21): the leaf-hiding alternative below, in mayadev (`GuidesModel.hide_helpers`, run when the Guides tab reads the scene). The rest is the record of the options. Option B (proxies) is not built. Touches D93 (guides) and D97 (guide handling). It is a RigModules scene change, so the page belongs in RigModules `design/` once it is accepted (it is in mayadev `docs/` now because the RigModules branch it would sit on, `guide-pin-types`, is not mine to edit). Read first: RigModules `docs/guides.md` ("What is in the scene"), `design/skeleton-guides.md`, `design/guides-authoritative.md`, `design/guide-pin-types.md`.
 
 ## The wish
 
@@ -122,3 +122,7 @@ Use it only on nodes that are read-only views (B's proxies). Never on a pin or a
 1. Is the guide row a pin acceptable, or must it be a node of its own (B or C)? A is the only option that leaves the handle as the guide.
 2. Should a follower (`wing_00_R_GDE`) show a row, as a node the user can select? Today it picks no guide in mayadev.
 3. Is it fine to keep rehanging a guide with Maya's own `parent` in the outliner (A, and B with a callback), or is a command wanted?
+
+## Built: hide the leaf helpers (the author chose it over B)
+
+`GuidesModel.hide_helpers` sets `hiddenInOutliner` on each guide's non-handle pins, roll pins and draw transform, and on every socket that has no guide under it. A socket with a guide under it stays shown (the spike: hiding it would hide the guide), so the outliner shows `guides > arm > arm_socket2 > hand`, one socket row per hanging guide. It runs on every read of the tab, so a socket that gains or loses a hanging guide is shown or hidden; it is not undoable and changes only the outliner row. Checked by eye in a GUI Maya (the screenshot showed exactly that tree) and by a real-plugin test. Limits: it runs only while the Guides tab reads the scene, so guides made by a command with the tab closed stay unhidden until it next shows; a Right follower's sockets and draw are not hidden. The proper home is RigModules `GuideScene.cpp` at creation, which is not mine to edit.
