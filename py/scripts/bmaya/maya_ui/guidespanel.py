@@ -3,12 +3,12 @@ panel for the selected ones, and menus for the tools, Make Skeleton (with a prev
 
 Qt only, no Maya. Every menu entry is one call on the GuidesModel, run through the editor's run(), which sends an error to
 the log and the status line. A scroll area holds everything, so a window shorter than the tab scrolls and never squeezes
-a section. The Guides list, Properties and Presets are sections that fold (and stay folded between sessions).
+a section. The Guides list and Properties are sections that fold (and stay folded between sessions).
 
 The properties panel (bmaya.core.asset.guidefields says what it shows and which command an edit calls) follows the
 selection, in the tree or in the viewport. It is a MixedFieldForm, so a setting the selected guides disagree on says Mixed,
 and an edit changes it on every selected guide it applies to. An edit that moves joints (the placement) shows its report
-first and applies on Apply.
+first and applies on Apply. The presets are in the Presets menu: Load, Rename and Delete are submenus that list them.
 """
 
 from __future__ import annotations
@@ -169,10 +169,8 @@ class GuidesPanel(QtWidgets.QScrollArea):
         # The sections stack, and the open guides section takes the spare height. A window shorter than their content scrolls.
         layout.addWidget(self._build_guides_section(), 1)
         layout.addWidget(self._build_properties_section())
-        layout.addWidget(self._build_presets_section())
         layout.addStretch(0)
-        for section, key in ((self.guides_section, "guides/listOpen"), (self.properties_section, "guides/propertiesOpen"),
-                             (self.presets_section, "guides/presetsOpen")):
+        for section, key in ((self.guides_section, "guides/listOpen"), (self.properties_section, "guides/propertiesOpen")):
             section.remember(settings, key)
         self.setWidget(content)
         model.changed.connect(self.reload)
@@ -226,10 +224,12 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.create_preset_action = self._entry(self.presets_menu, "Create from Selection...", "Save the selected guides as a user "
                                                 "preset in the project's presets folder. It writes one file and nothing else.",
                                                 self._create_preset)
-        self.load_preset_action = self._entry(self.presets_menu, "Load...", "Create the picked preset's guides, under a guide pin when "
-                                              "you name one", self._load_preset)
-        self.rename_preset_action = self._entry(self.presets_menu, "Rename...", "Rename the picked user preset", self._rename_preset)
-        self.delete_preset_action = self._entry(self.presets_menu, "Delete", "Delete the picked user preset", self._delete_preset)
+        # Load, Rename and Delete list the presets (_fill_presets): shipped and user under Load, user only under the others.
+        self.load_menu = bmaya.maya_ui.helpmenu.add_submenu(self.presets_menu, "Load")
+        self.rename_preset_menu = bmaya.maya_ui.helpmenu.add_submenu(self.presets_menu, "Rename")
+        self.delete_preset_menu = bmaya.maya_ui.helpmenu.add_submenu(self.presets_menu, "Delete")
+        for submenu in (self.load_menu, self.rename_preset_menu, self.delete_preset_menu):
+            submenu.setToolTipsVisible(True)
         row.addWidget(self.menu_bar)
         row.addStretch(1)
         row.addWidget(QtWidgets.QLabel("Display size"))
@@ -277,15 +277,6 @@ class GuidesPanel(QtWidgets.QScrollArea):
             layout.addWidget(widget)
         return self.properties_section
 
-    def _build_presets_section(self) -> CollapsibleSection:
-        """The preset list, folded until needed. Its actions are in the Presets menu."""
-        self.presets_section = CollapsibleSection("Presets", expanded=False)
-        self.presets_list = QtWidgets.QListWidget()
-        self.presets_list.setMinimumHeight(100)
-        self.presets_list.itemSelectionChanged.connect(self._sync_preset_actions)
-        self.presets_section.content_layout.addWidget(self.presets_list)
-        return self.presets_section
-
     # ---- reading the model -----------------------------------------------------------------
 
     def reload(self) -> None:
@@ -305,7 +296,6 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.make_skeleton_action.setEnabled(has_guides)
         self.make_markers_action.setEnabled(has_guides)
         self.create_preset_action.setEnabled(has_selection and model.project_root() is not None)
-        self._sync_preset_actions()
         self._show_properties()
 
     def _show_properties(self) -> None:
@@ -354,29 +344,23 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self.tree.blockSignals(False)
 
     def _fill_presets(self) -> None:
-        picked = self._picked_preset()
-        self.presets_list.clear()
+        """Rebuilds the Load, Rename and Delete lists from the model's presets. A shipped preset is read-only, so it is only under Load."""
+        user = bmaya.core.asset.guidepresets.USER
+        for submenu in (self.load_menu, self.rename_preset_menu, self.delete_preset_menu):
+            submenu.clear()   # the old actions stay the menu's children until it goes: a GUI Maya crashed when they were deleted here
+        helpmenu = bmaya.maya_ui.helpmenu
         for preset in self.model.presets:
-            item = QtWidgets.QListWidgetItem(f"{preset.name}  ({SOURCE_LABELS[preset.source]})")
-            item.setData(QtCore.Qt.ItemDataRole.UserRole, preset)
-            self.presets_list.addItem(item)
-            if picked is not None and picked.path == preset.path:
-                item.setSelected(True)
-
-    def _picked_preset(self) -> bmaya.core.asset.guidepresets.Preset | None:
-        items = self.presets_list.selectedItems()
-        return items[0].data(QtCore.Qt.ItemDataRole.UserRole) if items else None
-
-    def _sync_preset_actions(self) -> None:
-        preset = self._picked_preset()
-        is_user = preset is not None and preset.source == bmaya.core.asset.guidepresets.USER
-        self.load_preset_action.setEnabled(preset is not None)
-        self.rename_preset_action.setEnabled(is_user)
-        self.delete_preset_action.setEnabled(is_user)
-        self.rename_preset_action.setToolTip("Rename the picked user preset" if is_user else "Pick a user preset in the list: a shipped "
-                                             "preset is read-only")
-        self.delete_preset_action.setToolTip("Delete the picked user preset" if is_user else "Pick a user preset in the list: a shipped "
-                                             "preset is read-only")
+            helpmenu.add_action(self.load_menu, f"{preset.name}  ({SOURCE_LABELS[preset.source]})",
+                                lambda preset=preset: self._run(lambda: self._load_preset(preset)),
+                                "Create the preset's guides, under a guide pin when you name one")
+            if preset.source == user:
+                helpmenu.add_action(self.rename_preset_menu, preset.name, lambda preset=preset: self._run(lambda: self._rename_preset(preset)),
+                                    "Rename this user preset")
+                helpmenu.add_action(self.delete_preset_menu, preset.name, lambda preset=preset: self._run(lambda: self._delete_preset(preset)),
+                                    "Delete this user preset")
+        self.load_menu.setEnabled(bool(self.load_menu.actions()))
+        self.rename_preset_menu.setEnabled(bool(self.rename_preset_menu.actions()))
+        self.delete_preset_menu.setEnabled(bool(self.delete_preset_menu.actions()))
 
     # ---- commands --------------------------------------------------------------------------
 
@@ -452,28 +436,19 @@ class GuidesPanel(QtWidgets.QScrollArea):
             path = self.model.create_preset(name.strip())
             self._status(f"Saved the preset {path}")
 
-    def _load_preset(self) -> None:
-        preset = self._picked_preset()
-        if preset is None:
-            return
+    def _load_preset(self, preset: bmaya.core.asset.guidepresets.Preset) -> None:
         parent, accepted = QtWidgets.QInputDialog.getText(
             self, "Load Preset", "Hang it under a guide pin (such as arm_00_L_GDE.end), or leave empty:")
         if accepted:
             pins = self.model.load_preset(preset, parent.strip() or None)
             self._status(f"Loaded {preset.name}: {len(pins)} top guide(s)")
 
-    def _rename_preset(self) -> None:
-        preset = self._picked_preset()
-        if preset is None:
-            return
+    def _rename_preset(self, preset: bmaya.core.asset.guidepresets.Preset) -> None:
         name, accepted = QtWidgets.QInputDialog.getText(self, "Rename Preset", "New name:", text=preset.name)
         if accepted and name.strip():
             self.model.rename_preset(preset, name.strip())
 
-    def _delete_preset(self) -> None:
-        preset = self._picked_preset()
-        if preset is None:
-            return
+    def _delete_preset(self, preset: bmaya.core.asset.guidepresets.Preset) -> None:
         answer = QtWidgets.QMessageBox.question(self, "Delete Preset", f"Delete the user preset {preset.name!r}? This can't be undone.")
         if answer == QtWidgets.QMessageBox.StandardButton.Yes:
             self.model.delete_preset(preset)

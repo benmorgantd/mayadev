@@ -61,6 +61,13 @@ def add_menu(menu_bar: QtWidgets.QMenuBar, title: str) -> QtWidgets.QMenu:
     return menu
 
 
+def add_submenu(menu: QtWidgets.QMenu, title: str) -> QtWidgets.QMenu:
+    """A menu inside a menu, made with the parent menu as its parent and then added (never `addMenu(text)`)."""
+    submenu = QtWidgets.QMenu(title, menu)
+    menu.addMenu(submenu)
+    return submenu
+
+
 def add_action(menu: QtWidgets.QMenu, text: str, callback: Callable[[], object] | None = None, tip: str = "",
                checkable: bool = False, usage_id: str = "") -> QtGui.QAction:
     """A QAction made with the menu as its parent and added to it. callback takes no argument. usage_id is its usage id

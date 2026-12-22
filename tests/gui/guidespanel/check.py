@@ -96,12 +96,12 @@ def steps_rest():
     check([title for title, _ in menus] == ["Tools", "Make", "Presets"], "the menu bar holds Tools, Make and Presets: %s" % menus)
     alive = True
     try:
-        for action in (tab.add_action, tab.duplicate_action, tab.make_skeleton_action, tab.load_preset_action, tab.remove_unguided_action):
+        for action in (tab.add_action, tab.duplicate_action, tab.make_skeleton_action, tab.load_menu.menuAction(), tab.remove_unguided_action):
             action.text()
     except RuntimeError:
         alive = False
     check(alive, "the menu actions are alive (not deleted by the GUI Maya)")
-    check(not tab.presets_section.is_expanded, "Presets is folded")
+    check(not hasattr(tab, "presets_section"), "there is no Presets section: the presets are in the menu")
 
     make_chain("tail", 8)
     make_chain("hair", 6)
@@ -117,8 +117,6 @@ def steps_rest():
     check(window.session.guides.selected == ["tail_00_M_GDE"] and values["name"] == "tail_00_M_GDE" and values["jointCount"] == 8
           and values["placement"] == "pins", "a pin picked in the viewport shows its guide's properties: %s" % values)
     check(not tab.properties_form.editors["fit"].isVisibleTo(tab.properties_form), "a pins chain shows no curve fit")
-    check(tab.presets_section.height() <= tab.presets_section.header.height() + 6,
-          "the folded Presets section is its title bar tall: %d vs %d" % (tab.presets_section.height(), tab.presets_section.header.height()))
     name_box = tab.properties_form.editors["name"]
     check(name_box.width() >= name_box.fontMetrics().horizontalAdvance("tail_00_M_GDE"), "the name box fits the longest guide name")
 
@@ -202,9 +200,36 @@ def steps_rest():
     pump(500)
     check(len(window.session.guides.guides) == 4, "Tools > Duplicate made a fourth guide")
     shot(window, "4_tools")
-    tab.presets_section.set_expanded(True)
-    pump(300)
-    shot(window, "5_presets_open")
+    check([action.text() for action in tab.load_menu.actions()] == [] and not tab.load_menu.isEnabled(),
+          "with no presets the Load submenu is empty and off")
+    popups(window, tab)
+
+
+def popups(window, tab):
+    """The pop-up menus on screen in the dark theme: Tools, and Presets with its Load submenu open (a preset is faked in the model)."""
+    import bmaya.core.asset.guidepresets as presets
+    window.session.guides.presets = [presets.Preset("finger", presets.SHIPPED, "C:/shipped/finger.json"),
+                                     presets.Preset("wing", presets.USER, "C:/project/wing.json")]
+    tab.reload()
+    check([a.text() for a in tab.load_menu.actions()] == ["finger  (shipped)", "wing  (user)"]
+          and [a.text() for a in tab.rename_preset_menu.actions()] == ["wing"], "the submenus list the presets, user ones under Rename")
+    for name, menu, submenu in (("6_tools_menu", tab.tools_menu, None), ("7_presets_load", tab.presets_menu, tab.load_menu)):
+        anchor = tab.menu_bar.mapToGlobal(tab.menu_bar.actionGeometry(menu.menuAction()).bottomLeft())
+        menu.popup(anchor)
+        pump(400)
+        if submenu is not None:
+            submenu.popup(menu.mapToGlobal(menu.actionGeometry(submenu.menuAction()).topRight()))
+            pump(400)
+        # Only the screen area the menus and the menu bar cover, so nothing else on the desktop is captured.
+        area = menu.frameGeometry().united(tab.menu_bar.rect().translated(tab.menu_bar.mapToGlobal(tab.menu_bar.rect().topLeft())))
+        if submenu is not None:
+            area = area.united(submenu.frameGeometry())
+        window.screen().grabWindow(0, area.x(), area.y(), area.width(), area.height()).save(os.path.join(SHOTS, name + ".png"))
+        log("saved " + name)
+        if submenu is not None:
+            submenu.close()
+        menu.close()
+        pump(200)
 
 
 def run():

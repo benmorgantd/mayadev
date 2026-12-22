@@ -58,6 +58,11 @@ class HelpMenu(unittest.TestCase):
         action.trigger()
         self.assertEqual((calls, action.parent(), menu.parent(), action.toolTip()), ([1], menu, self.bar, "tip"))
 
+    def test_add_submenu_is_owned_by_its_menu_and_listed_in_it(self):
+        menu = self.helpmenu.add_menu(self.bar, "Tools")
+        submenu = self.helpmenu.add_submenu(menu, "Load")
+        self.assertEqual((submenu.parent(), submenu.title(), submenu.menuAction() in menu.actions()), (menu, "Load", True))
+
 
 if __name__ == "__main__":
     unittest.main()
