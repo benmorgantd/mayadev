@@ -289,6 +289,15 @@ def command_button(text: str, icon: str | None, tip: str, on_click: Callable[[],
     return button
 
 
+def search_edit(placeholder: str, parent: QtWidgets.QWidget | None = None) -> QtWidgets.QLineEdit:
+    """A search box's line: a hint of what to type and a clear button. What matches is the caller's, with
+    bmaya.core.textfilter (every word, any order, ignoring case) unless it says otherwise."""
+    line = QtWidgets.QLineEdit(parent)
+    line.setPlaceholderText(placeholder)
+    line.setClearButtonEnabled(True)
+    return line
+
+
 class PathEdit(QtWidgets.QWidget):
     """A line for a file's path with a Browse button, for an ImagePath field. line is the editable text."""
 

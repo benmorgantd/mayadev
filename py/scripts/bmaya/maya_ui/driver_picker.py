@@ -18,7 +18,7 @@ import bmaya.core.log
 import bmaya.core.nodenames
 import bmaya.maya.rigpanel
 from bmaya.maya_ui import menuactions, theme
-from bmaya.maya_ui.widgets import CollapsibleSection, show_message
+from bmaya.maya_ui.widgets import CollapsibleSection, search_edit, show_message
 
 ID_ROLE = QtCore.Qt.ItemDataRole.UserRole
 MODULE_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
@@ -125,9 +125,7 @@ class DriverPicker(QtWidgets.QDialog):
 
     def _build_search_row(self) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
-        self.search = QtWidgets.QLineEdit()
-        self.search.setPlaceholderText(SEARCH_HINT)
-        self.search.setClearButtonEnabled(True)
+        self.search = search_edit(SEARCH_HINT)
         self.search.setToolTip("Every word must match the rig, module, type, side, usage or name. A word of one or two letters "
                                "must start a word, so L is the left side and not every name with an l in it.")
         self.search.textChanged.connect(self._queue_rebuild)

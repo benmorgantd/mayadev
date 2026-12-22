@@ -20,7 +20,7 @@ import bmaya.core.prompts
 import bmaya.core.usage
 import bmaya.maya.librarybrowser
 from bmaya.maya_ui import host, menuactions, prompter, theme
-from bmaya.maya_ui.widgets import ListModel, TagsEdit, command_button
+from bmaya.maya_ui.widgets import ListModel, TagsEdit, command_button, search_edit
 
 LIBRARY = bmaya.core.asset.library
 SESSION = bmaya.maya.librarybrowser
@@ -239,9 +239,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         for kind in LIBRARY.KINDS:
             self.kind_tabs.addTab(KIND_TITLES[kind])
         self.kind_tabs.currentChanged.connect(self._on_kind_picked)
-        self.search_edit = QtWidgets.QLineEdit()
-        self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setPlaceholderText("Search name, tag, description. tag:fist template:Human")
+        self.search_edit = search_edit("Search name, tag, description. tag:fist template:Human")
         self.search_edit.textChanged.connect(self._on_query_edited)
         self.filter_button = QtWidgets.QPushButton("Filter")
         self.filter_button.setToolTip("Filter by a tag, template, region, status or category in use")

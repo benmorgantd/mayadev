@@ -17,7 +17,7 @@ from bmaya.maya_ui import host
 import bmaya.maya_ui.helpmenu
 import bmaya.maya_ui.menuactions
 from bmaya.maya_ui.qtbase import SimpleWindow
-from bmaya.maya_ui.widgets import SignatureForm, show_message
+from bmaya.maya_ui.widgets import SignatureForm, search_edit, show_message
 
 OBJECT_NAME = "bmayaRegistryEditor"
 ID_ROLE = QtCore.Qt.ItemDataRole.UserRole
@@ -102,8 +102,7 @@ class ToolManagerWindow(SimpleWindow):
         left_layout = QtWidgets.QVBoxLayout(left_widget)
         left_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.search_input = QtWidgets.QLineEdit()
-        self.search_input.setPlaceholderText("Search tools...")
+        self.search_input = search_edit("Search tools...")
         left_layout.addWidget(self.search_input)
 
         self.tool_list = QtWidgets.QListWidget()
