@@ -181,7 +181,7 @@ def read_state(template_path: str) -> tuple[LayoutState | None, str]:
             raise TypeError("not a JSON object")
         newer = file_version(data) > FORMAT_VERSION
         state = LayoutState.from_json(data if newer else migrate(data))
-    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         return None, f"Could not read {os.path.basename(path)} ({error}): the layout is made again and a save replaces that file."
     if newer:
         return state, (f"{os.path.basename(path)} is version {file_version(data)}, newer than this editor reads ({FORMAT_VERSION}): "
