@@ -213,17 +213,6 @@ class GuidesModel:
         """The commands an edit of a property of the selected guides calls (bmaya.core.asset.guidefields)."""
         return bmaya.core.asset.guidefields.plan_edit(self.selected_guides(), field, value)
 
-    def preview_placement(self, calls: list[bmaya.core.asset.guidefields.Call]) -> list[bmaya.core.asset.guidefields.Preview]:
-        """What each setRigGuidePlacement call would do (query=True: nothing changes), or why the command refused it."""
-        previews = []
-        for call in calls:
-            try:
-                report = json.loads(cmds.setRigGuidePlacement(call.guide, query=True, **call.flags))
-                previews.append(bmaya.core.asset.guidefields.Preview(call.guide, report))
-            except RuntimeError as error:
-                previews.append(bmaya.core.asset.guidefields.Preview(call.guide, error=str(error).strip()))
-        return previews
-
     def apply_calls(self, calls: list[bmaya.core.asset.guidefields.Call]) -> list[object]:
         """Runs the calls (cmds.<command>(guide, **flags)) as one undo step, selects the guides again under their names (a rename
         changes one) and returns each command's result. Every rule is RigModules': a refusal raises and the step so far stays."""

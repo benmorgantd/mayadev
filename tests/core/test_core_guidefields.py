@@ -1,5 +1,5 @@
 """bmaya.core.asset.guidefields in plain Python: what the Guides tab's properties panel shows for a selection (one value or
-mixed, shown or hidden, editable or not), which RigModules command an edit calls, and the text of a placement preview.
+mixed, shown or hidden, editable or not), which RigModules command an edit calls, and the status line after a placement change.
 
 Run with tests\\core\\run.bat, or: python -m unittest discover -s tests/core -p "test_core_*.py"
 """
@@ -119,43 +119,22 @@ class PlanEdit(unittest.TestCase):
             guidefields.plan_edit([LIMB], "side", "Right")
 
 
-class Describe(unittest.TestCase):
+class Summary(unittest.TestCase):
 
-    def test_a_report_lists_each_joints_error_and_flags_an_average_over_the_tolerance(self):
-        previews = [guidefields.Preview("a_00_M_GDE", report("a_00_M_GDE")),
-                    guidefields.Preview("b_00_M_GDE", report("b_00_M_GDE", exceedsTolerance=True, averageError=0.5,
-                                                             movedChildren=["tip_00_M_GDE"], follower="b_00_R_GDE"))]
-        text = guidefields.describe_placement(previews)
-        self.assertIn("Change 2 chain(s), 1 with an average error over the tolerance.", text)
-        self.assertIn("\na_00_M_GDE: curve (cv, 3 shape pins), 5 joints", text)
-        self.assertIn("!! b_00_M_GDE: curve (cv, 3 shape pins), 5 joints", text)
-        self.assertNotIn("!! a_00_M_GDE", text)
-        self.assertIn("0: 0", text)
-        self.assertIn("2: 0.02", text)
-        self.assertIn("moves with it: tip_00_M_GDE", text)
-        self.assertIn("also changes: b_00_R_GDE", text)
-        self.assertIn("Applying is still allowed", text)
+    def test_the_summary_gives_each_guides_average_error_and_flags_one_over_the_tolerance(self):
+        import json
+        text = guidefields.placement_summary([json.dumps(report("a_00_M_GDE")), json.dumps(report("b_00_M_GDE", exceedsTolerance=True, averageError=0.5))])
+        self.assertEqual(text, "Changed 2 guide(s). Average joint error: a_00_M_GDE 0.008 (0.04%), !! b_00_M_GDE 0.5 (2.5%)")
+
+    def test_a_result_that_changed_nothing_or_is_not_a_report_says_nothing_changed(self):
+        import json
+        self.assertEqual(guidefields.placement_summary([json.dumps(report("a_00_M_GDE", changed=False)), "a_00_M_GDE", None]), "Nothing changed.")
+        self.assertEqual(guidefields.placement_summary([]), "Nothing changed.")
 
     def test_the_flag_is_worked_out_when_the_report_has_none(self):
         self.assertTrue(guidefields.exceeds_tolerance({"averageError": 0.05, "chainLength": 10.0}))
         self.assertFalse(guidefields.exceeds_tolerance({"averageError": 0.005, "chainLength": 10.0}))
         self.assertFalse(guidefields.exceeds_tolerance({"averageError": 0.5, "chainLength": 10.0, "exceedsTolerance": False}))
-
-    def test_a_refused_guide_and_an_unchanged_one_are_named_and_skipped_when_applying(self):
-        previews = [guidefields.Preview("a_00_M_GDE", report("a_00_M_GDE")),
-                    guidefields.Preview("b_00_R_GDE", error="Change the Left guide."),
-                    guidefields.Preview("c_00_M_GDE", report("c_00_M_GDE", changed=False))]
-        text = guidefields.describe_placement(previews)
-        self.assertIn("Skipped b_00_R_GDE: Change the Left guide.", text)
-        self.assertIn("Already as asked: c_00_M_GDE", text)
-        calls = [guidefields.Call("setRigGuidePlacement", name, {"placement": "curve"}) for name in ("a_00_M_GDE", "b_00_R_GDE", "c_00_M_GDE")]
-        self.assertEqual([call.guide for call in guidefields.applicable(calls, previews)], ["a_00_M_GDE"])
-
-    def test_a_curve_to_pins_report_says_pins_and_nothing_to_change_says_so(self):
-        text = guidefields.describe_placement([guidefields.Preview("a_00_M_GDE", report("a_00_M_GDE", placement="pins", fit=None,
-                                                                                       errors=[], averageError=0.0))])
-        self.assertIn("a_00_M_GDE: pins, 5 joints", text)
-        self.assertEqual(guidefields.describe_placement([]), "Nothing would change.")
 
 
 if __name__ == "__main__":

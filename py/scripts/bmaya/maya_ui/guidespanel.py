@@ -7,8 +7,8 @@ a section. The Guides list and Properties are sections that fold (and stay folde
 
 The properties panel (bmaya.core.asset.guidefields says what it shows and which command an edit calls) follows the
 selection, in the tree or in the viewport. It is a MixedFieldForm, so a setting the selected guides disagree on says Mixed,
-and an edit changes it on every selected guide it applies to. An edit that moves joints (the placement) shows its report
-first and applies on Apply. The presets are in the Presets menu: Load, Rename and Delete are submenus that list them.
+and an edit changes it on every selected guide it applies to. An edit that moves joints (the placement) applies at once
+and the status line gives the average error. The presets are in the Presets menu: Load, Rename and Delete are submenus that list them.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import bmaya.core.asset.guidepresets
 import bmaya.maya.guidesmodel
 import bmaya.maya_ui.helpmenu
 from bmaya.maya_ui.assetwidgets import MixedFieldForm
-from bmaya.maya_ui.widgets import CollapsibleSection, confirm_report
+from bmaya.maya_ui.widgets import CollapsibleSection, confirm_report   # confirm_report: Make Skeleton
 
 SOURCE_LABELS = {bmaya.core.asset.guidepresets.SHIPPED: "shipped", bmaya.core.asset.guidepresets.USER: "user"}
 TREE_COLUMNS = ("Guide", "Kind", "Side", "Joints", "Warnings")
@@ -370,8 +370,8 @@ class GuidesPanel(QtWidgets.QScrollArea):
 
     def _on_field_nudged(self, name: str, amount: float) -> None:
         """A middle-button drag on a number field: the value, shifted by amount, goes through the same edit. A mixed field is not
-        nudged (there is no one value to shift), and a previewed edit is not either (a report per step would pop up)."""
-        if name in bmaya.core.asset.guidefields.PREVIEWED_FIELDS:
+        nudged (there is no one value to shift), and the shape pins are not yet."""
+        if name == "shapeCount":
             return
         current = self.properties_form.values().get(name)
         if current is None:
@@ -379,21 +379,16 @@ class GuidesPanel(QtWidgets.QScrollArea):
         self._on_field_edited(name, max(2, int(current + amount)))
 
     def _edit_field(self, name: str, value: object) -> None:
-        """One edit of a property: its commands, one per selected guide it applies to. A change of placement shows its report first
-        (the joints move by the fit's error) and goes ahead on Apply."""
+        """One edit of a property: its commands, one per selected guide it applies to. A change of placement applies at once (the joints move by
+        the fit's error, which the status line gives afterwards), as one undo step."""
         calls = self.model.plan_edit(name, value)
         if not calls:
             return
-        if name in bmaya.core.asset.guidefields.PREVIEWED_FIELDS:
-            previews = self.model.preview_placement(calls)
-            text = bmaya.core.asset.guidefields.describe_placement(previews)
-            if not confirm_report(self, "Change Placement", text, "Apply"):
-                return
-            calls = bmaya.core.asset.guidefields.applicable(calls, previews)
-            if not calls:
-                return
-        self.model.apply_calls(calls)
-        self._status(f"Changed {len(calls)} guide(s)")
+        results = self.model.apply_calls(calls)
+        if name in bmaya.core.asset.guidefields.PLACEMENT_FIELDS:
+            self._status(bmaya.core.asset.guidefields.placement_summary(results))
+        else:
+            self._status(f"Changed {len(calls)} guide(s)")
 
     def _on_size_edited(self, *_value: float) -> None:
         size = self.size_spin.value()

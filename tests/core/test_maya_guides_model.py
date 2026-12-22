@@ -130,14 +130,6 @@ class GuidesModelProperties(unittest.TestCase):
         model, _ = self.model([chain("a_00_M_GDE"), chain("b_00_M_GDE")], ["b_00_M_GDE_pin1"])
         self.assertEqual([guide["name"] for guide in model.selected_guides()], ["b_00_M_GDE"])
 
-    def test_a_preview_queries_each_guide_and_changes_nothing(self):
-        model, fake = self.model([chain("a_00_M_GDE"), chain("b_00_M_GDE")], ["a_00_M_GDE", "b_00_M_GDE"])
-        fake.refused["b_00_M_GDE"] = "Change the Left guide.\n"
-        previews = model.preview_placement(model.plan_edit("placement", "curve"))
-        self.assertEqual(fake.calls, [("setRigGuidePlacement", "a_00_M_GDE", {"query": True, "placement": "curve"})])
-        self.assertEqual([(p.guide, p.report is not None, p.error) for p in previews],
-                         [("a_00_M_GDE", True, None), ("b_00_M_GDE", False, "Change the Left guide.")])
-
     def test_apply_runs_the_calls_in_one_undo_chunk_and_selects_the_same_guides_again(self):
         model, fake = self.model([chain("a_00_M_GDE"), chain("b_00_M_GDE")], ["a_00_M_GDE", "b_00_M_GDE"])
         model.apply_calls(model.plan_edit("jointCount", 9))

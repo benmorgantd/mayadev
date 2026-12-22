@@ -2,8 +2,8 @@
 GP_WORK, GP_SHOTS and GP_PLUGIN. Writes ok / FAIL lines to the log and screenshots of the window to GP_SHOTS.
 
 Checks: the tab's menus and their actions are alive (a menu made with addMenu(text) or addAction(text) is found deleted in a
-GUI Maya), Presets folded, the properties follow a selection made in the viewport and by the tree rows, Mixed over chains that
-differ, a multi-selection switched to curve through the real setRigGuidePlacement after its report, one Maya undo putting them
+GUI Maya), no Presets section, the properties follow a selection made in the viewport and by the tree rows, Mixed over chains that
+differ, a multi-selection switched to curve through the real setRigGuidePlacement with no dialog and the error on the status line, one Maya undo putting them
 back, and the tools menu running a command."""
 import os
 import traceback
@@ -149,23 +149,17 @@ def steps_rest():
           "chains that differ say Mixed")
     shot(window, "2_mixed")
 
-    # Two pins chains to curve through the real command, after the report.
+    # Two pins chains to curve through the real command: no dialog, the status line gives the error.
     cmds.select(["tail_00_M_GDE", "hair_00_M_GDE"], replace=True)
     pump(500)
-    shown = []
-    original = bmaya.maya_ui.guidespanel.confirm_report
-    bmaya.maya_ui.guidespanel.confirm_report = lambda parent, title, text, accept: shown.append(text) or True
-    try:
-        combo = tab.properties_form.editors["placement"]
-        combo.setCurrentIndex(combo.findText("curve"))
-        combo.activated.emit(combo.currentIndex())
-        pump(500)
-    finally:
-        bmaya.maya_ui.guidespanel.confirm_report = original
-    check(len(shown) == 1 and "Change 2 chain(s)" in shown[0] and "joint errors" in shown[0],
-          "the report is shown before the change: %s" % (shown[0].splitlines()[:3] if shown else shown))
+    combo = tab.properties_form.editors["placement"]
+    combo.setCurrentIndex(combo.findText("curve"))
+    combo.activated.emit(combo.currentIndex())
+    pump(500)
+    status = window.status_label.text()
+    check("Changed 2 guide(s). Average joint error:" in status, "the status line gives the average error: %s" % status)
     now = placements()
-    check(now["tail_00_M_GDE"] == "curve" and now["hair_00_M_GDE"] == "curve", "both chains are curves after Apply: %s" % now)
+    check(now["tail_00_M_GDE"] == "curve" and now["hair_00_M_GDE"] == "curve", "both chains are curves: %s" % now)
     check(tab.properties_form.values()["placement"] == "curve" and tab.properties_form.editors["fit"].isVisibleTo(tab.properties_form),
           "the panel then shows the curve fit")
     shot(window, "3_curve")
@@ -173,20 +167,6 @@ def steps_rest():
     pump(300)
     now = placements()
     check(now["tail_00_M_GDE"] == "pins" and now["hair_00_M_GDE"] == "pins", "one Maya undo puts both chains back: %s" % now)
-
-    # Cancel changes nothing. (Undo brought the earlier selection back, so pick the two chains again.)
-    cmds.select(["tail_00_M_GDE", "hair_00_M_GDE"], replace=True)
-    pump(500)
-    bmaya.maya_ui.guidespanel.confirm_report = lambda *args: False
-    try:
-        combo = tab.properties_form.editors["placement"]
-        combo.setCurrentIndex(combo.findText("curve"))
-        combo.activated.emit(combo.currentIndex())
-        pump(300)
-    finally:
-        bmaya.maya_ui.guidespanel.confirm_report = original
-    check(placements()["tail_00_M_GDE"] == "pins" and tab.properties_form.values()["placement"] == "pins",
-          "Cancel changes nothing and the form shows the scene again")
 
     # Tree rows pick guides, and the tools menu runs a command.
     tab.tree.clearSelection()

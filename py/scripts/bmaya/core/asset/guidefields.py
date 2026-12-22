@@ -11,6 +11,7 @@ guide that follows its Left one, a chain of two joints), and the report of a ref
 from __future__ import annotations
 
 import dataclasses
+import json
 
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
 
@@ -34,8 +35,8 @@ FIELDS = (
 )
 CHAIN_FIELDS = ("jointCount", "placement")
 CURVE_FIELDS = ("fit", "shapeCount")
-# An edit of these moves joints, so the panel shows the report of each guide and asks before it applies.
-PREVIEWED_FIELDS = ("placement", "fit", "shapeCount")
+# An edit of these moves joints by the fit's error. It applies at once, and the panel says the average error afterwards.
+PLACEMENT_FIELDS = ("placement", "fit", "shapeCount")
 PLACEMENT_COMMAND = "setRigGuidePlacement"
 AVERAGE_ERROR_FLAG = 0.001   # the tolerance the report flags above, as a fraction of the chain's length (RigModules' default)
 
@@ -56,15 +57,6 @@ class Call:
     command: str
     guide: str
     flags: dict
-
-
-@dataclasses.dataclass(frozen=True)
-class Preview:
-    """What setRigGuidePlacement would do to one guide: its report, or why it refused."""
-
-    guide: str
-    report: dict | None = None
-    error: str | None = None
 
 
 def _chains(guides: list[dict]) -> list[dict]:
@@ -139,46 +131,24 @@ def exceeds_tolerance(report: dict) -> bool:
     return bool(length) and report.get("averageError", 0.0) / length > report.get("tolerance", AVERAGE_ERROR_FLAG)
 
 
-def describe_placement(previews: list[Preview]) -> str:
-    """The preview of a placement change as text: for each guide what it becomes, how far each joint moves, the average
-    error flagged when it is over the tolerance, the guides that move with it, and the guides the command refused."""
-    changing = [preview for preview in previews if preview.report and preview.report.get("changed", True)]
-    flagged = [preview for preview in changing if exceeds_tolerance(preview.report)]
-    refused = [preview for preview in previews if preview.error]
-    lines = []
-    if changing:
-        head = f"Change {len(changing)} chain(s)"
-        lines.append(head + (f", {len(flagged)} with an average error over the tolerance." if flagged else "."))
-    for preview in changing:
-        report = preview.report
-        flag = "!! " if exceeds_tolerance(report) else ""
-        what = report["placement"] if report["placement"] == "pins" else f"curve ({report.get('fit')}, {report.get('shapeCount')} shape pins)"
-        lines += ["", f"{flag}{preview.guide}: {what}, {report.get('jointCount')} joints"]
-        errors = report.get("errors") or []
+def placement_summary(results: list[object]) -> str:
+    """One line for the status bar after a placement change: how many guides changed and each one's average joint error, with
+    !! on one over the tolerance. results are what setRigGuidePlacement returned (a JSON text each); anything else is skipped."""
+    reports = []
+    for result in results:
+        try:
+            report = json.loads(result)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(report, dict) and "averageError" in report:
+            reports.append(report)
+    changed = [report for report in reports if report.get("changed", True)]
+    if not changed:
+        return "Nothing changed."
+    parts = []
+    for report in changed:
         length = report.get("chainLength") or 0.0
-        average = report.get("averageError", 0.0)
-        percent = f" ({100.0 * average / length:.3f}% of the chain's {length:.3g})" if length else ""
-        lines.append(f"  average error {average:.4g}{percent}, largest {report.get('maxError', 0.0):.4g}")
-        if flag:
-            lines.append(f"  The average error is over the tolerance of {report.get('tolerance', AVERAGE_ERROR_FLAG)} of the chain's "
-                         "length: the joints move more than a pin placement would. Applying is still allowed.")
-        if errors:
-            cells = [f"{index}: {error:.4g}" for index, error in enumerate(errors)]
-            lines.append("  joint errors")
-            lines += ["    " + "   ".join(cells[start:start + 6]) for start in range(0, len(cells), 6)]
-        if report.get("movedChildren"):
-            lines.append("  moves with it: " + ", ".join(report["movedChildren"]))
-        if report.get("follower"):
-            lines.append("  also changes: " + report["follower"])
-    unchanged = [preview.guide for preview in previews if preview.report and not preview.report.get("changed", True)]
-    if unchanged:
-        lines += ["", "Already as asked: " + ", ".join(unchanged)]
-    for preview in refused:
-        lines += ["", f"Skipped {preview.guide}: {preview.error}"]
-    return "\n".join(lines) or "Nothing would change."
-
-
-def applicable(calls: list[Call], previews: list[Preview]) -> list[Call]:
-    """The calls whose guide the command did not refuse and whose report changes something."""
-    skipped = {preview.guide for preview in previews if preview.error or (preview.report and not preview.report.get("changed", True))}
-    return [call for call in calls if call.guide not in skipped]
+        average = report["averageError"]
+        percent = f" ({100.0 * average / length:.2g}%)" if length else ""
+        parts.append(f"{'!! ' if exceeds_tolerance(report) else ''}{report.get('guide', '?')} {average:.3g}{percent}")
+    return f"Changed {len(changed)} guide(s). Average joint error: " + ", ".join(parts)

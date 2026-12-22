@@ -297,13 +297,10 @@ class FakeGuides:
         import bmaya.core.asset.guidefields
         return bmaya.core.asset.guidefields.plan_edit(self.selected_guides(), field, value)
 
-    def preview_placement(self, calls):
-        import bmaya.core.asset.guidefields
-        self._record("preview_placement", tuple((call.guide, tuple(call.flags.items())) for call in calls))
-        return [bmaya.core.asset.guidefields.Preview(call.guide, self.placement_reports[call.guide]) for call in calls]
-
     def apply_calls(self, calls):
-        return self._record("apply", tuple((call.command, call.guide, tuple(call.flags.items())) for call in calls))
+        import json
+        self._record("apply", tuple((call.command, call.guide, tuple(call.flags.items())) for call in calls))
+        return [json.dumps(self.placement_reports[call.guide]) if call.command == "setRigGuidePlacement" else call.guide for call in calls]
 
     def set_active(self, active):
         self.active = active
@@ -1332,31 +1329,20 @@ class EditorView(unittest.TestCase):
         self.assertEqual(session.guides.calls, [("apply", (("setRigGuideJointCount", "hand_00_L_GDE", (("jointCount", 6),)),
                                                            ("setRigGuideJointCount", "spine_00_M_GDE", (("jointCount", 6),))))])
 
-    def test_switching_chains_to_curve_shows_the_report_and_applies_only_on_apply(self):
-        import bmaya.maya_ui.guidespanel
+    def test_switching_chains_to_curve_applies_at_once_and_the_status_line_gives_the_error(self):
         session = FakeSession(self.root)
         session.guides.selected = ["hand_00_L_GDE", "spine_00_M_GDE"]
         window = self.window(session)
-        tab = window.guides_tab
-        combo = tab.properties_form.editors["placement"]
+        combo = window.guides_tab.properties_form.editors["placement"]
         combo.setCurrentIndex(combo.findText("curve"))
-        with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=False) as question:
-            combo.activated.emit(combo.currentIndex())
-        shown = question.call_args.args[2]
-        self.assertIn("Change 2 chain(s), 2 with an average error over the tolerance", shown)
-        self.assertIn("!! hand_00_L_GDE: curve (cv, 3 shape pins), 4 joints", shown)
-        self.assertEqual([call[0] for call in session.guides.calls], ["preview_placement"], "Cancel changes nothing")
-        self.assertEqual(tab.properties_form.values()["placement"], "pins", "the form shows what the scene holds again")
+        combo.activated.emit(combo.currentIndex())
+        self.assertEqual(session.guides.calls, [("apply", (("setRigGuidePlacement", "hand_00_L_GDE", (("placement", "curve"),)),
+                                                           ("setRigGuidePlacement", "spine_00_M_GDE", (("placement", "curve"),))))])
+        text = window.status_label.text()
+        self.assertIn("Changed 2 guide(s). Average joint error: !! hand_00_L_GDE 0.0075 (0.025%)", text)
+        self.assertIn("spine_00_M_GDE", text)
 
-        session.guides.calls.clear()
-        combo.setCurrentIndex(combo.findText("curve"))
-        with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=True):
-            combo.activated.emit(combo.currentIndex())
-        self.assertEqual(session.guides.calls[1], ("apply", (("setRigGuidePlacement", "hand_00_L_GDE", (("placement", "curve"),)),
-                                                             ("setRigGuidePlacement", "spine_00_M_GDE", (("placement", "curve"),)))))
-
-    def test_a_curve_chain_shows_its_fit_and_shape_pins_and_an_edit_of_them_is_previewed(self):
-        import bmaya.maya_ui.guidespanel
+    def test_a_curve_chain_shows_its_fit_and_shape_pins_and_an_edit_of_them_applies_at_once(self):
         session = FakeSession(self.root)
         guide = session.guides.guides[2]
         guide.update({"placement": "curve", "fit": "through", "shapeCount": 4})
@@ -1367,10 +1353,8 @@ class EditorView(unittest.TestCase):
         edit = form.editors["shapeCount"]
         edit.setText("5")
         edit.setModified(True)
-        with mock.patch.object(bmaya.maya_ui.guidespanel, "confirm_report", return_value=True) as question:
-            edit.editingFinished.emit()
-        self.assertTrue(question.called)
-        self.assertEqual(session.guides.calls[-1], ("apply", (("setRigGuidePlacement", "spine_00_M_GDE", (("shapeCount", 5),)),)))
+        edit.editingFinished.emit()
+        self.assertEqual(session.guides.calls, [("apply", (("setRigGuidePlacement", "spine_00_M_GDE", (("shapeCount", 5),)),))])
 
     def test_a_rename_in_the_properties_calls_the_rename_command(self):
         session = FakeSession(self.root)
@@ -1408,7 +1392,7 @@ class EditorView(unittest.TestCase):
         session.guides.selected = ["arm_00_L_GDE", "hand_00_L_GDE", "spine_00_M_GDE"]
         tab = self.window(session).guides_tab
         tab.properties_form.field_nudged.emit("jointCount", 1.0)    # the chains disagree: Mixed
-        tab.properties_form.field_nudged.emit("shapeCount", 1.0)
+        tab.properties_form.field_nudged.emit("shapeCount", 1.0)    # (changes with the next commit)
         self.assertEqual(session.guides.calls, [])
 
     def test_a_folded_section_is_as_tall_as_its_title_bar_and_the_tree_folds(self):

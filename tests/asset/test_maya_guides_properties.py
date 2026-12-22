@@ -86,7 +86,7 @@ class GuideProperties(unittest.TestCase):
         self.assertTrue(views["placement"].state.mixed)
         self.assertEqual((views["fit"].state.value, views["shapeCount"].state.value), ("cv", 3))
 
-    def test_several_chains_switch_to_curve_after_a_preview_and_undo_is_one_step(self):
+    def test_several_chains_switch_to_curve_at_once_and_undo_is_one_step(self):
         import json
         import bmaya.core.asset.guidefields as fields
         self.chain("tail")
@@ -94,11 +94,9 @@ class GuideProperties(unittest.TestCase):
         self.select("tail_00_M_GDE", "hair_00_M_GDE")
         calls = self.model.plan_edit("placement", "curve")
         self.assertEqual(len(calls), 2)
-        previews = self.model.preview_placement(calls)
-        self.assertEqual([self.guide(p.guide)["placement"] for p in previews], ["pins", "pins"], "a preview changes nothing")
-        self.assertTrue(all(len(p.report["errors"]) == 8 for p in previews))
-        self.assertIn("joint errors", fields.describe_placement(previews))
-        self.model.apply_calls(fields.applicable(calls, previews))
+        results = self.model.apply_calls(calls)
+        self.assertTrue(all(len(json.loads(result)["errors"]) == 8 for result in results), "the command returns each guide's report")
+        self.assertIn("Average joint error", fields.placement_summary(results))
         self.assertEqual([self.guide(n)["placement"] for n in ("tail_00_M_GDE", "hair_00_M_GDE")], ["curve", "curve"])
         self.assertEqual(self.guide("tail_00_M_GDE")["fit"], "cv")
         self.assertEqual(self.model.selected, ["hair_00_M_GDE", "tail_00_M_GDE"])
@@ -126,16 +124,13 @@ class GuideProperties(unittest.TestCase):
         self.model.apply_calls(self.model.plan_edit("name", "mane_00_M_GDE"))
         self.assertEqual(self.model.selected, ["mane_00_M_GDE"])
 
-    def test_a_follower_is_no_row_and_the_command_refuses_it_so_the_preview_skips_it(self):
+    def test_a_follower_is_no_row_and_the_command_refuses_it(self):
         import bmaya.core.asset.guidefields as fields
         self.cmds.createRigGuide(kind="chain", name="wing", side="Left", jointCount=6, mirror=True)
         self.select("wing_00_R_GDE")
         self.assertEqual(self.model.selected, [], "getRigGuides lists the Left guide only, so a follower picks no guide")
-        calls = [fields.Call("setRigGuidePlacement", "wing_00_R_GDE", {"placement": "curve"})]
-        previews = self.model.preview_placement(calls)
-        self.assertIsNotNone(previews[0].error)
-        self.assertIn("Skipped wing_00_R_GDE", fields.describe_placement(previews))
-        self.assertEqual(fields.applicable(calls, previews), [])
+        with self.assertRaises(RuntimeError):
+            self.model.apply_calls([fields.Call("setRigGuidePlacement", "wing_00_R_GDE", {"placement": "curve"})])
         self.select("wing_00_L_GDE")
         self.model.apply_calls(self.model.plan_edit("placement", "curve"))
         self.assertEqual(self.guide("wing_00_L_GDE")["placement"], "curve", "the Left guide changes and its follower with it")
