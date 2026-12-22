@@ -29,6 +29,8 @@ class HelpMenu(unittest.TestCase):
     def setUp(self):
         import bmaya.maya_ui.helpmenu as helpmenu
         self.helpmenu = helpmenu
+        import bmaya.maya_ui.menuactions
+        self.menuactions = bmaya.maya_ui.menuactions
         self.opened = []
         self.addCleanup(setattr, helpmenu, "opener", helpmenu.opener)
         helpmenu.opener = self.opened.append
@@ -52,15 +54,15 @@ class HelpMenu(unittest.TestCase):
         self.assertEqual(self.helpmenu.mayadev_doc("no-such-page.md"), "")
 
     def test_add_menu_and_action_are_owned_by_their_parent(self):
-        menu = self.helpmenu.add_menu(self.bar, "Tools")
+        menu = self.menuactions.add_menu(self.bar, "Tools")
         calls = []
-        action = self.helpmenu.add_action(menu, "Do", lambda: calls.append(1), tip="tip")
+        action = self.menuactions.add_action(menu, "Do", lambda: calls.append(1), tip="tip")
         action.trigger()
         self.assertEqual((calls, action.parent(), menu.parent(), action.toolTip()), ([1], menu, self.bar, "tip"))
 
     def test_add_submenu_is_owned_by_its_menu_and_listed_in_it(self):
-        menu = self.helpmenu.add_menu(self.bar, "Tools")
-        submenu = self.helpmenu.add_submenu(menu, "Load")
+        menu = self.menuactions.add_menu(self.bar, "Tools")
+        submenu = self.menuactions.add_submenu(menu, "Load")
         self.assertEqual((submenu.parent(), submenu.title(), submenu.menuAction() in menu.actions()), (menu, "Load", True))
 
 

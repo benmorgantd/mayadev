@@ -17,7 +17,7 @@ import bmaya.core.driver_catalog
 import bmaya.core.log
 import bmaya.core.nodenames
 import bmaya.maya.rigpanel
-from bmaya.maya_ui import theme
+from bmaya.maya_ui import menuactions, theme
 from bmaya.maya_ui.widgets import CollapsibleSection, show_message
 
 ID_ROLE = QtCore.Qt.ItemDataRole.UserRole
@@ -150,10 +150,8 @@ class DriverPicker(QtWidgets.QDialog):
         self.type_menu = QtWidgets.QMenu(self.type_button)
         self.type_actions: dict[str, QtGui.QAction] = {}
         for module_type in sorted({entry.module_type for entry in self.entries if entry.module_type}):
-            action = QtGui.QAction(module_type, self.type_menu)   # built explicitly: addAction(text) dies in a GUI Maya
-            action.setCheckable(True)
+            action = menuactions.add_action(self.type_menu, module_type, checkable=True)
             action.toggled.connect(self._on_type_toggled)
-            self.type_menu.addAction(action)
             self.type_actions[module_type] = action
         self.type_button.setMenu(self.type_menu)
         self.type_button.setText("Type")

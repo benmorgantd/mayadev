@@ -29,14 +29,6 @@ LIST_POPUP_MIN_WIDTH = 260   # a ListPopup's list, in pixels
 LIST_POPUP_MIN_HEIGHT = 120
 
 
-def menu_action(menu: QtWidgets.QMenu, text: str) -> QtGui.QAction:
-    """A new action of the menu. It is made here and parented to the menu, because the action addAction(text) makes was
-    found deleted in a GUI Maya while the window still held it."""
-    action = QtGui.QAction(text, menu)
-    menu.addAction(action)
-    return action
-
-
 def show_message(label: QtWidgets.QLabel, text: str, error: bool) -> None:
     """Sets a label's text, as the error pill when it reports a problem. An empty label never shows a pill."""
     label.setText(text)

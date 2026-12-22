@@ -15,7 +15,7 @@ import bmaya.core.log
 import bmaya.core.nodenames
 import bmaya.core.posesolvers
 import bmaya.core.prompts
-from bmaya.maya_ui import filtercombo, helpmenu, host, theme, widgets
+from bmaya.maya_ui import filtercombo, helpmenu, host, menuactions, theme, widgets
 
 OBJECT_NAME = "bmayaPoseSolvers"
 POLL_MS = 400   # the weight bars move at about 2.5 fps: enough to read a weight, and one getRigPoseSolver per solver each tick
@@ -525,8 +525,8 @@ class PoseSolversWindow(QtWidgets.QWidget):
         """Tools holds what is needed now and then (files, prints, creating from a file), Help opens the docs."""
         self.menu_bar = QtWidgets.QMenuBar(self)
         layout.setMenuBar(self.menu_bar)
-        self.tools_menu = helpmenu.add_menu(self.menu_bar, "Tools")
-        add = lambda text, callback, tip: helpmenu.add_action(self.tools_menu, text, callback, tip)
+        self.tools_menu = menuactions.add_menu(self.menu_bar, "Tools")
+        add = lambda text, callback, tip: menuactions.add_action(self.tools_menu, text, callback, tip)
         self.select_controls_action = add("Select Target Controls", self._on_select_controls,
                                           "Select the controls of the selected solver's targets, to pose them before Capture.")
         self.tools_menu.addSeparator()
@@ -819,10 +819,10 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if item is not None:
             self.solver_tree.setCurrentItem(item)
         menu = QtWidgets.QMenu(self)
-        helpmenu.add_action(menu, "New Solver...", self._on_new, "Make a pose solver on this rig.").setEnabled(self.new_button.isEnabled())
+        menuactions.add_action(menu, "New Solver...", self._on_new, "Make a pose solver on this rig.").setEnabled(self.new_button.isEnabled())
         has_solver = item is not None and self.session.solver is not None
-        helpmenu.add_action(menu, "Edit Drivers and Targets...", self._on_edit_solver, "Add or remove this solver's drivers and targets.").setEnabled(has_solver)
-        helpmenu.add_action(menu, "Delete Solver...", self._on_delete_solver, "Delete this solver and put its targets back.").setEnabled(has_solver)
+        menuactions.add_action(menu, "Edit Drivers and Targets...", self._on_edit_solver, "Add or remove this solver's drivers and targets.").setEnabled(has_solver)
+        menuactions.add_action(menu, "Delete Solver...", self._on_delete_solver, "Delete this solver and put its targets back.").setEnabled(has_solver)
         menu.exec(self.solver_tree.viewport().mapToGlobal(position))
 
     def _on_pose_menu(self, position: QtCore.QPoint) -> None:
@@ -834,7 +834,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         for button, callback in ((self.add_button, self._on_add), (self.combo_button, self._on_combo), (self.rename_button, self._on_rename),
                                  (self.remove_button, self._on_remove), (self.mirror_button, self._on_mirror), (self.go_button, self._on_go),
                                  (self.capture_button, self._on_capture)):
-            helpmenu.add_action(menu, button.text(), callback, button.toolTip()).setEnabled(button.isEnabled())
+            menuactions.add_action(menu, button.text(), callback, button.toolTip()).setEnabled(button.isEnabled())
         menu.exec(self.pose_tree.viewport().mapToGlobal(position))
 
     def _on_zero(self) -> None:

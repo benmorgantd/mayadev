@@ -24,9 +24,9 @@ import bmaya.maya_ui.posesolvers
 import bmaya.maya_ui.publishedload
 import bmaya.maya_ui.rigtemplateeditor
 from bmaya.core.fieldset import FieldState
-from bmaya.maya_ui import host, theme
+from bmaya.maya_ui import host, menuactions, theme
 from bmaya.maya_ui.assetwidgets import ICON_SIZE, AssetPicker, MixedFieldForm, OwnerCombo
-from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox, IssueIndicators, ListModel, NoticeBar, menu_action, scroll_page
+from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox, IssueIndicators, ListModel, NoticeBar, scroll_page
 
 OBJECT_NAME = "bmayaAssetEditor"
 SETTINGS_ORGANIZATION = "bmaya"
@@ -128,7 +128,7 @@ class AssetEditor(QtWidgets.QWidget):
                                    ("asset", "Asset...", self.session.create_asset),
                                    ("rig", "Rig...", self.session.create_rig),
                                    ("look", "Look...", self.session.create_look)):
-            action = menu_action(self.new_menu, text)
+            action = menuactions.add_action(self.new_menu, text)
             action.triggered.connect(
                 lambda checked=False, command=command, key=key: self.run(command, f"asset_editor.new.{key}"))
             self.new_actions[key] = action
@@ -517,7 +517,7 @@ class AssetEditor(QtWidgets.QWidget):
             if group and menu.actions():
                 menu.addSeparator()
             for text, tip, blocked, command, action_name in group:
-                action = menu_action(menu, text)
+                action = menuactions.add_action(menu, text)
                 action.setEnabled(not blocked)
                 action.setToolTip(blocked or tip)
                 action.triggered.connect(lambda checked=False, command=command, action_name=action_name: self.run(command, action_name))
