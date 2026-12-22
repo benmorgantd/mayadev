@@ -214,6 +214,7 @@ class LibraryBrowser(QtWidgets.QWidget):
 
         self.session.changed.connect(self.reload)
         self.reload()
+        host.delete_at_maya_exit(self, self.session.close)   # before Maya tears its Qt windows down (docked: see host)
 
     # ---- building -----------------------------------------------------------------------------------------
 

@@ -40,6 +40,21 @@ def defer(function: Callable[[], None]) -> None:
     maya.utils.executeDeferred(function)
 
 
+def call_later(owner: QtCore.QObject, function: Callable[[], None]) -> None:
+    """Calls function once the event loop is free, unless owner was deleted first. A bare QTimer.singleShot(0, lambda)
+    still runs after its window is gone, and its lambda then touches a deleted widget ("Internal C++ object already
+    deleted"). The timer is owner's child, so it goes with it."""
+    timer = QtCore.QTimer(owner)
+    timer.setSingleShot(True)
+
+    def run() -> None:
+        timer.deleteLater()
+        function()
+
+    timer.timeout.connect(run)
+    timer.start(0)
+
+
 def find(object_name: str) -> QtWidgets.QWidget | None:
     """The open top-level widget with this object name."""
     application = QtWidgets.QApplication.instance()

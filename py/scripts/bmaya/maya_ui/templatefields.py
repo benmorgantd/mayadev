@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core.rigtemplate import schema
-from bmaya.maya_ui import filtercombo, theme
+from bmaya.maya_ui import filtercombo, host, theme
 
 ICON_BUTTON = 22
 SEPARATOR_GAP = 7   # the room above and below the line between two rows of a list (a driver), in pixels
@@ -519,7 +519,7 @@ class VectorField(QtWidgets.QWidget):
 def _select_number_later(spin: QtWidgets.QAbstractSpinBox) -> None:
     """Selects the number (not its prefix) once the click that focused the box has been handled: the click would otherwise put the cursor
     in the middle of the old text, and typing `.5` would land inside `0.000`."""
-    QtCore.QTimer.singleShot(0, lambda: spin.selectAll() if spin.hasFocus() else None)
+    host.call_later(spin, lambda: spin.selectAll() if spin.hasFocus() else None)
 
 
 class TypingSpinBox(QtWidgets.QSpinBox):
