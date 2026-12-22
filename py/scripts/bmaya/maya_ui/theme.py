@@ -326,6 +326,15 @@ QComboBox:disabled
     border-color: $border;
 }
 
+/* the line edit inside a spin box: the spin box draws the frame */
+QAbstractSpinBox QLineEdit, QAbstractSpinBox QLineEdit:disabled
+{
+    background: transparent;
+    border: none;
+    padding: 0px;
+    min-height: 0px;
+}
+
 QLineEdit[error="true"]
 {
     border-color: $error;
@@ -402,6 +411,13 @@ QDoubleSpinBox::down-button:hover
     background: $button_hover;
 }
 
+QSpinBox::up-button:off, QDoubleSpinBox::up-button:off, QSpinBox::down-button:off, QDoubleSpinBox::down-button:off,
+QSpinBox::up-button:disabled, QDoubleSpinBox::up-button:disabled, QSpinBox::down-button:disabled,
+QDoubleSpinBox::down-button:disabled
+{
+    background: transparent;
+}
+
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow
 {
     image: url($icon_chevron_up);
@@ -414,6 +430,16 @@ QSpinBox::down-arrow, QDoubleSpinBox::down-arrow
     image: url($icon_chevron_down);
     width: 8px;
     height: 8px;
+}
+
+QSpinBox::up-arrow:off, QDoubleSpinBox::up-arrow:off, QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled
+{
+    image: url($icon_chevron_up_off);
+}
+
+QSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:off, QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled
+{
+    image: url($icon_chevron_down_off);
 }
 
 /* ---- check boxes and radio buttons ---- */
@@ -777,6 +803,9 @@ _ICONS = {
     "chevron_down": ("text", _polyline((3.5, 6), (8, 10.5), (12.5, 6))),
     "chevron_right": ("text", _polyline((6, 3.5), (10.5, 8), (6, 12.5))),
     "chevron_up": ("text", _polyline((3.5, 10), (8, 5.5), (12.5, 10))),
+    # the arrows of a spin box that can't step that way
+    "chevron_up_off": ("text_disabled", _polyline((3.5, 10), (8, 5.5), (12.5, 10))),
+    "chevron_down_off": ("text_disabled", _polyline((3.5, 6), (8, 10.5), (12.5, 6))),
     "check": ("accent_text", _polyline((3.5, 8.5), (6.5, 11.5), (12.5, 4.5))),
     "dot": ("accent_text", _dot),
     "plus": ("text", _strokes(((8, 3), (8, 13)), ((3, 8), (13, 8)))),
