@@ -77,6 +77,27 @@ class GuideProperties(unittest.TestCase):
         self.assertFalse(hidden(child))
         self.assertEqual(self.cmds.undoInfo(query=True, undoName=True), before)   # hiding is not an undo step
 
+    def test_the_selection_is_what_it_was_after_a_count_a_drag_a_placement_change_and_their_undo(self):
+        for picked in (["tail_00_M_GDE"], ["tail_00_M_GDE_pin2"], ["tail_00_M_GDE_socket1"],
+                       ["tail_00_M_GDE_pin1", "hair_00_M_GDE_pin1"], ["tail_00_M_GDE", "hair_00_M_GDE"]):
+            self.cmds.file(new=True, force=True)
+            self.chain("tail", 6)
+            self.chain("hair", 5)
+            self.model.refresh()
+            actions = {
+                "typed count": lambda: self.model.apply_calls(self.model.plan_edit("jointCount", 8)),
+                "drag": lambda: (self.model.begin_scrub(), [self.model.apply_calls(self.model.plan_edit("jointCount", v)) for v in (7, 8)],
+                              self.model.end_scrub()),
+                "placement": lambda: self.model.apply_calls(self.model.plan_edit("placement", "curve")),
+            }
+            for label, action in actions.items():
+                self.select(*picked)
+                action()
+                self.assertEqual(sorted(self.cmds.ls(selection=True)), sorted(picked), f"{label} with {picked} selected")
+                self.cmds.undo()
+                self.assertEqual(sorted(self.cmds.ls(selection=True)), sorted(picked), f"undo of {label} with {picked} selected")
+                self.model.refresh()
+
     def test_the_panel_state_reads_the_placement_the_scene_holds(self):
         import bmaya.core.asset.guidefields as fields
         self.chain("tail")

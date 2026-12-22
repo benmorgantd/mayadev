@@ -214,20 +214,36 @@ class GuidesModel:
         return bmaya.core.asset.guidefields.plan_edit(self.selected_guides(), field, value)
 
     def apply_calls(self, calls: list[bmaya.core.asset.guidefields.Call]) -> list[object]:
-        """Runs the calls (cmds.<command>(guide, **flags)) as one undo step, selects the guides again under their names (a rename
-        changes one) and returns each command's result. Every rule is RigModules': a refusal raises and the step so far stays."""
+        """Runs the calls (cmds.<command>(guide, **flags)) as one undo step, selects again what was selected (under the new name
+        after a rename) and returns each command's result. Every rule is RigModules': a refusal raises and the step so far stays."""
         results: list[object] = []
+        picked = cmds.ls(selection=True) or []
         cmds.undoInfo(openChunk=True, chunkName="Edit guide properties")
         try:
             for call in calls:
                 results.append(getattr(cmds, call.command)(call.guide, **call.flags))
             # The selection is inside the chunk: outside it, the first undo would only undo the selecting.
             renamed = {call.guide: result for call, result in zip(calls, results) if call.command == "renameRigGuide"}
-            cmds.select([renamed.get(name, name) for name in self.selected], replace=True)
+            cmds.select(self._reselection(picked, renamed), replace=True)
         finally:
             cmds.undoInfo(closeChunk=True)
         self.refresh()
         return results
+
+    def _reselection(self, picked: list[str], renamed: dict[str, str]) -> list[str]:
+        """What to select after an edit: the nodes that were selected (a pin, a socket, a handle), under their new names after a
+        rename. A node the edit removed (a pin of a shorter chain) is replaced by its guide's handle, and a guide handle stays one."""
+        names = sorted((guide["name"] for guide in self.guides), key=len, reverse=True)
+        chosen: list[str] = []
+        for node in picked:
+            guide = next((name for name in names if node == name or node.startswith(name + "_")), None)
+            new_guide = renamed.get(guide, guide)
+            target = new_guide + node[len(guide):] if guide is not None and new_guide != guide else node
+            if not cmds.objExists(target) and new_guide is not None:
+                target = new_guide
+            if target not in chosen:
+                chosen.append(target)
+        return chosen or [renamed.get(name, name) for name in self.selected]
 
     def set_display_size(self, size: float) -> None:
         """Sizes every guide's pin spheres, axes and joint frames (cmds.setRigGuideDisplaySize), for a rig built at a large scale."""

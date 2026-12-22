@@ -44,6 +44,7 @@ class FakeCmds:
         self.selection = []
         self.refused = {}
         self.tree = {}
+        self.gone = set()   # nodes a command removed
         self.hidden = {}
 
     def getRigGuides(self):
@@ -51,6 +52,9 @@ class FakeCmds:
 
     def ls(self, selection=False, long=False):
         return list(self.selection)
+
+    def objExists(self, name):
+        return name not in self.gone
 
     def select(self, names=None, replace=False, clear=False):
         self.selection = [] if clear else list(names)
@@ -143,6 +147,22 @@ class GuidesModelProperties(unittest.TestCase):
         model.apply_calls(model.plan_edit("name", "z_00_M_GDE"))
         self.assertEqual(fake.calls[1], ("renameRigGuide", "a_00_M_GDE", {"name": "z_00_M_GDE"}))
         self.assertEqual(fake.calls[2], ("select", ("z_00_M_GDE",)))
+
+    def test_an_edit_selects_again_what_was_selected_and_not_the_guides_handles(self):
+        model, fake = self.model([chain("a_00_M_GDE"), chain("b_00_M_GDE")], ["a_00_M_GDE_pin2", "b_00_M_GDE_socket1"])
+        model.apply_calls(model.plan_edit("jointCount", 9))
+        self.assertEqual(fake.selection, ["a_00_M_GDE_pin2", "b_00_M_GDE_socket1"])
+
+    def test_a_selected_node_the_edit_removed_falls_back_to_its_guide(self):
+        model, fake = self.model([chain("a_00_M_GDE"), chain("b_00_M_GDE")], ["a_00_M_GDE_pin4", "b_00_M_GDE_pin1"])
+        fake.gone = {"a_00_M_GDE_pin4"}
+        model.apply_calls(model.plan_edit("jointCount", 3))
+        self.assertEqual(fake.selection, ["a_00_M_GDE", "b_00_M_GDE_pin1"])
+
+    def test_a_rename_keeps_a_selected_pin_under_the_new_name(self):
+        model, fake = self.model([chain("a_00_M_GDE")], ["a_00_M_GDE_pin2"])
+        model.apply_calls(model.plan_edit("name", "z_00_M_GDE"))
+        self.assertEqual(fake.selection, ["z_00_M_GDE_pin2"])
 
     def test_a_refusal_closes_the_undo_chunk_and_raises(self):
         model, fake = self.model([chain("a_00_M_GDE")], ["a_00_M_GDE"])
