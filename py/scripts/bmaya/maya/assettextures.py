@@ -26,6 +26,7 @@ import bmaya.core.asset.sourcecontrol
 import bmaya.core.asset.textures
 import bmaya.core.asset.versions
 import bmaya.core.log
+import bmaya.core.nodenames
 
 from bmaya.core.asset.textures import Image, Material, MeshEntry, Slot, TextureMap, TexturesError
 
@@ -80,14 +81,14 @@ def read_scene(meshes: dict[str, str], textures_folder: str, copy_in: bool = Fal
         material = _read_shader(shader, mesh, textures_folder, outside)
         if not material.slots:
             continue
-        name = _short_name(shader)
+        name = bmaya.core.nodenames.leaf_name(shader)
         if name in by_shader and by_shader[name] != shader:
             raise TexturesError(f"Two different shaders are both called {name!r}: {by_shader[name]} and {shader}. "
                                 f"Rename one, because a material is found by name.")
         by_shader[name] = shader
         if texture_map.materials.setdefault(name, material) != material:
             raise TexturesError(f"The meshes that wear {shader} don't agree on its textures.")
-        texture_map.meshes[mesh_id] = MeshEntry(_short_name(mesh), name)
+        texture_map.meshes[mesh_id] = MeshEntry(bmaya.core.nodenames.leaf_name(mesh), name)
     if not texture_map.meshes:
         raise TexturesError("No marked mesh has a standardSurface material with a texture file on it, so there is "
                             "nothing to record.")
@@ -177,8 +178,8 @@ class _SceneReader:
         material's, or the slot's word when the node was named by hand."""
         key = next((key for key, node in self.nodes.items() if node == file_node), None)
         if key is None:
-            prefix = _short_name(self.shader) + "_"
-            key = _short_name(file_node)
+            prefix = bmaya.core.nodenames.leaf_name(self.shader) + "_"
+            key = bmaya.core.nodenames.leaf_name(file_node)
             if not (key.startswith(prefix) and len(key) > len(prefix)):
                 key = {value: word for word, value in bmaya.core.asset.textures.FILE_SLOTS.items()}[slot]
             else:
@@ -294,7 +295,7 @@ def apply(texture_map: TextureMap, meshes: dict[str, str], textures_folder: str,
     entry keeps what it has, and is listed in the report. Nothing here fails for a missing image: the file node is
     still made, so the path is there to fix, and the report lists it."""
     report = ApplyReport()
-    report.unlisted = sorted(_short_name(mesh) for mesh_id, mesh in meshes.items() if mesh_id not in texture_map.meshes)
+    report.unlisted = sorted(bmaya.core.nodenames.leaf_name(mesh) for mesh_id, mesh in meshes.items() if mesh_id not in texture_map.meshes)
     report.orphans = sorted(entry.name for mesh_id, entry in texture_map.meshes.items() if mesh_id not in meshes)
     report.missing_files = bmaya.core.asset.textures.missing_files(texture_map, textures_folder)
     remove_materials(namespace)
@@ -429,7 +430,3 @@ def _build_file(name: str, path: str, color_space: str, normal: bool = False) ->
     cmds.setAttr(file_node + ".colorSpace", color_space, type="string")
     cmds.setAttr(file_node + ".alphaIsLuminance", normal)
     return file_node
-
-
-def _short_name(node: str) -> str:
-    return node.split("|")[-1].split(":")[-1]

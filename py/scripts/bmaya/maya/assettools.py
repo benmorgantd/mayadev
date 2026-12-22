@@ -47,6 +47,7 @@ import bmaya.core.asset.publishing
 import bmaya.core.asset.sources
 import bmaya.core.asset.textures
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.prompts
 from bmaya.core.prompts import ImagePath
 import bmaya.maya.activerig
@@ -783,7 +784,7 @@ def import_textures_interactive(prompter: bmaya.core.prompts.Prompter | None = N
 
 
 def _short_node_name(node: str) -> str:
-    return node.split("|")[-1].split(":")[-1]
+    return bmaya.core.nodenames.leaf_name(node)
 
 
 def load_textures(node: str, look: str | None = None) -> bmaya.maya.assettextures.ApplyReport:
@@ -1444,7 +1445,7 @@ def mark_joints_from_names(joints: list[str], export: bool = True, skin: bool = 
     parsed: dict[str, tuple[str, str]] = {}
     unfit = []
     for joint in joints:
-        match = _MARKUP_NAME.match(joint.rsplit("|", 1)[-1].rsplit(":", 1)[-1])
+        match = _MARKUP_NAME.match(bmaya.core.nodenames.leaf_name(joint))
         if match:
             parsed[joint] = (f"{match['name']}_{match['number']}", _NAME_SIDES[match["side"]])
         else:
@@ -1503,7 +1504,7 @@ def _mirror_targets(joints: list[str]) -> dict[str, tuple[str, str | None]]:
     chosen = set(joints)
     new_names = {}
     for joint in joints:
-        name = joint.rpartition("|")[2]
+        name = bmaya.core.nodenames.short_name(joint)
         if not name.endswith(_MIRROR_SOURCE_SUFFIX):
             errors.append(f"{name} isn't named *{_MIRROR_SOURCE_SUFFIX}.")
             continue
@@ -1517,7 +1518,7 @@ def _mirror_targets(joints: list[str]) -> dict[str, tuple[str, str | None]]:
         if parent is None or parent in chosen:
             targets[joint] = (new_name, None)
             continue
-        parent_name = parent.rpartition("|")[2]
+        parent_name = bmaya.core.nodenames.short_name(parent)
         if not parent_name.endswith(_MIRROR_SOURCE_SUFFIX):
             targets[joint] = (new_name, parent)
             continue
@@ -1602,7 +1603,7 @@ def add_twist_joints(start: str, end: str, count: int, name: str, skin: bool = T
         raise RuntimeError(f"Make at least {minimum} joint(s).")
     if not name or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", name):
         raise RuntimeError(f"{name!r} isn't a name: use letters and digits, starting with a letter.")
-    match = _JOINT_NAME.match(start.rpartition("|")[2])
+    match = _JOINT_NAME.match(bmaya.core.nodenames.short_name(start))
     if match is None:
         raise RuntimeError(f"{start} isn't named *_L_JNT, *_R_JNT or *_M_JNT.")
     prefix, side = match.group("namespace") or "", match.group("side")

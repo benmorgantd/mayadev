@@ -18,12 +18,12 @@ import maya.cmds as cmds
 import rigmodules.query
 
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.observable
 import bmaya.core.prompts
 import bmaya.maya.assettools
 import bmaya.maya.posetools
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
-from bmaya.core.nodenames import namespace_of
 
 SIDES = ("Center", "Left", "Right")
 JOINT_FIELDS = (
@@ -120,13 +120,13 @@ class MarkupModel:
         """The joints that share a (namespace, side, usage), keyed by it. The build fails on them."""
         holders: dict[tuple[str, str, str], list[str]] = {}
         for joint, markup in scene.items():
-            holders.setdefault((namespace_of(joint), markup["side"], markup["usage"]), []).append(joint)
+            holders.setdefault((bmaya.core.nodenames.namespace_of(joint), markup["side"], markup["usage"]), []).append(joint)
         return {key: joints for key, joints in sorted(holders.items()) if len(joints) > 1}
 
     @classmethod
     def _duplicate_warnings(cls, scene: dict[str, dict]) -> list[str]:
         return [f"{len(joints)} joints share side {side} and usage {usage!r}: "
-                + ", ".join(joint.rsplit("|", 1)[-1] for joint in joints)
+                + ", ".join(bmaya.core.nodenames.short_name(joint) for joint in joints)
                 for (_namespace, side, usage), joints in cls._duplicate_groups(scene).items()]
 
     # ---- editing ---------------------------------------------------------------------------
@@ -219,7 +219,7 @@ class MarkupModel:
                             "usage": values.get("usage", final.get(joint, {}).get("usage"))}
         for (_namespace, side, usage), joints in self._duplicate_groups(final).items():
             if any(joint in changes for joint in joints):
-                names = ", ".join(joint.rsplit("|", 1)[-1] for joint in joints)
+                names = ", ".join(bmaya.core.nodenames.short_name(joint) for joint in joints)
                 raise RuntimeError(f"That would give {len(joints)} joints side {side} and usage {usage!r}, and a side "
                                    f"and usage must be unique on a skeleton: {names}")
 

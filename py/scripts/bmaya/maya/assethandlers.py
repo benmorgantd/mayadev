@@ -37,6 +37,7 @@ import rigmodules.skinweights
 
 import bmaya.core.asset.textures
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.posesolvers
 import bmaya.maya.eventsregistry
 
@@ -103,7 +104,7 @@ def export_meshes(meshes: list[str], path: str) -> None:
     top level with that namespace left out of every name. They are on the default shading group: the look's textures
     file builds the shading when the look is applied. The scratch namespace and everything in it is deleted
     afterwards, and the current namespace and the selection are restored."""
-    names = [_short_name(mesh) for mesh in meshes]
+    names = [bmaya.core.nodenames.leaf_name(mesh) for mesh in meshes]
     repeated = sorted({name for name in names if names.count(name) > 1})
     if repeated:
         raise RuntimeError("A model file holds each mesh under its own name, and these are used twice: " + ", ".join(repeated))
@@ -275,12 +276,12 @@ class RigSkinWeightsHandler(handlers.FileHandler):
         unmarked = [mesh for mesh in meshes if not rigmodules.skinweights.get_mesh_id(mesh)]
         if unmarked:
             raise RuntimeError("These meshes have no meshId. Run Mark Meshes for Skinning on them first: "
-                               + ", ".join(_short_name(mesh) for mesh in unmarked))
+                               + ", ".join(bmaya.core.nodenames.leaf_name(mesh) for mesh in unmarked))
 
         os.makedirs(path, exist_ok=True)
         written = {}
         for mesh in meshes:
-            file_path = os.path.join(path, _short_name(mesh) + ".json")
+            file_path = os.path.join(path, bmaya.core.nodenames.leaf_name(mesh) + ".json")
             cmds.saveRigSkinWeights(mesh, file=file_path.replace("\\", "/"))
             written[rigmodules.skinweights.get_mesh_id(mesh)] = os.path.normcase(file_path)
         for stale in self.files(path):
@@ -343,13 +344,13 @@ class RigSkinWeightsHandler(handlers.FileHandler):
             return mesh
         holder = meshes.get(mesh_id)
         if holder is not None:
-            bmaya.core.log.warning(f"{_short_name(holder)} already has meshId {mesh_id}, so {_short_name(mesh)} can't "
+            bmaya.core.log.warning(f"{bmaya.core.nodenames.leaf_name(holder)} already has meshId {mesh_id}, so {bmaya.core.nodenames.leaf_name(mesh)} can't "
                                    f"take it: skipped {file_path}")
             return None
         rigmodules.skinweights.set_mesh_id(mesh, mesh_id)
         meshes.pop(current, None)
         meshes[mesh_id] = mesh
-        changed.append(f"{_short_name(mesh)} ({current or 'no id'} -> {mesh_id})")
+        changed.append(f"{bmaya.core.nodenames.leaf_name(mesh)} ({current or 'no id'} -> {mesh_id})")
         return mesh
 
 
@@ -698,9 +699,6 @@ def _json_indent(text: str) -> int:
             return len(line) - len(stripped)
     return 4
 
-
-def _short_name(node: str) -> str:
-    return node.split("|")[-1].split(":")[-1]
 
 
 def _require_namespace(namespace: str | None) -> str:

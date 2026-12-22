@@ -14,6 +14,7 @@ from __future__ import annotations
 import maya.cmds as cmds
 import rigmodules.naming
 
+import bmaya.core.nodenames
 import bmaya.core.observable
 
 SIDES = ("Left", "Right", "Center")
@@ -64,14 +65,14 @@ class NamingModel:
     def _summary(self) -> str:
         if not self.nodes:
             return "Select joints, rig controls, modules, constraints or meshes."
-        leaf = self.nodes[0].rsplit("|", 1)[-1]
+        leaf = bmaya.core.nodenames.short_name(self.nodes[0])
         more = f" and {len(self.nodes) - 1} more" if len(self.nodes) > 1 else ""
         return f"{len(self.nodes)} node(s): {leaf}{more}"
 
     @staticmethod
     def _parse(node: str) -> rigmodules.naming.RigName | None:
         try:
-            return rigmodules.naming.parse(node.rsplit("|", 1)[-1])   # the query reads a name, not a DAG path
+            return rigmodules.naming.parse(bmaya.core.nodenames.short_name(node))   # the query reads a name, not a DAG path
         except RuntimeError:   # a node with no name the convention can read, such as a mesh
             return None
 
@@ -106,9 +107,9 @@ class NamingModel:
         parts = {node: self._parse(node) for node in self.nodes}
         for node, name in parts.items():
             if name is None:
-                raise RuntimeError(f"{node.rsplit('|', 1)[-1]} is not in the naming convention. Rename it first.")
+                raise RuntimeError(f"{bmaya.core.nodenames.short_name(node)} is not in the naming convention. Rename it first.")
             if name.side not in OPPOSITE:
-                raise RuntimeError(f"{node.rsplit('|', 1)[-1]} is on the Center, so it has no other side.")
+                raise RuntimeError(f"{bmaya.core.nodenames.short_name(node)} is on the Center, so it has no other side.")
         names: list[str] = []
         cmds.undoInfo(openChunk=True, chunkName="Mirror Names")
         try:

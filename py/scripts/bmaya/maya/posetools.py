@@ -18,6 +18,7 @@ import rigmodules.query
 import rigmodules.selection
 
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.maya.activerig
 
 
@@ -198,7 +199,7 @@ def select_module_controls(controls: list[str]) -> list[str]:
         info = rigmodules.query.find_rig_info(node) if control else None
         if control is None or info is None:
             continue
-        module = control.module.rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+        module = bmaya.core.nodenames.leaf_name(control.module)
         module_set = rigmodules.selection.find_set(info.rig_root, "controls", side=None, module=module)
         for member in (cmds.sets(module_set, query=True) or []) if module_set else []:
             if member not in members:

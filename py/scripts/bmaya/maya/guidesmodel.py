@@ -19,6 +19,7 @@ import maya.cmds as cmds
 import bmaya.core.asset.context
 import bmaya.core.asset.guidefields
 import bmaya.core.asset.guidepresets
+import bmaya.core.nodenames
 import bmaya.core.observable
 import bmaya.maya.assettools
 
@@ -88,7 +89,7 @@ class GuidesModel:
         for guide in self.guides:
             name = guide["name"]
             for child in cmds.listRelatives(name, children=True, type="transform", fullPath=True) or []:
-                short = child.rsplit("|", 1)[-1]
+                short = bmaya.core.nodenames.short_name(child)
                 nodes = [child]
                 if short.startswith(name + "_socket"):
                     hidden = not cmds.listRelatives(child, children=True, type="transform")
@@ -108,7 +109,7 @@ class GuidesModel:
             cmds.undoInfo(stateWithoutFlush=True)
 
     def _selected_guides(self) -> list[str]:
-        selected = {node.rsplit("|", 1)[-1] for node in cmds.ls(selection=True, long=True) or []}
+        selected = {bmaya.core.nodenames.short_name(node) for node in cmds.ls(selection=True, long=True) or []}
         # The longest names first, so "arm_00_L_GDE_pin1" is matched by arm_00_L_GDE and not by a shorter guide's name.
         names = sorted((guide["name"] for guide in self.guides), key=len, reverse=True)
         found = {name for node in selected for name in names if node == name or node.startswith(name + "_")}
