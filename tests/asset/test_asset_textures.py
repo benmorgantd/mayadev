@@ -95,7 +95,7 @@ class TexturesFile(unittest.TestCase):
             handle.write("{not json")
         with self.assertRaises(TexturesError):
             textures.read(self.path)
-        for data, message in (([], "not a textures file"), ({"formatVersion": 3}, "not a textures file"),
+        for data, message in (([], "not an object"), ({"formatVersion": 3}, "not a textures file"),
                               ({"formatVersion": 2, "extra": 1}, "keys this version doesn't know"),
                               ({"formatVersion": 2, "materials": {"m": {}}}, "malformed"),
                               ({"formatVersion": 2, "meshes": {"id": {"meshName": "a"}}}, "malformed"),

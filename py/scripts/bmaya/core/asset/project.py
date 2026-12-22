@@ -126,13 +126,22 @@ class Project:
     def __init__(self, root: str):
         self.root = os.path.normpath(root)
         self._data = _read_project(os.path.join(self.root, PROJECT_FILE))
+        where = os.path.join(self.root, PROJECT_FILE)
+        for section in ("rig", "library"):
+            if not isinstance(self._data.get(section, {}), dict):
+                raise ProjectError(f"{where}: {section!r} must be an object.")
         self.asset_types: list[str] = list(self._data.get("assetTypes", []))
         # The library's vocabularies. Files that use a value outside them are the browser's warning, not an error.
         self.rig_regions: list[str] = list(self._data.get("rig", {}).get("regions", []))
         self.library_statuses: list[str] = list(self._data.get("library", {}).get("statuses", []))
+        file_types = self._data.get("fileTypes", {})
+        if not isinstance(file_types, dict):
+            raise ProjectError(f"{where}: fileTypes must be an object.")
+        for key, value in file_types.items():
+            if not isinstance(value, dict) or not isinstance(value.get("path"), str):
+                raise ProjectError(f"{where}: file type {key!r} must be an object with a path.")
         self.file_types: dict[str, FileType] = {
-            key: FileType(key, value["path"], bool(value.get("folder", False)))
-            for key, value in self._data.get("fileTypes", {}).items()
+            key: FileType(key, value["path"], bool(value.get("folder", False))) for key, value in file_types.items()
         }
         for file_type in self.file_types.values():
             try:
@@ -306,11 +315,16 @@ def _read_project(path: str) -> dict:
 
 
 def read_json(path: str) -> dict:
+    """The JSON object in a file. A byte order mark (Notepad adds one) is skipped. Raises ProjectError for a file that
+    can't be read, is not JSON, or does not hold an object."""
     try:
-        with open(path, encoding="utf-8") as handle:
-            return json.load(handle)
+        with open(path, encoding="utf-8-sig") as handle:
+            data = json.load(handle)
     except (OSError, ValueError) as error:
         raise ProjectError(f"Can't read {path}: {error}") from None
+    if not isinstance(data, dict):
+        raise ProjectError(f"Can't read {path}: it holds {type(data).__name__}, not an object.")
+    return data
 
 
 def write_json(path: str, data: dict) -> None:
