@@ -26,6 +26,8 @@ from bmaya.maya_ui import theme
 SPIN_LIMIT = 1_000_000_000
 ERROR_STYLE = f"color: {theme.DARK.error};"
 ICON_BUTTON_SIZE = 32   # a NoticeBar's icon button, in pixels
+LIST_POPUP_MIN_WIDTH = 260   # a ListPopup's list, in pixels
+LIST_POPUP_MIN_HEIGHT = 120
 
 
 def menu_action(menu: QtWidgets.QMenu, text: str) -> QtGui.QAction:
@@ -591,6 +593,100 @@ class CollapsibleSection(QtWidgets.QFrame):
         self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
                            QtWidgets.QSizePolicy.Policy.Preferred if expanded else QtWidgets.QSizePolicy.Policy.Fixed)
         self.toggled.emit(expanded)
+
+
+class ListPopup(QtWidgets.QFrame):
+    """A small popup that lists items and has a row of buttons that act on the picked one. It opens under a widget (show_below),
+    stays on the screen, and closes on Escape, on a click outside, and when a button or a double click has acted.
+
+        popup = ListPopup(parent)
+        load = popup.add_button("Load", lambda item: ..., "tip", enabled=lambda item: item is not None)
+        popup.set_items([("finger  (shipped)", finger, "tool tip")])
+        popup.item_activated.connect(...)        # a double click or Enter on an item
+        popup.show_below(button)
+
+    A button's callback takes the picked item's data (None when nothing is picked) and runs after the popup has closed, so a
+    prompt it opens is not under the popup. enabled(item) says whether the button works for the pick, and is asked again
+    on each pick, each set_items and each show_below. Qt only, no knowledge of what the items are."""
+
+    item_activated = QtCore.Signal(object)   # the data of the item that was double clicked or entered
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent, QtCore.Qt.WindowType.Popup)
+        self.setObjectName("listPopup")   # theme.py styles it by this name
+        self._enabled: list[tuple[QtWidgets.QPushButton, Callable[[object], bool]]] = []
+        self.list = QtWidgets.QListWidget()
+        self.list.setMinimumWidth(LIST_POPUP_MIN_WIDTH)
+        self.list.setMinimumHeight(LIST_POPUP_MIN_HEIGHT)
+        self.list.itemSelectionChanged.connect(self.update_buttons)
+        self.list.itemDoubleClicked.connect(lambda item: self._activate(item.data(QtCore.Qt.ItemDataRole.UserRole)))
+        self.list.itemActivated.connect(lambda item: self._activate(item.data(QtCore.Qt.ItemDataRole.UserRole)))   # Enter
+        self.button_row = QtWidgets.QHBoxLayout()
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.addWidget(self.list)
+        layout.addLayout(self.button_row)
+        theme.apply(self)
+
+    def add_button(self, text: str, callback: Callable[[object], object], tip: str = "",
+                   enabled: Callable[[object], bool] | None = None) -> QtWidgets.QPushButton:
+        button = QtWidgets.QPushButton(text, self)
+        button.setToolTip(tip)
+        button.clicked.connect(lambda checked=False: self._run(callback))
+        self.button_row.addWidget(button)
+        self._enabled.append((button, enabled or (lambda item: True)))
+        return button
+
+    def set_items(self, items: list[tuple[str, object, str]]) -> None:
+        """Lists (text, data, tool tip) rows. The picked row stays picked when its data is still listed."""
+        picked = self.picked()
+        self.list.blockSignals(True)
+        self.list.clear()
+        for text, data, tip in items:
+            item = QtWidgets.QListWidgetItem(text, self.list)
+            item.setData(QtCore.Qt.ItemDataRole.UserRole, data)
+            item.setToolTip(tip)
+            if picked is not None and data == picked:
+                item.setSelected(True)
+        self.list.blockSignals(False)
+        self.update_buttons()
+
+    def picked(self) -> object | None:
+        items = self.list.selectedItems()
+        return items[0].data(QtCore.Qt.ItemDataRole.UserRole) if items else None
+
+    def update_buttons(self) -> None:
+        item = self.picked()
+        for button, enabled in self._enabled:
+            button.setEnabled(bool(enabled(item)))
+
+    def show_below(self, widget: QtWidgets.QWidget) -> None:
+        """Opens under `widget`, moved left or above it as far as it takes to stay on the widget's screen."""
+        self.update_buttons()
+        self.adjustSize()
+        self._place_below(widget)
+        self.show()
+        self.adjustSize()   # the styled size is known only once it shows
+        self._place_below(widget)
+        self.list.setFocus()
+
+    def _place_below(self, widget: QtWidgets.QWidget) -> None:
+        area = widget.screen().availableGeometry()
+        below = widget.mapToGlobal(QtCore.QPoint(0, widget.height()))
+        x = max(area.left(), min(below.x(), area.right() - self.width() + 1))
+        y = below.y()
+        if y + self.height() > area.bottom() + 1:
+            y = max(area.top(), widget.mapToGlobal(QtCore.QPoint(0, 0)).y() - self.height())
+        self.move(x, y)
+
+    def _run(self, callback: Callable[[object], object]) -> None:
+        item = self.picked()
+        self.close()
+        callback(item)
+
+    def _activate(self, data: object) -> None:
+        self.close()
+        self.item_activated.emit(data)
 
 
 class TagsEdit(QtWidgets.QLineEdit):

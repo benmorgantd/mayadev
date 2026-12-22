@@ -92,16 +92,17 @@ def steps_rest():
     check(window.isVisible() and tab.isVisible(), "the Guides tab shows in the docked Asset Editor")
 
     menus = [(menu.title(), [action.text() for action in menu.actions() if action.text()]) for menu in
-             (tab.tools_menu, tab.make_menu, tab.presets_menu)]
-    check([title for title, _ in menus] == ["Tools", "Make", "Presets"], "the menu bar holds Tools, Make and Presets: %s" % menus)
+             (tab.tools_menu, tab.make_menu)]
+    check([title for title, _ in menus] == ["Tools", "Make"] and tab.presets_button.text() == "Presets",
+          "the menu bar holds Tools and Make, and a Presets button: %s" % menus)
     alive = True
     try:
-        for action in (tab.add_action, tab.duplicate_action, tab.make_skeleton_action, tab.load_menu.menuAction(), tab.remove_unguided_action):
+        for action in (tab.add_action, tab.duplicate_action, tab.make_skeleton_action, tab.load_preset_button, tab.remove_unguided_action):
             action.text()
     except RuntimeError:
         alive = False
     check(alive, "the menu actions are alive (not deleted by the GUI Maya)")
-    check(not hasattr(tab, "presets_section"), "there is no Presets section: the presets are in the menu")
+    check(not hasattr(tab, "presets_section"), "there is no Presets section: the presets are in the popup")
 
     make_chain("tail", 8)
     make_chain("hair", 6)
@@ -200,36 +201,61 @@ def steps_rest():
     cmds.undo()
     window.session.guides.refresh()
     check(shape_pins() == before, "one Maya undo takes the whole Shape pins drag back: %d" % shape_pins())
-    check([action.text() for action in tab.load_menu.actions()] == [] and not tab.load_menu.isEnabled(),
-          "with no presets the Load submenu is empty and off")
     popups(window, tab)
 
 
+def grab(window, name, *widgets):
+    """Only the screen area the given widgets cover, so nothing else on the desktop is captured."""
+    area = widgets[0].frameGeometry() if widgets[0].isWindow() else widgets[0].rect().translated(widgets[0].mapToGlobal(widgets[0].rect().topLeft()))
+    for widget in widgets[1:]:
+        rect = widget.frameGeometry() if widget.isWindow() else widget.rect().translated(widget.mapToGlobal(widget.rect().topLeft()))
+        area = area.united(rect)
+    window.screen().grabWindow(0, area.x(), area.y(), area.width(), area.height()).save(os.path.join(SHOTS, name + ".png"))
+    log("saved " + name)
+
+
 def popups(window, tab):
-    """The pop-up menus on screen in the dark theme: Tools, and Presets with its Load submenu open (a preset is faked in the model)."""
+    """The Tools menu and the Presets popup on screen in the dark theme, the popup under its button and on the screen."""
     import bmaya.core.asset.guidepresets as presets
+    popup = tab.presets_popup
+    window.session.guides.presets = []
+    tab.reload()
+    check(popup.list.count() == 0 and not tab.load_preset_button.isEnabled(), "with no presets the popup list is empty and Load is off")
     window.session.guides.presets = [presets.Preset("finger", presets.SHIPPED, "C:/shipped/finger.json"),
                                      presets.Preset("wing", presets.USER, "C:/project/wing.json")]
     tab.reload()
-    check([a.text() for a in tab.load_menu.actions()] == ["finger  (shipped)", "wing  (user)"]
-          and [a.text() for a in tab.rename_preset_menu.actions()] == ["wing"], "the submenus list the presets, user ones under Rename")
-    for name, menu, submenu in (("6_tools_menu", tab.tools_menu, None), ("7_presets_load", tab.presets_menu, tab.load_menu)):
-        anchor = tab.menu_bar.mapToGlobal(tab.menu_bar.actionGeometry(menu.menuAction()).bottomLeft())
-        menu.popup(anchor)
-        pump(400)
-        if submenu is not None:
-            submenu.popup(menu.mapToGlobal(menu.actionGeometry(submenu.menuAction()).topRight()))
-            pump(400)
-        # Only the screen area the menus and the menu bar cover, so nothing else on the desktop is captured.
-        area = menu.frameGeometry().united(tab.menu_bar.rect().translated(tab.menu_bar.mapToGlobal(tab.menu_bar.rect().topLeft())))
-        if submenu is not None:
-            area = area.united(submenu.frameGeometry())
-        window.screen().grabWindow(0, area.x(), area.y(), area.width(), area.height()).save(os.path.join(SHOTS, name + ".png"))
-        log("saved " + name)
-        if submenu is not None:
-            submenu.close()
-        menu.close()
-        pump(200)
+    anchor = tab.menu_bar.mapToGlobal(tab.menu_bar.actionGeometry(tab.tools_menu.menuAction()).bottomLeft())
+    tab.tools_menu.popup(anchor)
+    pump(400)
+    grab(window, "6_tools_menu", tab.tools_menu, tab.menu_bar)
+    tab.tools_menu.close()
+    pump(200)
+
+    tab.presets_button.click()
+    pump(500)
+    popup.list.item(1).setSelected(True)
+    pump(200)
+    button_bottom = tab.presets_button.mapToGlobal(tab.presets_button.rect().bottomLeft()).y()
+    screen = tab.presets_button.screen().availableGeometry()
+    check(popup.isVisible(), "the Presets button opens the popup")
+    check(button_bottom < popup.y() <= button_bottom + 40 and abs(popup.x() - tab.presets_button.mapToGlobal(tab.presets_button.rect().topLeft()).x()) <= 40,
+          "the popup sits under its button: popup %s, button bottom %d" % (popup.geometry(), button_bottom))
+    check(screen.contains(popup.geometry()), "the popup is on the screen: %s in %s" % (popup.geometry(), screen))
+    check([popup.list.item(i).text() for i in range(popup.list.count())] == ["finger  (shipped)", "wing  (user)"], "the popup lists the presets")
+    check(tab.rename_preset_button.isEnabled() and tab.remove_preset_button.isEnabled(), "a user preset can be renamed and removed")
+    popup.list.clearSelection()
+    popup.list.item(0).setSelected(True)
+    pump(200)
+    check(tab.load_preset_button.isEnabled() and not tab.rename_preset_button.isEnabled() and not tab.remove_preset_button.isEnabled(),
+          "a built-in preset can only be loaded")
+    popup.list.clearSelection()
+    popup.list.item(1).setSelected(True)
+    pump(200)
+    grab(window, "7_presets_popup", popup, tab.presets_button)
+    from PySide6 import QtCore, QtTest
+    QtTest.QTest.keyClick(popup, QtCore.Qt.Key.Key_Escape)
+    pump(300)
+    check(not popup.isVisible(), "Escape closes the popup")
 
 
 def run():

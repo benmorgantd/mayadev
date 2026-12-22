@@ -151,7 +151,7 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya/guidesmodel.py` | `GuidesModel`, the Asset Editor's Guides tab view-model with no Qt: the scene's guides and the ones selected, the guide presets, and the commands that make a skeleton or markers from the guides, the property edits (`plan_edit`, `apply_calls`), read only while the tab shows |
 | `core/asset/guidepresets.py` | Guide presets with no Maya: the shipped folders (`RIGMODULES_GUIDES`) and the project's user folder `presets/rigging/guides`, listing, names, and rename and delete for user presets only |
 | `core/asset/guidefields.py` | What the Guides tab's properties panel shows for the selected guides (one value or mixed, shown, editable), which command an edit calls, and the status line after a placement change, with no Maya and no Qt |
-| `maya_ui/guidespanel.py` | `GuidesPanel`, the Guides tab: a scroll area with the Tools, Make and Presets menus, a folding guide tree and a folding properties panel (a `MixedFieldForm`); the presets are submenus of the Presets menu |
+| `maya_ui/guidespanel.py` | `GuidesPanel`, the Guides tab: a scroll area with the Tools and Make menus and a Presets button (a `ListPopup`), a folding guide tree and a folding properties panel (a `MixedFieldForm`); the presets are in the popup |
 | `maya_ui/asseteditor.py` | `AssetEditor`, the Asset Editor's window over an `AssetEditorSession`, and `show_window` (docked) |
 | `maya_ui/posesolvers.py` | The Pose Solvers editor's window over a `PoseSolverSession`, its New and Edit solver dialog, and `show_window` (docked) |
 | `maya_ui/filtercombo.py` | `FilterCombo`, the one searchable combo: type words in any order to filter, Tab takes the first match |

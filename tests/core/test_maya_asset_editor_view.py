@@ -1250,13 +1250,13 @@ class EditorView(unittest.TestCase):
     def _names(self, menu):
         return [action.text() for action in menu.actions() if action.text()]
 
-    def test_the_tools_make_and_presets_menus_hold_what_the_buttons_did(self):
+    def test_the_tools_and_make_menus_and_the_presets_button_hold_what_the_buttons_did(self):
         tab = self.window().guides_tab
-        self.assertEqual([action.text() for action in tab.menu_bar.actions()], ["Tools", "Make", "Presets"])
+        self.assertEqual([action.text() for action in tab.menu_bar.actions()], ["Tools", "Make"])
         self.assertEqual(self._names(tab.tools_menu), ["Add Guide...", "Duplicate", "Rename...", "Delete", "Mirror On", "Mirror Off",
                                                        "Fit Lengths", "Create Guides from Skeleton"])
         self.assertEqual(self._names(tab.make_menu), ["Make Skeleton...", "Make Markers", "Remove joints no guide makes"])
-        self.assertEqual(self._names(tab.presets_menu), ["Create from Selection...", "Load", "Rename", "Delete"])
+        self.assertEqual(tab.presets_button.text(), "Presets")
         self.assertTrue(tab.remove_unguided_action.isCheckable())
 
     def test_there_is_no_presets_section_and_the_display_size_is_in_the_top_row_with_the_menus(self):
@@ -1450,57 +1450,100 @@ class EditorView(unittest.TestCase):
         self.assertEqual(bmaya.maya_ui.guidespanel.describe_report({"created": [], "moved": [], "changed": [], "unguided": []}),
                          "Nothing would change.")
 
-    def test_the_preset_submenus_list_the_presets_and_a_shipped_one_is_only_under_load(self):
+    def test_the_presets_popup_lists_the_presets_and_only_a_user_one_can_be_renamed_or_removed(self):
         tab = self.window().guides_tab
-        self.assertEqual(self._names(tab.load_menu), ["finger  (shipped)", "wing  (user)"])
-        self.assertEqual(self._names(tab.rename_preset_menu), ["wing"])
-        self.assertEqual(self._names(tab.delete_preset_menu), ["wing"])
-        self.assertTrue(tab.load_menu.isEnabled())
+        popup = tab.presets_popup
+        self.assertEqual([popup.list.item(i).text() for i in range(popup.list.count())], ["finger  (shipped)", "wing  (user)"])
+        popup.list.item(0).setSelected(True)
+        self.assertEqual([button.isEnabled() for button in (tab.load_preset_button, tab.rename_preset_button, tab.remove_preset_button)],
+                         [True, False, False])
+        popup.list.clearSelection()
+        popup.list.item(1).setSelected(True)
+        self.assertEqual([button.isEnabled() for button in (tab.load_preset_button, tab.rename_preset_button, tab.remove_preset_button)],
+                         [True, True, True])
+        popup.list.clearSelection()
+        self.assertEqual([button.isEnabled() for button in (tab.load_preset_button, tab.rename_preset_button, tab.remove_preset_button)],
+                         [False, False, False])
 
-    def test_the_preset_submenus_are_off_with_no_presets_and_follow_the_model(self):
+    def test_the_presets_button_opens_the_popup_under_itself_on_the_screen(self):
+        window = self.window()
+        window.show()
+        tab = window.guides_tab
+        tab.presets_button.click()
+        popup = tab.presets_popup
+        self.assertTrue(popup.isVisible())
+        screen = tab.presets_button.screen().availableGeometry()
+        self.assertTrue(screen.contains(popup.geometry()), "the popup stays on the screen")
+        popup.close()
+
+    def test_the_popup_follows_the_model_and_keeps_its_pick(self):
         session = FakeSession(self.root)
         tab = self.window(session).guides_tab
+        tab.presets_popup.list.item(1).setSelected(True)
+        session.guides.changed.emit()
+        self.assertEqual(tab.presets_popup.picked().name, "wing")
         session.guides.presets = []
         session.guides.changed.emit()
-        self.assertEqual((tab.load_menu.isEnabled(), tab.rename_preset_menu.isEnabled(), tab.delete_preset_menu.isEnabled()), (False, False, False))
+        self.assertEqual((tab.presets_popup.list.count(), tab.presets_popup.picked()), (0, None))
 
-    def test_renaming_and_deleting_a_user_preset_from_its_submenu(self):
+    def test_renaming_and_removing_a_user_preset_from_the_popup(self):
         from PySide6 import QtWidgets
         session = FakeSession(self.root)
         tab = self.window(session).guides_tab
+        tab.presets_popup.list.item(1).setSelected(True)
         with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=("wing2", True)):
-            tab.rename_preset_menu.actions()[0].trigger()
+            tab.rename_preset_button.click()
+        tab.presets_popup.list.item(1).setSelected(True)
         with mock.patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.StandardButton.Yes):
-            tab.delete_preset_menu.actions()[0].trigger()
+            tab.remove_preset_button.click()
         self.assertEqual(session.guides.calls, [("rename_preset", "wing", "wing2"), ("delete_preset", "wing")])
 
-    def test_create_preset_asks_for_a_name_and_is_off_without_a_selection_or_a_project(self):
+    def test_add_asks_for_a_name_and_is_off_without_a_selection_or_a_project(self):
         from PySide6 import QtWidgets
         session = FakeSession(self.root)
         window = self.window(session)
         tab = window.guides_tab
-        self.assertTrue(tab.create_preset_action.isEnabled())
+        tab.presets_popup.update_buttons()
+        self.assertTrue(tab.add_preset_button.isEnabled())
         with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=("wing", True)):
-            tab.create_preset_action.trigger()
+            tab.add_preset_button.click()
         self.assertEqual(session.guides.calls, [("create_preset", "wing")])
         self.assertIn("wing.json", window.status_label.text())
 
         session.guides.selected = []
-        session.guides.changed.emit()
-        self.assertFalse(tab.create_preset_action.isEnabled())
+        tab.presets_popup.update_buttons()
+        self.assertFalse(tab.add_preset_button.isEnabled())
         session.guides.selected = ["hand_00_L_GDE"]
         session.guides.root = None
-        session.guides.changed.emit()
-        self.assertFalse(tab.create_preset_action.isEnabled())
+        tab.presets_popup.update_buttons()
+        self.assertFalse(tab.add_preset_button.isEnabled())
 
-    def test_loading_a_preset_passes_the_parent_pin_or_none(self):
+    def test_loading_a_preset_by_the_button_or_a_double_click_passes_the_parent_pin_or_none(self):
         from PySide6 import QtWidgets
         session = FakeSession(self.root)
         tab = self.window(session).guides_tab
-        for answer in ("arm_00_L_GDE.end", "  "):
-            with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=(answer, True)):
-                tab.load_menu.actions()[0].trigger()
+        popup = tab.presets_popup
+        popup.list.item(0).setSelected(True)
+        with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=("arm_00_L_GDE.end", True)):
+            tab.load_preset_button.click()
+        with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=("  ", True)):
+            popup.list.itemDoubleClicked.emit(popup.list.item(0))
         self.assertEqual(session.guides.calls, [("load_preset", "finger", "arm_00_L_GDE.end"), ("load_preset", "finger", None)])
+
+    def test_the_popup_closes_when_a_button_acts_and_on_escape(self):
+        from PySide6 import QtCore, QtTest, QtWidgets
+        window = self.window()
+        window.show()
+        tab = window.guides_tab
+        tab.presets_button.click()
+        popup = tab.presets_popup
+        popup.list.item(0).setSelected(True)
+        with mock.patch.object(QtWidgets.QInputDialog, "getText", return_value=("", False)):
+            tab.load_preset_button.click()
+        self.assertFalse(popup.isVisible())
+        tab.presets_button.click()
+        QtTest.QTest.keyClick(popup, QtCore.Qt.Key.Key_Escape)
+        self.assertFalse(popup.isVisible())
 
     def test_a_guides_error_goes_to_the_status_line(self):
         session = FakeSession(self.root)

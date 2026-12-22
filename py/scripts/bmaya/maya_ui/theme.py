@@ -606,6 +606,12 @@ QMenuBar#tabMenuBar::item:selected, QMenuBar#tabMenuBar::item:pressed
     background: $header_hover;
 }
 
+QFrame#listPopup
+{
+    background: $window;
+    border: 1px solid $border_strong;
+}
+
 QMenu
 {
     background: $window;

@@ -340,6 +340,64 @@ class FieldWidgetTest(MayaUiTest):
             self.assertEqual(len(calls), before + 1, hint)
 
 
+class ListPopupTest(MayaUiTest):
+
+    def popup(self):
+        from PySide6 import QtWidgets
+        import bmaya.maya_ui.widgets
+        anchor = QtWidgets.QPushButton("Open")
+        self.addCleanup(anchor.deleteLater)
+        anchor.show()
+        popup = bmaya.maya_ui.widgets.ListPopup(anchor)
+        self.addCleanup(popup.deleteLater)
+        self.acted = []
+        popup.add_button("Do", lambda item: self.acted.append(item), "tip", lambda item: item == "b")
+        popup.set_items([("A", "a", ""), ("B", "b", "")])
+        return anchor, popup
+
+    def test_a_button_acts_on_the_picked_item_after_the_popup_closes_and_is_off_for_another(self):
+        anchor, popup = self.popup()
+        popup.show_below(anchor)
+        button = popup.button_row.itemAt(0).widget()
+        popup.list.item(0).setSelected(True)
+        self.assertFalse(button.isEnabled())
+        popup.list.clearSelection()
+        popup.list.item(1).setSelected(True)
+        self.assertTrue(button.isEnabled())
+        button.click()
+        self.assertEqual(self.acted, ["b"])
+        self.assertFalse(popup.isVisible())
+
+    def test_a_double_click_reports_the_item_and_closes(self):
+        anchor, popup = self.popup()
+        popup.show_below(anchor)
+        got = []
+        popup.item_activated.connect(got.append)
+        popup.list.itemDoubleClicked.emit(popup.list.item(0))
+        self.assertEqual(got, ["a"])
+        self.assertFalse(popup.isVisible())
+
+    def test_it_opens_under_its_widget_and_is_moved_to_stay_on_the_screen(self):
+        anchor, popup = self.popup()
+        area = anchor.screen().availableGeometry()
+        popup.show_below(anchor)
+        bottom = anchor.mapToGlobal(anchor.rect().bottomLeft()).y()
+        self.assertTrue(bottom < popup.y() <= bottom + 40, "under the widget: %d vs its bottom %d" % (popup.y(), bottom))
+        popup.close()
+        anchor.move(area.right() - 5, area.bottom() - 5)   # the corner of the screen: left and above it
+        popup.show_below(anchor)
+        self.assertTrue(area.contains(popup.geometry()), "%s not in %s" % (popup.geometry(), area))
+        self.assertLessEqual(popup.geometry().bottom(), anchor.mapToGlobal(anchor.rect().topLeft()).y())
+
+    def test_the_pick_survives_new_items_when_its_data_is_still_listed(self):
+        anchor, popup = self.popup()
+        popup.list.item(1).setSelected(True)
+        popup.set_items([("B2", "b", ""), ("C", "c", "")])
+        self.assertEqual(popup.picked(), "b")
+        popup.set_items([("C", "c", "")])
+        self.assertIsNone(popup.picked())
+
+
 class CollapsibleSectionTest(MayaUiTest):
 
     def section(self, **kwargs):
