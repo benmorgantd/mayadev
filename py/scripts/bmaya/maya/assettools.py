@@ -57,6 +57,7 @@ import bmaya.maya.devreload
 import bmaya.maya.eventsregistry
 import bmaya.maya.posetools
 import bmaya.maya.skinbrush
+from bmaya.maya.util.undo import undo_chunk
 
 SCENE_FILTER = "Maya ASCII (*.ma)"
 SHAPES_FILTER = "Shape files (*.json)"
@@ -525,8 +526,7 @@ def apply_look(node: str, look: str, publish: str | None = None) -> str | None:
     file_ids = {rigmodules.skinweights.read_file_mesh_id(path): path for path in files}
 
     bmaya.maya.assethandlers.register()
-    cmds.undoInfo(openChunk=True, chunkName="Apply Look")
-    try:
+    with undo_chunk("Apply Look"):
         model_nodes = bmaya.core.asset.handlers.load(asset, "model", look, namespace=info.namespace,
                                                      path=sources.path("model", look))
         try:
@@ -593,8 +593,6 @@ def apply_look(node: str, look: str, publish: str | None = None) -> str | None:
         rigmodules.groups.parent_meshes(info.rig_root, new_meshes)
         _apply_textures(look, sources.path("textures", look), info.namespace)
         cmds.select(clear=True)   # inside the chunk, so an undo takes the whole apply and not just the selection
-    finally:
-        cmds.undoInfo(closeChunk=True)
     if look_root is not None:
         bmaya.core.log.info(f"Put the rig {info.rig_name!r} of {asset.id} in the look {look!r}.")
     return look_root
@@ -797,12 +795,9 @@ def load_textures(node: str, look: str | None = None) -> bmaya.maya.assettexture
     path = bmaya.core.asset.textures.get_path(folder)
     if not os.path.isfile(path):
         raise bmaya.core.asset.AssetError(f"The look {look!r} of {asset.id} has no textures file. Save Textures first.")
-    cmds.undoInfo(openChunk=True, chunkName="Load Textures")
-    try:
+    with undo_chunk("Load Textures"):
         report = bmaya.maya.assettextures.apply(bmaya.core.asset.textures.read(path),
                                                 rigmodules.skinweights.get_meshes(info.namespace), folder, info.namespace)
-    finally:
-        cmds.undoInfo(closeChunk=True)
     _log_texture_report(look, report)
     return report
 
@@ -1490,11 +1485,8 @@ def mirror_joints(joints: list[str]) -> list[str]:
     """
     joints = [str(cmds.ls(joint, long=True)[0]) for joint in joints]
     targets = _mirror_targets(joints)
-    cmds.undoInfo(openChunk=True, chunkName="mirrorJoints")
-    try:
+    with undo_chunk("mirrorJoints"):
         return _mirror_joints(joints, targets)
-    finally:
-        cmds.undoInfo(closeChunk=True)
 
 
 def _mirror_targets(joints: list[str]) -> dict[str, tuple[str, str | None]]:
@@ -1615,8 +1607,7 @@ def add_twist_joints(start: str, end: str, count: int, name: str, skin: bool = T
     last = cmds.xform(end, query=True, worldSpace=True, translation=True)
     markup_side = cmds.rigJointMarkup(start, query=True, side=True)[0]
     radius = cmds.getAttr(f"{start}.radius")
-    cmds.undoInfo(openChunk=True, chunkName="addTwistJoints")
-    try:
+    with undo_chunk("addTwistJoints"):
         joints = []
         for index, joint_name in enumerate(names):
             fraction = index / (count - 1) if include_ends else (index + 1) / (count + 1)
@@ -1629,8 +1620,6 @@ def add_twist_joints(start: str, end: str, count: int, name: str, skin: bool = T
                 cmds.rigJointMarkup(joint, usage=f"{name}_{index:02d}", side=markup_side, export=True, skin=skin)
             joints.append(cmds.ls(joint, long=True)[0])
         cmds.select(joints, replace=True)
-    finally:
-        cmds.undoInfo(closeChunk=True)
     return joints
 
 

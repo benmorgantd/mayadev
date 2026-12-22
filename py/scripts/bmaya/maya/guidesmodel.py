@@ -11,7 +11,6 @@ presets/rigging/guides folder. Making one from the selected guides writes a file
 
 from __future__ import annotations
 
-import contextlib
 import json
 
 import maya.cmds as cmds
@@ -22,18 +21,9 @@ import bmaya.core.asset.guidepresets
 import bmaya.core.nodenames
 import bmaya.core.observable
 import bmaya.maya.assettools
+from bmaya.maya.util.undo import undo_chunk
 
 Preset = bmaya.core.asset.guidepresets.Preset
-
-
-@contextlib.contextmanager
-def undo_chunk(name: str):
-    """One undo step for everything inside, so a tool over several guides is undone at once."""
-    cmds.undoInfo(openChunk=True, chunkName=name)
-    try:
-        yield
-    finally:
-        cmds.undoInfo(closeChunk=True)
 
 
 class GuidesModel:
@@ -231,15 +221,12 @@ class GuidesModel:
         after a rename) and returns each command's result. Every rule is RigModules': a refusal raises and the step so far stays."""
         results: list[object] = []
         picked = cmds.ls(selection=True) or []
-        cmds.undoInfo(openChunk=True, chunkName="Edit guide properties")
-        try:
+        with undo_chunk("Edit guide properties"):
             for call in calls:
                 results.append(getattr(cmds, call.command)(call.guide, **call.flags))
             # The selection is inside the chunk: outside it, the first undo would only undo the selecting.
             renamed = {call.guide: result for call, result in zip(calls, results) if call.command in bmaya.core.asset.guidefields.RENAMING_COMMANDS}
             cmds.select(self._reselection(picked, renamed), replace=True)
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh()
         return results
 

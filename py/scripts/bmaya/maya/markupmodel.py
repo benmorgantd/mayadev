@@ -24,6 +24,7 @@ import bmaya.core.prompts
 import bmaya.maya.assettools
 import bmaya.maya.posetools
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
+from bmaya.maya.util.undo import undo_chunk
 
 SIDES = ("Center", "Left", "Right")
 JOINT_FIELDS = (
@@ -225,11 +226,8 @@ class MarkupModel:
 
     @staticmethod
     def _undoable(name: str, command) -> None:
-        cmds.undoInfo(openChunk=True, chunkName=name)
-        try:
+        with undo_chunk(name):
             command()
-        finally:
-            cmds.undoInfo(closeChunk=True)
 
     def _on_selection_changed(self) -> None:
         if self.active:

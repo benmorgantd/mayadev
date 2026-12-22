@@ -26,6 +26,7 @@ import bmaya.core.observable
 import bmaya.maya.posetools
 from bmaya.core import shapemath
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
+from bmaya.maya.util.undo import undo_chunk
 
 SET, ADJUST = "set", "adjust"
 AXES = ("X", "Y", "Z")
@@ -141,8 +142,7 @@ class ShapeModel:
         if not self.controls:
             raise RuntimeError("Select rig controls.")
         controls = list(self.controls)
-        cmds.undoInfo(openChunk=True, chunkName="Set Control Shapes")
-        try:
+        with undo_chunk("Set Control Shapes"):
             if name == "shapeType":
                 if value not in self.enum_names:
                     raise RuntimeError(f"{value!r} is not a shape. The shapes are: {', '.join(self.enum_names)}.")
@@ -151,8 +151,6 @@ class ShapeModel:
                 edit = self._make_edit(name, value, mode)
                 for control in controls:
                     edit(control)
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh()
         return controls
 
@@ -249,15 +247,12 @@ class ShapeModel:
         if not self.controls:
             raise RuntimeError("Select the rig controls to paste the shape onto.")
         controls, copied = list(self.controls), self.clipboard
-        cmds.undoInfo(openChunk=True, chunkName="Paste Control Shape")
-        try:
+        with undo_chunk("Paste Control Shape"):
             cmds.setRigControlShape(*controls, shapeType=copied["shapeType"], shapeTransform=copied["transform"])
             for control in controls:
                 for curve in get_curve_shapes(control):
                     cmds.setAttr(curve + "." + XRAY_ATTR, copied["xray"])
                     cmds.setAttr(curve + "." + ALPHA_ATTR, copied["alpha"])
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh()
         return controls
 
@@ -281,12 +276,9 @@ class ShapeModel:
         if not roots:
             raise RuntimeError("Select rig controls, or choose a rig that is in the scene.")
         changed: list[str] = []
-        cmds.undoInfo(openChunk=True, chunkName="Mirror Control Shapes")
-        try:
+        with undo_chunk("Mirror Control Shapes"):
             for root in roots:
                 changed.extend(cmds.mirrorRigControlShapes(root, leftToRight=left_to_right) or [])
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh()
         return changed
 

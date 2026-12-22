@@ -20,6 +20,7 @@ import rigmodules.selection
 import bmaya.core.log
 import bmaya.core.nodenames
 import bmaya.maya.activerig
+from bmaya.maya.util.undo import undo_chunk
 
 
 def get_controls(nodes: list[str] | None = None, long: bool = False, limit: int | None = None) -> list[str]:
@@ -90,11 +91,8 @@ def load_pose(scope: list[str], file: str, mirror: bool = False, blend: float = 
     pose instead (RigModules D72): 0.25 goes a quarter of the way to the pose, 1.5 goes past it. A weight below 0 is
     an error. Repeated blends compound. Returns the controls it changed."""
     kwargs = {} if blend == 1.0 else {"blend": blend}
-    cmds.undoInfo(openChunk=True, chunkName="Load pose")
-    try:
+    with undo_chunk("Load pose"):
         changed = cmds.loadRigPose(*scope, file=file.replace("\\", "/"), mirror=mirror, **kwargs) or []
-    finally:
-        cmds.undoInfo(closeChunk=True)
     blended = f" blended by {blend:g}" if kwargs else ""
     bmaya.core.log.info(f"Loaded the pose onto {len(changed)} control(s){' mirrored' if mirror else ''}{blended}: {file}")
     return changed
@@ -152,11 +150,8 @@ def load_animation(scope: list[str], file: str, offset: float = 0, mirror: bool 
     """Loads a ControlAnim file onto scope in one undo step. The keys land on the frames they were saved on, moved by
     offset frames. mirror puts the file's Left side's keys on the Right and the Right's on the Left. Returns the
     controls it changed."""
-    cmds.undoInfo(openChunk=True, chunkName="Load animation")
-    try:
+    with undo_chunk("Load animation"):
         changed = cmds.loadRigAnimation(*scope, file=file.replace("\\", "/"), offset=offset, mirror=mirror) or []
-    finally:
-        cmds.undoInfo(closeChunk=True)
     bmaya.core.log.info(f"Loaded the animation onto {len(changed)} control(s){' mirrored' if mirror else ''}: {file}")
     return changed
 

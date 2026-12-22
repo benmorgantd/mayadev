@@ -43,6 +43,7 @@ import bmaya.maya.eventsregistry
 
 from bmaya.core.asset import animproperties, handlers, library, sourcecontrol, versions
 from bmaya.core.asset.asset import Asset
+from bmaya.maya.util.undo import undo_chunk
 
 # The namespace a model's meshes are copied into while they are exported, so the file is written without it.
 MODEL_EXPORT_NAMESPACE = "bmaya_model_export"
@@ -309,8 +310,7 @@ class RigSkinWeightsHandler(handlers.FileHandler):
         by_names = rigmodules.skinweights.get_meshes_by_name(namespace) if by_name else {}
 
         loaded, changed = [], []
-        cmds.undoInfo(openChunk=True, chunkName="Load Skin Weights by Name" if by_name else "Load Skin Weights")
-        try:
+        with undo_chunk("Load Skin Weights by Name" if by_name else "Load Skin Weights"):
             for mesh_id, file_path in sorted(files.items(), key=lambda item: item[1]):
                 if by_name:
                     mesh = self._take_id_by_name(file_path, mesh_id, namespace, meshes, by_names, changed)
@@ -322,8 +322,6 @@ class RigSkinWeightsHandler(handlers.FileHandler):
                     continue
                 cmds.loadRigSkinWeights(mesh, file=file_path.replace("\\", "/"))
                 loaded.append(mesh)
-        finally:
-            cmds.undoInfo(closeChunk=True)
         if changed:
             bmaya.core.log.warning("These meshes took their weight file's meshId: " + ", ".join(changed)
                                    + ". Save the model so the next build matches them by meshId.")
@@ -570,12 +568,9 @@ class PoseFilesHandler(handlers.FileHandler):
         if not files:
             raise ValueError("Pass files, a list of (solver node, file path) to read.")
         results: dict[str, str] = {}
-        cmds.undoInfo(openChunk=True, chunkName="Load pose files")
-        try:
+        with undo_chunk("Load pose files"):
             for node, file in files:
                 results[node] = cmds.loadRigSolverPoses(node, file=file.replace("\\", "/"))
-        finally:
-            cmds.undoInfo(closeChunk=True)
         return results
 
 
