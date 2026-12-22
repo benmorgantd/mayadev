@@ -96,7 +96,7 @@ def get_path(fbx: str) -> str:
 
 def read(path: str) -> AnimProperties:
     """The properties in the file at path. Raises FileNotFoundError, and AnimPropertiesError."""
-    with open(path, encoding="utf-8") as handle:
+    with open(path, encoding="utf-8-sig") as handle:
         try:
             data = json.load(handle)
         except json.JSONDecodeError as error:

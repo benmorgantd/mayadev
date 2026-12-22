@@ -454,7 +454,7 @@ def save_solver_list(commands: Any, node: str, pose_file: str) -> str | None:
 def read_json(file: str) -> object:
     """The parsed JSON of a file. Raises PoseSolverError when it cannot be read or parsed."""
     try:
-        with open(file, encoding="utf-8") as handle:
+        with open(file, encoding="utf-8-sig") as handle:
             return json.load(handle)
     except (OSError, ValueError) as error:
         raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error

@@ -595,7 +595,7 @@ def _read_json(path: str, current: int, updates: Mapping[int, Callable[[dict], N
     """Reads a file, then runs its version updates. Stops early only when the file isn't JSON or its version
     can't be read, because nothing after that means anything."""
     try:
-        with open(path, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8-sig") as handle:
             text = handle.read()
     except FileNotFoundError:
         raise FileNotFoundError(f"The tool file '{path}' does not exist") from None

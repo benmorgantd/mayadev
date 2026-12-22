@@ -167,7 +167,7 @@ def template_solvers(template_path: str) -> dict[str, TemplateSolver]:
     """The `poseSolvers` entries of a rig template by solver name. Nothing is written. A template that is missing or is not
     JSON gives {}: the template is checked when it is saved, and the row says what it can without it."""
     try:
-        with open(template_path, encoding="utf-8") as handle:
+        with open(template_path, encoding="utf-8-sig") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return {}
@@ -186,7 +186,7 @@ def template_solvers(template_path: str) -> dict[str, TemplateSolver]:
 def read(path: str) -> dict:
     """A pose file's content. Raises PoseFileError for a file that is not valid JSON or has no list of poses, and OSError
     when it can't be read."""
-    with open(path, encoding="utf-8") as handle:
+    with open(path, encoding="utf-8-sig") as handle:
         try:
             data = json.load(handle)
         except ValueError as error:

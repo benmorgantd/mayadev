@@ -74,7 +74,7 @@ class BaseBatchPackage:
         if not os.path.exists(json_path):
             raise FileNotFoundError(f"Configuration profile missing: {json_path}")
 
-        with open(json_path, "r", encoding="utf-8") as f:
+        with open(json_path, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
 
         return cls(file_list=data.get("file_list", []), config_source_path=json_path)

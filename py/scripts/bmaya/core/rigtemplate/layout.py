@@ -175,7 +175,7 @@ def read_state(template_path: str) -> tuple[LayoutState | None, str]:
     if not os.path.exists(path):
         return None, ""
     try:
-        with open(path, encoding="utf-8") as stream:
+        with open(path, encoding="utf-8-sig") as stream:
             data = json.load(stream)
         if not isinstance(data, dict):
             raise TypeError("not a JSON object")
@@ -196,7 +196,7 @@ def load_state(template_path: str) -> LayoutState | None:
 def is_newer_on_disk(template_path: str) -> bool:
     """True when the sidecar was written by a newer version than this one: saving would drop what this version does not know."""
     try:
-        with open(sidecar_path(template_path), encoding="utf-8") as stream:
+        with open(sidecar_path(template_path), encoding="utf-8-sig") as stream:
             data = json.load(stream)
     except (OSError, ValueError):
         return False
