@@ -1487,6 +1487,9 @@ def mirror_joints(joints: list[str]) -> list[str]:
     Nothing is changed when a joint isn't named ``_L_JNT``, its mirror name is taken, or a parent's counterpart is
     missing. One undo step.
     """
+    gone = [joint for joint in joints if not cmds.ls(joint, long=True)]
+    if gone:
+        raise RuntimeError("These joints don't exist: " + ", ".join(gone))
     joints = [str(cmds.ls(joint, long=True)[0]) for joint in joints]
     targets = _mirror_targets(joints)
     cmds.undoInfo(openChunk=True, chunkName="mirrorJoints")
