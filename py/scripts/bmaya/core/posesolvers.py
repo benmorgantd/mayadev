@@ -477,12 +477,7 @@ def is_pose_file(data: object) -> bool:
 
 def pose_file_message(file: str, data: dict) -> str:
     """What to tell a user who gave a pose file where a solver list is wanted, in plain words."""
-    drivers: set[str] = set()
-    targets: set[str] = set()
-    for pose in data["poses"]:
-        if isinstance(pose, dict):
-            drivers.update(pose.get("drivers") or {})
-            targets.update(pose.get("fixups") or {})
+    drivers, targets = bmaya.core.asset.posefiles.named_ids(data["poses"])
     ids = ""
     if drivers or targets:
         ids = f" Its poses name the drivers {', '.join(sorted(drivers)) or 'none'} and the targets {', '.join(sorted(targets)) or 'none'}."
