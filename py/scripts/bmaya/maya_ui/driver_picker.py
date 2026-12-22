@@ -20,7 +20,6 @@ import bmaya.maya.rigpanel
 from bmaya.maya_ui import theme
 from bmaya.maya_ui.widgets import CollapsibleSection, show_message
 
-SIDE_COLORS = {"Right": "#c0504d", "Center": "#c9a227", "Left": "#3b78c4"}   # a side with no coloured control shows its usual colour
 ID_ROLE = QtCore.Qt.ItemDataRole.UserRole
 MODULE_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
 SEARCH_DELAY_MS = 120
@@ -116,7 +115,7 @@ class DriverPicker(QtWidgets.QDialog):
 
     def _side_colors(self) -> dict[str, str]:
         """The colour of each side's column band: the first coloured control of that side, else the usual colour."""
-        colors = dict(SIDE_COLORS)
+        colors = dict(theme.SIDE_COLORS)   # a side with no coloured control shows its usual colour
         found: set[str] = set()
         for entry in self.entries:
             if entry.color is not None and entry.side not in found:
@@ -212,7 +211,8 @@ class DriverPicker(QtWidgets.QDialog):
         layout.setSpacing(2)
         band = QtWidgets.QLabel(side)
         band.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        band.setStyleSheet(f"background-color: {self._colors[side]}; color: #ffffff; padding: 2px 6px; border-radius: 2px;")
+        band.setObjectName("sideBand")   # theme.py styles its text and shape
+        band.setStyleSheet(f"background-color: {self._colors[side]};")   # the colour is the rig's own
         tree = QtWidgets.QTreeWidget()
         tree.setHeaderHidden(True)
         tree.setUniformRowHeights(True)

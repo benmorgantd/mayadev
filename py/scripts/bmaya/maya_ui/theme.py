@@ -138,6 +138,9 @@ USAGE_TAG_STYLES = {
 # The other tones a usage label can take (tone=<name>).
 USAGE_TONES = {"error": GRAPH_ERROR, "ok": GRAPH_OK, "warning": DARK.warning_text}
 
+# The Add Driver picker's column bands (driver_picker.py), for a side whose controls have no colour.
+SIDE_COLORS = {"Right": "#c0504d", "Center": "#c9a227", "Left": "#3b78c4"}
+
 # Qt's QSS has no variables, so the palette is substituted into this with string.Template ($name).
 _SHEET = string.Template("""
 QWidget
@@ -736,6 +739,14 @@ QProgressBar::chunk
 {
     background: $accent;
     border-radius: ${radius}px;
+}
+
+/* the Add Driver picker's side bands */
+QLabel#sideBand
+{
+    color: $accent_text;
+    padding: 2px 6px;
+    border-radius: 2px;
 }
 
 /* ---- the Data Metrics Viewer (bmaya.maya_ui.usageviewer) ---- */
