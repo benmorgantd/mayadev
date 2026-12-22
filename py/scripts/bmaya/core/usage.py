@@ -297,7 +297,9 @@ def load_aliases(path: str | None = None) -> dict[str, str]:
             data = json.load(handle)
     except (OSError, ValueError):
         return {}
-    aliases = data.get("aliases", {}) if isinstance(data, dict) else {}
+    aliases = data.get("aliases") if isinstance(data, dict) else None
+    if not isinstance(aliases, dict):
+        return {}
     return {str(old): str(new) for old, new in aliases.items() if isinstance(old, str) and isinstance(new, str)}
 
 
