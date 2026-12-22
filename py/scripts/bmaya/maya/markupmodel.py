@@ -25,6 +25,7 @@ import bmaya.core.prompts
 import bmaya.maya.assettools
 import bmaya.maya.posetools
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
+from bmaya.maya.tabmodel import TabModel
 from bmaya.maya.util.undo import undo_chunk
 
 JOINT_FIELDS = (
@@ -37,12 +38,11 @@ MAX_SELECTED = 2000   # a bigger selection is not read: select all costs nothing
 MAX_CONTROLS_LISTED = 200
 
 
-class MarkupModel:
+class MarkupModel(TabModel):
     """The markup of the selection. changed emits with no arguments after a read."""
 
     def __init__(self, selection_changed: bmaya.core.observable.Event) -> None:
-        self.changed = bmaya.core.observable.Event()
-        self.active = False
+        super().__init__(selection_changed)
         self.joints: list[str] = []                 # the selected joints, long names, in selection order
         self.marked: dict[str, dict] = {}           # the marked ones among them, with their markup
         self.unmarked: list[str] = []
@@ -53,15 +53,8 @@ class MarkupModel:
         self.warnings: list[str] = []
         self.summary = ""
         self._scene: dict[str, dict] = {}           # every marked joint in the scene, long name to markup
-        selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
-
-    def set_active(self, active: bool) -> None:
-        """A view calls it with True while the tab shows (and reads the selection then), False when it hides."""
-        self.active = active
-        if active:
-            self.refresh()
 
     def refresh(self) -> None:
         """Reads the selection and the scene's markup again."""
@@ -228,7 +221,3 @@ class MarkupModel:
     def _undoable(name: str, command) -> None:
         with undo_chunk(name):
             command()
-
-    def _on_selection_changed(self) -> None:
-        if self.active:
-            self.refresh()

@@ -22,35 +22,28 @@ import bmaya.core.nodenames
 import bmaya.core.observable
 import bmaya.maya.assettools
 from bmaya.maya.util.undo import undo_chunk
+from bmaya.maya.tabmodel import TabModel
 
 Preset = bmaya.core.asset.guidepresets.Preset
 
 
-class GuidesModel:
+class GuidesModel(TabModel):
     """The guides of the scene. changed emits with no arguments after a read.
 
     guides is one dict per guide, as getRigGuides returns them (name, kind, side, jointCount, parent, warnings).
     selected is the names of the guides the selection touches: a guide's pins and joints carry its name."""
 
     def __init__(self, context: bmaya.core.asset.context.AssetContext, selection_changed: bmaya.core.observable.Event) -> None:
-        self.changed = bmaya.core.observable.Event()
+        super().__init__(selection_changed)
         self.context = context
-        self.active = False
         self.guides: list[dict] = []
         self.selected: list[str] = []
         self.presets: list[Preset] = []
         self.summary = ""
         self.display_size = 2.0
         self._scrubbing = False
-        selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
-
-    def set_active(self, active: bool) -> None:
-        """A view calls it with True while the tab shows (and reads the scene then), False when it hides."""
-        self.active = active
-        if active:
-            self.refresh()
 
     def project_root(self) -> str | None:
         """The folder of the asset's project, or None with no asset. User presets live below it."""
@@ -317,9 +310,3 @@ class GuidesModel:
         renamed = bmaya.core.asset.guidepresets.rename_user_preset(root, preset, new_name)
         self.refresh()
         return renamed
-
-    # ---- events ----------------------------------------------------------------------------
-
-    def _on_selection_changed(self) -> None:
-        if self.active:
-            self.refresh()

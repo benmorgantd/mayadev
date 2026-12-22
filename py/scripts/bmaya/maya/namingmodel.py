@@ -17,35 +17,33 @@ import rigmodules.naming
 import bmaya.core.constants
 import bmaya.core.nodenames
 import bmaya.core.observable
+from bmaya.maya.tabmodel import TabModel
 
 SIDES = ("Left", "Right", "Center")
 MAX_SELECTED = 2000   # a bigger selection is not read
 
 
-class NamingModel:
+class NamingModel(TabModel):
     """The naming of the selection. changed emits with no arguments after a read.
 
     base, side and start_index are what the view shows and the user edits. A selection change fills base and side from
     the first selected node that is already in the convention, and leaves them alone when none is."""
 
     def __init__(self, selection_changed: bmaya.core.observable.Event) -> None:
-        self.changed = bmaya.core.observable.Event()
-        self.active = False
+        super().__init__(selection_changed)
         self.nodes: list[str] = []           # the selected nodes, long names, in selection order
         self.base = ""
         self.side = "Center"
         self.start_index = 0
         self.summary = ""
-        selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
 
     def set_active(self, active: bool) -> None:
-        """A view calls it with True while the tab shows (and reads the selection then), False when it hides."""
-        self.active = active
+        """As TabModel.set_active. Selection order tracking is turned on, for numbering in the order picked."""
         if active:
             cmds.selectPref(trackSelectionOrder=True)
-            self.refresh()
+        super().set_active(active)
 
     def refresh(self) -> None:
         """Reads the selection again, and fills base, side and the start index from its first named node."""
@@ -124,7 +122,3 @@ class NamingModel:
         cmds.undoInfo(closeChunk=True)
         self.refresh()
         return names
-
-    def _on_selection_changed(self) -> None:
-        if self.active:
-            self.refresh()

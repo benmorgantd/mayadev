@@ -26,6 +26,7 @@ import bmaya.core.observable
 import bmaya.maya.posetools
 from bmaya.core import shapemath
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
+from bmaya.maya.tabmodel import TabModel
 from bmaya.maya.util.undo import undo_chunk
 
 SET, ADJUST = "set", "adjust"
@@ -73,27 +74,19 @@ def get_shape_transform(control: str) -> tuple[float, ...]:
     return shapemath.IDENTITY
 
 
-class ShapeModel:
+class ShapeModel(TabModel):
     """The shapes of the selected rig controls. changed emits with no arguments after a read."""
 
     def __init__(self, selection_changed: bmaya.core.observable.Event) -> None:
-        self.changed = bmaya.core.observable.Event()
-        self.active = False
+        super().__init__(selection_changed)
         self.controls: list[str] = []
         self.fields: dict[str, FieldState] = {}
         self.enum_names: list[str] = []          # the shape types, in the library's order
         self.summary = ""
         self._scrubbing = False                  # a begin_scrub chunk is open
         self.clipboard: dict = {}               # the shape copy_shape took, for paste_shape
-        selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
-
-    def set_active(self, active: bool) -> None:
-        """A view calls it with True while the tab shows (and reads the selection then), False when it hides."""
-        self.active = active
-        if active:
-            self.refresh()
 
     def refresh(self) -> None:
         """Reads the selected rig controls' shapes again."""
@@ -285,7 +278,3 @@ class ShapeModel:
     def select_module_controls(self) -> list[str]:
         """Selects every control of the modules of the selected controls. Returns the controls selected."""
         return bmaya.maya.posetools.select_module_controls(self.controls)
-
-    def _on_selection_changed(self) -> None:
-        if self.active:
-            self.refresh()
