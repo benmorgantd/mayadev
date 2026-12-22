@@ -11,23 +11,16 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from bmaya.core import usage_report
 from bmaya.maya_ui import theme
 
-EDITOR_COLORS = {"asset_editor": "#4d8fe0", "library": "#d9a441", "rig_template_editor": "#6fbf73",
-                 "rig_panel": "#b07fd6", "skin_brush": "#e0875a", "tool": "#8b8f97"}
-FALLBACK_COLORS = ("#2e9fc4", "#d4537e", "#9aa65a", "#c97fa5")
 EDITOR_LABELS = {"tool": "Menu tools", "library": "Library", "rig_panel": "Rig Panel"}
-PANEL = "#24262a"
-PANEL_LINE = "#3f4248"
-GRID = "#2b2d31"
-AXIS = "#43464c"
 LANE_HEIGHT = 26
 LANE_LABEL_WIDTH = 100
 NICE_STEPS_S = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200)
 
 
 def editor_color(editor: str) -> str:
-    if editor in EDITOR_COLORS:
-        return EDITOR_COLORS[editor]
-    return FALLBACK_COLORS[sum(ord(letter) for letter in editor) % len(FALLBACK_COLORS)]
+    if editor in theme.USAGE_EDITOR_COLORS:
+        return theme.USAGE_EDITOR_COLORS[editor]
+    return theme.USAGE_FALLBACK_COLORS[sum(ord(letter) for letter in editor) % len(theme.USAGE_FALLBACK_COLORS)]
 
 
 def editor_label(editor: str) -> str:
@@ -152,7 +145,7 @@ class LineGraph(QtWidgets.QWidget):
         text_height = painter.fontMetrics().height()
         for fraction in (0.0, 0.5, 1.0):
             y = self._y(top * fraction, top, plot)
-            painter.setPen(QtGui.QPen(QtGui.QColor(AXIS if fraction == 0.0 else GRID), 1.0))
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_AXIS if fraction == 0.0 else theme.USAGE_GRID), 1.0))
             painter.drawLine(QtCore.QPointF(plot.left(), y), QtCore.QPointF(plot.right(), y))
             painter.setPen(muted)
             painter.drawText(QtCore.QRectF(0, y - text_height / 2.0, plot.left() - 6, text_height),
@@ -188,7 +181,7 @@ class LineGraph(QtWidgets.QWidget):
         painter.drawText(QtCore.QRectF(plot.right() + 10 - date_width, plot.bottom() + 6, date_width, text_height),
                          QtCore.Qt.AlignmentFlag.AlignRight, short_date(self._days[-1].day))
         marked = self._hover if self._hover >= 0 else len(self._days) - 1
-        painter.setPen(QtGui.QPen(QtGui.QColor(PANEL), 2.0))
+        painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_PANEL), 2.0))
         painter.setBrush(accent)
         painter.drawEllipse(points[marked], 4.0, 4.0)
         if self._hover >= 0:
@@ -203,7 +196,7 @@ class LineGraph(QtWidgets.QWidget):
         width = metrics.horizontalAdvance(text) + 14.0
         box = QtCore.QRectF(min(max(point.x() - width / 2.0, 0.0), self.width() - width), 0.0, width,
                             metrics.height() + 2.0)
-        painter.setPen(QtGui.QPen(QtGui.QColor(PANEL_LINE), 1.0))
+        painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_PANEL_LINE), 1.0))
         painter.setBrush(QtGui.QColor(theme.GRAPH_NODE_BODY))
         painter.drawRoundedRect(box, 3.0, 3.0)
         painter.setPen(QtGui.QColor(theme.GRAPH_TEXT))
@@ -290,7 +283,7 @@ class SessionLanes(QtWidgets.QWidget):
             x = self._x_of(seconds)
             if x > self.width():
                 break
-            painter.setPen(QtGui.QPen(QtGui.QColor(GRID), 1.0))
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_GRID), 1.0))
             painter.drawLine(QtCore.QPointF(x, 4.0), QtCore.QPointF(x, bottom))
             painter.setPen(muted)
             painter.drawText(QtCore.QRectF(x - 30, bottom + 4, 60, 16), QtCore.Qt.AlignmentFlag.AlignCenter, label)
@@ -459,7 +452,7 @@ class PillRow(QtWidgets.QWidget):
             _empty_text(painter, QtCore.QRectF(self.rect()), "Nothing yet")
             return
         for (label, figure), box in zip(self._items, self._boxes(self.width())):
-            painter.setPen(QtGui.QPen(QtGui.QColor(PANEL_LINE), 1.0))
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_PANEL_LINE), 1.0))
             painter.setBrush(QtGui.QColor(theme.GRAPH_NODE_BODY))
             painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), box.height() / 2.0, box.height() / 2.0)
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT))

@@ -242,8 +242,9 @@ class Helpers(unittest.TestCase):
         self.assertEqual(charts.axis_ticks(40.0)[1][1], "10 s")
 
     def test_editor_colours_are_stable(self):
+        import bmaya.maya_ui.theme as theme
         import bmaya.maya_ui.usagecharts as charts
-        self.assertEqual(charts.editor_color("asset_editor"), charts.EDITOR_COLORS["asset_editor"])
+        self.assertEqual(charts.editor_color("asset_editor"), theme.USAGE_EDITOR_COLORS["asset_editor"])
         self.assertEqual(charts.editor_color("something_new"), charts.editor_color("something_new"))
         self.assertEqual(charts.editor_label("rig_template_editor"), "Rig Template Editor")
         self.assertEqual(charts.editor_label("tool"), "Menu tools")

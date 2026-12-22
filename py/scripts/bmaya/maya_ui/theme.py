@@ -116,6 +116,28 @@ SIDEBAR_BACKGROUND = "#24262a"  # the template editor's properties sidebar: a li
 SIDEBAR_GRAIN_LIGHT = "#ffffff"  # the grain is specks of these two, drawn at a few percent opacity
 SIDEBAR_GRAIN_DARK = "#000000"
 
+# The Data Metrics Viewer (usageviewer.py and its charts). A line, bar or dot takes its editor's colour by name; an editor with no
+# entry takes a fallback by a hash of its name.
+USAGE_EDITOR_COLORS = {"asset_editor": "#4d8fe0", "library": "#d9a441", "rig_template_editor": "#6fbf73",
+                       "rig_panel": "#b07fd6", "skin_brush": "#e0875a", "tool": "#8b8f97"}
+USAGE_FALLBACK_COLORS = ("#2e9fc4", "#d4537e", "#9aa65a", "#c97fa5")
+USAGE_PANEL = SIDEBAR_BACKGROUND
+USAGE_PANEL_LINE = GRAPH_NODE_BORDER
+USAGE_GRID = GRAPH_NODE_BODY
+USAGE_AXIS = GRAPH_PANEL_LINE
+USAGE_INFO_FILL = "#1f3047"    # a picked chip, and the repeated and sequence tags
+USAGE_INFO_TEXT = "#7fb0ee"
+USAGE_ROW_TEXT = "#c9ccd2"     # a sidebar row's id when it is not the picked one
+# A pain point's tag: (pill fill, text, the card's edge and bar). A label reads in a tag's text colour with tone=<tag>.
+USAGE_TAG_STYLES = {
+    "slow": (DARK.warning_fill, DARK.warning_text, DARK.warning),
+    "repeated": (USAGE_INFO_FILL, USAGE_INFO_TEXT, GRAPH_SELECT),
+    "sequence": (USAGE_INFO_FILL, USAGE_INFO_TEXT, GRAPH_SELECT),
+    "retried": (DARK.error_fill, DARK.error_text, DARK.error),
+}
+# The other tones a usage label can take (tone=<name>).
+USAGE_TONES = {"error": GRAPH_ERROR, "ok": GRAPH_OK, "warning": DARK.warning_text}
+
 # Qt's QSS has no variables, so the palette is substituted into this with string.Template ($name).
 _SHEET = string.Template("""
 QWidget
@@ -715,7 +737,116 @@ QProgressBar::chunk
     background: $accent;
     border-radius: ${radius}px;
 }
+
+/* ---- the Data Metrics Viewer (bmaya.maya_ui.usageviewer) ---- */
+
+QFrame#usagePanel, QFrame#usageTile
+{
+    background: $usage_panel;
+    border: 1px solid $usage_panel_line;
+    border-radius: 6px;
+}
+
+QFrame#painCard
+{
+    background: $usage_panel;
+    border: 1px solid $usage_panel_line;
+    border-left: 3px solid $usage_panel_line;
+    border-radius: 6px;
+}
+
+QLabel#panelTitle, QLabel#tileLabel, QLabel#muted
+{
+    color: $usage_muted;
+}
+
+QLabel#tileValue
+{
+    font-size: 15pt;
+    font-weight: 500;
+}
+
+QLabel#heading
+{
+    font-size: 11pt;
+    font-weight: 500;
+}
+
+QLabel#cardTitle
+{
+    font-weight: 500;
+}
+
+QPushButton#chip, QPushButton#range
+{
+    border-radius: 9px;
+    padding: 2px 9px;
+    background: $usage_grid;
+    color: $usage_muted;
+    border: none;
+}
+
+QPushButton#chip:checked
+{
+    background: $usage_info_fill;
+    color: $usage_select;
+}
+
+QPushButton#range
+{
+    border-radius: 4px;
+    padding: 4px 10px;
+}
+
+QPushButton#range:checked
+{
+    background: $usage_select;
+    color: $accent_text;
+}
+
+QFrame#sidebar
+{
+    background: $sidebar;
+    border-right: 1px solid $usage_panel_line;
+}
+
+QFrame#topBar
+{
+    background: $sidebar;
+    border-bottom: 1px solid $usage_panel_line;
+}
+
+QListWidget#actionList
+{
+    background: transparent;
+    border: none;
+}
+
+QLabel#pill
+{
+    border-radius: 9px;
+    padding: 1px 8px;
+    background: $usage_grid;
+    color: $usage_muted;
+}
+
+QLabel#pill[tag="kind"]
+{
+    background: $warning_fill;
+    color: $warning_text;
+}
 """)
+
+
+def _usage_rules() -> str:
+    """The rules that follow from the tags and tones: a tag's pill and card edge, and a label in a tone's colour."""
+    rules = []
+    for tag, (fill, text, edge) in USAGE_TAG_STYLES.items():
+        rules.append(f'QLabel#pill[tag="{tag}"] {{ background: {fill}; color: {text}; }}')
+        rules.append(f'QFrame#painCard[tag="{tag}"] {{ border-left-color: {edge}; }}')
+    tones = USAGE_TONES | {tag: text for tag, (_, text, _) in USAGE_TAG_STYLES.items()}
+    rules += [f'QLabel[tone="{tone}"] {{ color: {color}; }}' for tone, color in tones.items()]
+    return "\n".join(rules)
 
 
 def _draw(path: pathlib.Path, size: int, scale: int, color: str, painter_fn) -> None:
@@ -961,12 +1092,13 @@ def stylesheet(palette: Palette = DARK) -> str:
     folder = icon_folder(palette)
     values = dataclasses.asdict(palette)
     values.update({f"icon_{name}": (folder / f"{name}.png").as_posix() for name in _ICONS})
-    values["radius"] = RADIUS
-    return _SHEET.substitute(values)
+    values.update(radius=RADIUS, sidebar=SIDEBAR_BACKGROUND, usage_panel=USAGE_PANEL, usage_panel_line=USAGE_PANEL_LINE,
+                  usage_grid=USAGE_GRID, usage_muted=GRAPH_TEXT_MUTED, usage_select=GRAPH_SELECT, usage_info_fill=USAGE_INFO_FILL)
+    return _SHEET.substitute(values) + _usage_rules()
 
 
-def set_flag(widget: QtWidgets.QWidget, name: str, value: bool) -> None:
-    """Sets a theme property (error, muted, warning) on a widget that is already shown, and applies it. A property
+def set_flag(widget: QtWidgets.QWidget, name: str, value: bool | str) -> None:
+    """Sets a theme property (error, muted, warning, tone) on a widget that is already shown, and applies it. A property
     is only read again by a polish, and widget.style() hands back a deleted object in a GUI Maya, so the widget's
     own style sheet is set again to the same text, which polishes it."""
     widget.setProperty(name, value)
