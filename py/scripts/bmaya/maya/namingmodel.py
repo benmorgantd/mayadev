@@ -115,9 +115,10 @@ class NamingModel:
             for node, name in parts.items():
                 names += rigmodules.naming.rename_nodes([node], base=name.base, side=OPPOSITE[name.side],
                                                         start_index=name.index)
-        except RuntimeError:
+        except BaseException:
             cmds.undoInfo(closeChunk=True)
-            cmds.undo()   # the nodes renamed before the failure
+            if names:   # an empty chunk is not on the undo queue: an undo then would take back the user's own last edit
+                cmds.undo()   # the nodes renamed before the failure
             self.refresh()
             raise
         cmds.undoInfo(closeChunk=True)
