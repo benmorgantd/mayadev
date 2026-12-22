@@ -11,7 +11,7 @@ from bmaya.core import log
 
 def get_joints_from_json(weights_json_path):
     """Parses a Maya deformerWeights JSON file to extract source joint names."""
-    with open(weights_json_path, 'r') as f:
+    with open(weights_json_path, 'r', encoding='utf-8-sig') as f:
         data = json.load(f)
 
     joints = []
@@ -62,11 +62,9 @@ def save(weights_dir):
                 method="index",
                 format="JSON",
             )
+            log.info("Saved weights for {}".format(dag_name))
         else:
-            log.info(dag_name, " has no skin cluster to save.")
-            it_sel.next()
-
-        log.info("Saved weights for {}".format(dag_name))
+            log.info("{} has no skin cluster to save.".format(dag_name))
 
         it_sel.next()
 

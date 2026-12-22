@@ -167,5 +167,38 @@ class SelectionCenter(unittest.TestCase):
             joint.create_joint_at_selection_center()
 
 
+class WeightIo(unittest.TestCase):
+
+    def setUp(self):
+        import tempfile
+        import shutil
+        import maya.cmds as cmds
+        self.cmds = cmds
+        cmds.file(new=True, force=True)
+        self.folder = tempfile.mkdtemp(prefix="bmaya_weightio_")
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def test_save_goes_on_past_an_object_with_no_skin_cluster(self):
+        import bmaya.maya.rigging.weights.weightio as weightio
+        cmds = self.cmds
+        plain = cmds.polySphere(name="plainSphere")[0]
+        skinned = cmds.polyCube(name="skinnedCube")[0]
+        cmds.select(clear=True)
+        joint = cmds.joint(name="rootJoint")
+        cmds.skinCluster(joint, skinned)
+        cmds.select(plain, skinned, replace=True)
+        weightio.save(self.folder)
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "skinnedCube.json")))
+
+
+    def test_the_joints_of_a_weights_file_are_read_as_utf8(self):
+        import json
+        import bmaya.maya.rigging.weights.weightio as weightio
+        path = os.path.join(self.folder, "mesh.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"deformerWeight": {"weights": [{"source": "épaule_L_JNT"}]}}, handle, ensure_ascii=False)
+        self.assertEqual(weightio.get_joints_from_json(path), ["épaule_L_JNT"])
+
+
 if __name__ == "__main__":
     unittest.main()
