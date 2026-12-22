@@ -62,6 +62,20 @@ The two guides under `py/scripts/docs/guides/` predate this folder:
 - A published attachment doesn't pin a published parent. The asset browser (RigModules D54 phase 8) will need that.
 - The GUI checks under `tests/gui/` were not run for this change, and not in D54 phases 5 to 7.
 
+**Audit of the non-UI code (2026-12-22)**
+
+Fixed, each with a test (see the commits): Mirror Names undoing the user's last edit when its first rename failed, `mirror_joints` raising `IndexError` for a deleted joint, JSON files saved with a byte order mark read as invalid, wrong-shaped project.json, masks, pose files, layout sidecars, batch configs and usage aliases raising `AttributeError`, `KeyError` or `TypeError`, `boundingBoxUtils` never working (API 1 calls on API 2), `find_pole_vector` dividing by zero on a straight limb, `setup_quat_twist` naming and its missing `quatNodes`, `create_axis_visualizer` with a deleted shading group, `matrix_parent_constrain` moving a scaled child or a joint with a joint orient, Create Joint at Selection Center on an empty selection, `weightio.save` skipping the object after an unskinned one, and `version_file` overwriting a newer copy after an old one was deleted.
+
+Found and not fixed:
+
+- **`weightio.save`** names the weight file after the node's partial path, so a namespaced mesh (`hero:body`) gets `hero:body.json`, which Windows refuses, and `load` reads the mesh name back from the file name. A fix has to pick an encoding for the colon and read old files too. Nothing imports `weightio`.
+- **`joint.size_joints`** passes `full_path=True` (not a `listRelatives` flag), assumes a `SKELETON` group and a `BIND_set` set, and fails on an empty set. Hard-coded for the older rig builder.
+- **`mathUtils.setup_ik_twist`** needs every argument (`name=None` fails on `None + "_twist"`). **`reorder_matrix`** rotates 180 degrees about Y for every negative down axis and about X for every negative up axis; read, not checked against Maya, whether `-Y` down is right.
+- **`devreload._tear_down`** runs `cmds.file(new=True, force=True)`, so a reload discards an unsaved scene without asking. By design for a developer's tool; the menu entry does not say so.
+- **`guidepresets.rename_user_preset`** refuses a rename that changes only the case (`os.path.exists` is true for the same file on Windows).
+- **`posesolvers.PoseSolverSession._edit`** does not rescan when the action raises, so a half-done edit shows the old state until the next poll.
+- **`mirror_joints` and `add_twist_joints`** leave the nodes made so far when a Maya command fails midway (the chunk closes, nothing is rolled back).
+
 ## Test coverage
 
 | Area | Tests |
@@ -75,7 +89,8 @@ The two guides under `py/scripts/docs/guides/` predate this folder:
 | Tool registry, checks, `run_tool` | `tests/core/test_core_tool_registry.py` (54 tests): plain Python |
 | Editors, `build_menus` | `tests/core/test_maya_tool_editors.py` (28 tests): mayapy, offscreen, no plugin. `build_menus` runs with the menu drawing replaced, because standalone Maya has no `MayaWindow` |
 | Menu layout and tools | `tests/rigging/rigmodules_menu` (43 tests): the layout checks run in plain Python, `check_calls` over the repo registry needs mayapy, the tool runs need the plugin |
-| Nothing | The reload half of `devreload`, `qtbase` apart from what the editors use, `rigging/` apart from the joint menu tools, `modeling/`, `util/`, `batch/` |
+| Some | `maya/util` (bounding boxes, metadata, the pole vector, quat twist, the matrix constraint) and `weightio` in `tests/core/test_maya_util.py`, `fileUtils` and the batch configuration in plain Python |
+| Nothing | The reload half of `devreload`, `qtbase` apart from what the editors use, `rigging/` apart from the joint menu tools and `weightio`, `modeling/`, the rest of `util/`, the rest of `batch/` |
 
 ## Proposed tests
 
