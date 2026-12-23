@@ -12,13 +12,13 @@ import dataclasses
 import importlib
 import inspect
 import json
-import os
 import re
 import types
 import typing
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 
 from bmaya.core import usage
+from bmaya.core.util import jsonfile
 
 JsonValue = typing.Union[None, bool, int, float, str, list, dict]
 
@@ -595,12 +595,9 @@ def _read_json(path: str, current: int, updates: Mapping[int, Callable[[dict], N
     """Reads a file, then runs its version updates. Stops early only when the file isn't JSON or its version
     can't be read, because nothing after that means anything."""
     try:
-        with open(path, encoding="utf-8-sig") as handle:
-            text = handle.read()
+        data = jsonfile.read(path)
     except FileNotFoundError:
         raise FileNotFoundError(f"The tool file '{path}' does not exist") from None
-    try:
-        data = json.loads(text)
     except json.JSONDecodeError as err:
         raise ToolDataError([Issue("", f"not valid JSON: {err}")], path) from None
     if not isinstance(data, dict):
@@ -613,19 +610,5 @@ def _read_json(path: str, current: int, updates: Mapping[int, Callable[[dict], N
 
 
 def _write_json(path: str, data: dict) -> None:
-    """Serializes first, so a value that can't be written fails before the file is touched, then writes a temp
-    file in the same folder and replaces the original with it, so a crash can't leave a truncated file."""
-    text = json.dumps(data, indent=4, ensure_ascii=False) + "\n"
-    temp = f"{path}.tmp"
-    try:
-        with open(temp, "w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp, path)
-    except BaseException:
-        try:
-            os.remove(temp)
-        except OSError:
-            pass
-        raise
+    """Four-space indent, keys in the order given and non-ASCII text left as it is."""
+    jsonfile.write(path, data, indent=4, ensure_ascii=False, sync=True)

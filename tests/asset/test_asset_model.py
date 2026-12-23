@@ -7,13 +7,12 @@ Run with tests/asset/run.bat, or: python -m unittest discover -s tests/asset -p 
 import datetime
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import projects  # noqa: E402  (also adds py/scripts)
 
 from bmaya.core.asset import Asset, AssetError, AssetIdError, AssetLook, Project, ProjectError, Registry  # noqa: E402
 from bmaya.core.asset import LookRecord, RecordError, RigRecord, RigRef, SkeletonRef  # noqa: E402
@@ -86,17 +85,11 @@ class TempRoot(unittest.TestCase):
     to a temporary folder, and source control calls are recorded."""
 
     def setUp(self):
-        temp = tempfile.mkdtemp(prefix="bmaya_asset_")
-        self.addCleanup(shutil.rmtree, temp, True)
-        self.root = os.path.join(temp, "projects")
-        self.versions_dir = os.path.join(temp, "local_versions")
-        patcher = mock.patch.dict(os.environ, {versions.VERSIONS_DIR_ENV: self.versions_dir})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        temp = projects.temp_projects(self, "bmaya_asset_", root_env=False)
+        self.root, self.versions_dir, self.project = temp.root, temp.versions, temp.project
         self.source_control = RecordingSourceControl()
         sourcecontrol.set_current(self.source_control)
         self.addCleanup(sourcecontrol.set_current, sourcecontrol.SourceControl())
-        self.project = Project.create(os.path.join(self.root, "shooter", "main"))
 
     def create(self, asset_id=HERO, asset_type="Character", skeletons=(), rigs=(), looks=()):
         """An asset with skeletons (an empty skeleton.json each), and rigs and looks on its "default" skeleton."""

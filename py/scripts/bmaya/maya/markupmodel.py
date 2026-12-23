@@ -2,7 +2,7 @@
 that edit it across all of the selected joints (RigModules design/asset-editor.md, D61).
 
 No Qt. A view connects to changed and reads summary, fields, marked, unmarked, controls, usages and warnings. Joint
-markup is edited through RigModules' rigJointMarkup. Control markup is shown and never edited, because the build owns it
+markup is read and edited through rigmodules.markup. Control markup is shown and never edited, because the build owns it
 and it is unique per rig (RigModules D25). The model reads the scene only while it is active, which the window sets for
 the tab that is showing, so selecting in a big scene costs nothing when the tab is not.
 
@@ -12,23 +12,26 @@ namespace the same pair is refused before it touches anything.
 
 from __future__ import annotations
 
-import json
+import dataclasses
 
 import maya.cmds as cmds
+import rigmodules.markup
 import rigmodules.query
 
+import bmaya.core.constants
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.observable
 import bmaya.core.prompts
 import bmaya.maya.assettools
 import bmaya.maya.posetools
 from bmaya.core.fieldset import FieldSpec, FieldState, combine
-from bmaya.core.nodenames import namespace_of
+from bmaya.maya.tabmodel import TabModel
+from bmaya.maya.util.undo import undo_chunk
 
-SIDES = ("Center", "Left", "Right")
 JOINT_FIELDS = (
     FieldSpec("usage", "Usage", "text", tip="What the joint is, for example upperArm. Templates select joints by it."),
-    FieldSpec("side", "Side", "choice", SIDES),
+    FieldSpec("side", "Side", "choice", bmaya.core.constants.SIDES),
     FieldSpec("export", "Export", "bool", tip="The joint is exported to the engine."),
     FieldSpec("skin", "Skin", "bool", tip="The joint is a skin joint."),
 )
@@ -36,12 +39,11 @@ MAX_SELECTED = 2000   # a bigger selection is not read: select all costs nothing
 MAX_CONTROLS_LISTED = 200
 
 
-class MarkupModel:
+class MarkupModel(TabModel):
     """The markup of the selection. changed emits with no arguments after a read."""
 
     def __init__(self, selection_changed: bmaya.core.observable.Event) -> None:
-        self.changed = bmaya.core.observable.Event()
-        self.active = False
+        super().__init__(selection_changed)
         self.joints: list[str] = []                 # the selected joints, long names, in selection order
         self.marked: dict[str, dict] = {}           # the marked ones among them, with their markup
         self.unmarked: list[str] = []
@@ -52,15 +54,8 @@ class MarkupModel:
         self.warnings: list[str] = []
         self.summary = ""
         self._scene: dict[str, dict] = {}           # every marked joint in the scene, long name to markup
-        selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
-
-    def set_active(self, active: bool) -> None:
-        """A view calls it with True while the tab shows (and reads the selection then), False when it hides."""
-        self.active = active
-        if active:
-            self.refresh()
 
     def refresh(self) -> None:
         """Reads the selection and the scene's markup again."""
@@ -97,11 +92,8 @@ class MarkupModel:
     def _read_scene(self) -> dict[str, dict]:
         """The markup of every marked joint in the scene, by long name: one command, so a selection change in a
         scene with many joints stays cheap."""
-        joints = cmds.ls(type="joint", long=True) or []
-        if not joints:
-            return {}
-        raw = cmds.rigJointMarkup(*joints, query=True) or []
-        return {joint: json.loads(text) for joint, text in zip(joints, raw) if text}
+        markups = rigmodules.markup.get_markup(cmds.ls(type="joint", long=True) or [])
+        return {joint: dataclasses.asdict(markup) for joint, markup in markups.items() if markup is not None}
 
     def _read_controls(self, nodes: list[str]) -> list[rigmodules.query.RigControl]:
         controls = []
@@ -120,13 +112,13 @@ class MarkupModel:
         """The joints that share a (namespace, side, usage), keyed by it. The build fails on them."""
         holders: dict[tuple[str, str, str], list[str]] = {}
         for joint, markup in scene.items():
-            holders.setdefault((namespace_of(joint), markup["side"], markup["usage"]), []).append(joint)
+            holders.setdefault((bmaya.core.nodenames.namespace_of(joint), markup["side"], markup["usage"]), []).append(joint)
         return {key: joints for key, joints in sorted(holders.items()) if len(joints) > 1}
 
     @classmethod
     def _duplicate_warnings(cls, scene: dict[str, dict]) -> list[str]:
         return [f"{len(joints)} joints share side {side} and usage {usage!r}: "
-                + ", ".join(joint.rsplit("|", 1)[-1] for joint in joints)
+                + ", ".join(bmaya.core.nodenames.short_name(joint) for joint in joints)
                 for (_namespace, side, usage), joints in cls._duplicate_groups(scene).items()]
 
     # ---- editing ---------------------------------------------------------------------------
@@ -143,7 +135,7 @@ class MarkupModel:
         value = self._check_value(name, value)
         if name in ("usage", "side"):
             self._check_unique({joint: {**self.marked[joint], name: value} for joint in targets})
-        self._undoable("Set Joint Markup", lambda: cmds.rigJointMarkup(*targets, edit=True, **{name: value}))
+        self._undoable("Set Joint Markup", lambda: rigmodules.markup.edit_markup(targets, **{name: value}))
         self.refresh()
 
     def add_markup(self, usage: str, side: str = "Center", export: bool = True, skin: bool = True,
@@ -165,7 +157,7 @@ class MarkupModel:
 
         def create() -> None:
             for joint, name in zip(targets, usages):
-                cmds.rigJointMarkup(joint, usage=name, side=side, export=bool(export), skin=bool(skin))
+                rigmodules.markup.add_markup(joint, rigmodules.markup.JointMarkup(name, side, bool(export), bool(skin)))
 
         self._undoable("Add Joint Markup", create)
         self.refresh()
@@ -177,12 +169,12 @@ class MarkupModel:
         targets = list(self.marked)
         if not targets:
             raise RuntimeError("None of the selected joints has markup.")
-        self._undoable("Remove Joint Markup", lambda: cmds.rigJointMarkup(*targets, remove=True))
+        self._undoable("Remove Joint Markup", lambda: rigmodules.markup.remove_markup(targets))
         self.refresh()
         return targets
 
     def mirror_joints(self) -> list[str]:
-        """Mirrors the selected _L_JNT joints onto _R_JNT joints (assettools.mirror_joints)."""
+        """Mirrors the selected Left joints onto the Right (assettools.mirror_joints)."""
         if not self.joints:
             raise RuntimeError("Select joints.")
         mirrored = bmaya.maya.assettools.mirror_joints(self.joints)
@@ -205,8 +197,8 @@ class MarkupModel:
                 raise RuntimeError("A usage can't be empty.")
             return value.strip()
         if name == "side":
-            if value not in SIDES:
-                raise RuntimeError(f"The side must be one of {', '.join(SIDES)}, not {value!r}.")
+            if value not in bmaya.core.constants.SIDES:
+                raise RuntimeError(f"The side must be one of {', '.join(bmaya.core.constants.SIDES)}, not {value!r}.")
             return value
         return bool(value)
 
@@ -219,18 +211,11 @@ class MarkupModel:
                             "usage": values.get("usage", final.get(joint, {}).get("usage"))}
         for (_namespace, side, usage), joints in self._duplicate_groups(final).items():
             if any(joint in changes for joint in joints):
-                names = ", ".join(joint.rsplit("|", 1)[-1] for joint in joints)
+                names = ", ".join(bmaya.core.nodenames.short_name(joint) for joint in joints)
                 raise RuntimeError(f"That would give {len(joints)} joints side {side} and usage {usage!r}, and a side "
                                    f"and usage must be unique on a skeleton: {names}")
 
     @staticmethod
     def _undoable(name: str, command) -> None:
-        cmds.undoInfo(openChunk=True, chunkName=name)
-        try:
+        with undo_chunk(name):
             command()
-        finally:
-            cmds.undoInfo(closeChunk=True)
-
-    def _on_selection_changed(self) -> None:
-        if self.active:
-            self.refresh()

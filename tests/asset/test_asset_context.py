@@ -7,11 +7,11 @@ Run with tests/asset/run.bat, or: python -m unittest discover -s tests/asset -p 
 import os
 import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import projects  # noqa: E402  (also adds py/scripts)
 
 from bmaya.core.asset import Asset, AssetError, AssetIdError, Project, RigRef, SkeletonRef  # noqa: E402
 from bmaya.core.asset import catalog, context as context_module  # noqa: E402
@@ -26,14 +26,7 @@ OTHER = "puzzle\\levels\\props\\gem"
 class ContextBase(unittest.TestCase):
 
     def setUp(self):
-        temp = tempfile.mkdtemp(prefix="bmaya_asset_context_")
-        self.addCleanup(shutil.rmtree, temp, True)
-        self.root = os.path.join(temp, "projects")
-        patcher = mock.patch.dict(os.environ, {"RIGGING_PROJECT_DIR": self.root,
-                                               "BMAYA_VERSIONS_DIR": os.path.join(temp, "versions")})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        Project.create(os.path.join(self.root, "shooter", "main"))
+        self.root = projects.temp_projects(self, "bmaya_asset_context_").root
         self.hero = Asset.create(HERO, "Character")
         self.addCleanup(self.stop_context)
 

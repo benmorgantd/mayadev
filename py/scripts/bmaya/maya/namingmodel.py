@@ -14,37 +14,36 @@ from __future__ import annotations
 import maya.cmds as cmds
 import rigmodules.naming
 
+import bmaya.core.constants
+import bmaya.core.nodenames
 import bmaya.core.observable
+from bmaya.maya.tabmodel import TabModel
 
 SIDES = ("Left", "Right", "Center")
-OPPOSITE = {"Left": "Right", "Right": "Left"}
 MAX_SELECTED = 2000   # a bigger selection is not read
 
 
-class NamingModel:
+class NamingModel(TabModel):
     """The naming of the selection. changed emits with no arguments after a read.
 
     base, side and start_index are what the view shows and the user edits. A selection change fills base and side from
     the first selected node that is already in the convention, and leaves them alone when none is."""
 
     def __init__(self, selection_changed: bmaya.core.observable.Event) -> None:
-        self.changed = bmaya.core.observable.Event()
-        self.active = False
+        super().__init__(selection_changed)
         self.nodes: list[str] = []           # the selected nodes, long names, in selection order
         self.base = ""
         self.side = "Center"
         self.start_index = 0
         self.summary = ""
-        selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
 
     def set_active(self, active: bool) -> None:
-        """A view calls it with True while the tab shows (and reads the selection then), False when it hides."""
-        self.active = active
+        """As TabModel.set_active. Selection order tracking is turned on, for numbering in the order picked."""
         if active:
             cmds.selectPref(trackSelectionOrder=True)
-            self.refresh()
+        super().set_active(active)
 
     def refresh(self) -> None:
         """Reads the selection again, and fills base, side and the start index from its first named node."""
@@ -64,14 +63,14 @@ class NamingModel:
     def _summary(self) -> str:
         if not self.nodes:
             return "Select joints, rig controls, modules, constraints or meshes."
-        leaf = self.nodes[0].rsplit("|", 1)[-1]
+        leaf = bmaya.core.nodenames.short_name(self.nodes[0])
         more = f" and {len(self.nodes) - 1} more" if len(self.nodes) > 1 else ""
         return f"{len(self.nodes)} node(s): {leaf}{more}"
 
     @staticmethod
     def _parse(node: str) -> rigmodules.naming.RigName | None:
         try:
-            return rigmodules.naming.parse(node.rsplit("|", 1)[-1])   # the query reads a name, not a DAG path
+            return rigmodules.naming.parse(bmaya.core.nodenames.short_name(node))   # the query reads a name, not a DAG path
         except RuntimeError:   # a node with no name the convention can read, such as a mesh
             return None
 
@@ -106,16 +105,16 @@ class NamingModel:
         parts = {node: self._parse(node) for node in self.nodes}
         for node, name in parts.items():
             if name is None:
-                raise RuntimeError(f"{node.rsplit('|', 1)[-1]} is not in the naming convention. Rename it first.")
-            if name.side not in OPPOSITE:
-                raise RuntimeError(f"{node.rsplit('|', 1)[-1]} is on the Center, so it has no other side.")
+                raise RuntimeError(f"{bmaya.core.nodenames.short_name(node)} is not in the naming convention. Rename it first.")
+            if name.side not in bmaya.core.constants.OPPOSITE_SIDES:
+                raise RuntimeError(f"{bmaya.core.nodenames.short_name(node)} is on the Center, so it has no other side.")
         names: list[str] = []
         cmds.undoInfo(openChunk=True, chunkName="Mirror Names")
         try:
             for node, name in parts.items():
-                names += rigmodules.naming.rename_nodes([node], base=name.base, side=OPPOSITE[name.side],
+                names += rigmodules.naming.rename_nodes([node], base=name.base, side=bmaya.core.constants.OPPOSITE_SIDES[name.side],
                                                         start_index=name.index)
-        except BaseException:
+        except Exception:   # not only RuntimeError: any failure must close the chunk and take the renames back
             cmds.undoInfo(closeChunk=True)
             if names:   # an empty chunk is not on the undo queue: an undo then would take back the user's own last edit
                 cmds.undo()   # the nodes renamed before the failure
@@ -124,7 +123,3 @@ class NamingModel:
         cmds.undoInfo(closeChunk=True)
         self.refresh()
         return names
-
-    def _on_selection_changed(self) -> None:
-        if self.active:
-            self.refresh()

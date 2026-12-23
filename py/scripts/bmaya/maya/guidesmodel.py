@@ -11,7 +11,6 @@ presets/rigging/guides folder. Making one from the selected guides writes a file
 
 from __future__ import annotations
 
-import contextlib
 import json
 
 import maya.cmds as cmds
@@ -19,47 +18,32 @@ import maya.cmds as cmds
 import bmaya.core.asset.context
 import bmaya.core.asset.guidefields
 import bmaya.core.asset.guidepresets
+import bmaya.core.nodenames
 import bmaya.core.observable
 import bmaya.maya.assettools
+from bmaya.maya.util.undo import undo_chunk
+from bmaya.maya.tabmodel import TabModel
 
 Preset = bmaya.core.asset.guidepresets.Preset
 
 
-@contextlib.contextmanager
-def undo_chunk(name: str):
-    """One undo step for everything inside, so a tool over several guides is undone at once."""
-    cmds.undoInfo(openChunk=True, chunkName=name)
-    try:
-        yield
-    finally:
-        cmds.undoInfo(closeChunk=True)
-
-
-class GuidesModel:
+class GuidesModel(TabModel):
     """The guides of the scene. changed emits with no arguments after a read.
 
     guides is one dict per guide, as getRigGuides returns them (name, kind, side, jointCount, parent, warnings).
     selected is the names of the guides the selection touches: a guide's pins and joints carry its name."""
 
     def __init__(self, context: bmaya.core.asset.context.AssetContext, selection_changed: bmaya.core.observable.Event) -> None:
-        self.changed = bmaya.core.observable.Event()
+        super().__init__(selection_changed)
         self.context = context
-        self.active = False
         self.guides: list[dict] = []
         self.selected: list[str] = []
         self.presets: list[Preset] = []
         self.summary = ""
         self.display_size = 2.0
         self._scrubbing = False
-        selection_changed.connect(self._on_selection_changed)
 
     # ---- reading ---------------------------------------------------------------------------
-
-    def set_active(self, active: bool) -> None:
-        """A view calls it with True while the tab shows (and reads the scene then), False when it hides."""
-        self.active = active
-        if active:
-            self.refresh()
 
     def project_root(self) -> str | None:
         """The folder of the asset's project, or None with no asset. User presets live below it."""
@@ -88,7 +72,7 @@ class GuidesModel:
         for guide in self.guides:
             name = guide["name"]
             for child in cmds.listRelatives(name, children=True, type="transform", fullPath=True) or []:
-                short = child.rsplit("|", 1)[-1]
+                short = bmaya.core.nodenames.short_name(child)
                 nodes = [child]
                 if short.startswith(name + "_socket"):
                     hidden = not cmds.listRelatives(child, children=True, type="transform")
@@ -108,7 +92,7 @@ class GuidesModel:
             cmds.undoInfo(stateWithoutFlush=True)
 
     def _selected_guides(self) -> list[str]:
-        selected = {node.rsplit("|", 1)[-1] for node in cmds.ls(selection=True, long=True) or []}
+        selected = {bmaya.core.nodenames.short_name(node) for node in cmds.ls(selection=True, long=True) or []}
         # The longest names first, so "arm_00_L_GDE_pin1" is matched by arm_00_L_GDE and not by a shorter guide's name.
         names = sorted((guide["name"] for guide in self.guides), key=len, reverse=True)
         found = {name for node in selected for name in names if node == name or node.startswith(name + "_")}
@@ -230,15 +214,12 @@ class GuidesModel:
         after a rename) and returns each command's result. Every rule is RigModules': a refusal raises and the step so far stays."""
         results: list[object] = []
         picked = cmds.ls(selection=True) or []
-        cmds.undoInfo(openChunk=True, chunkName="Edit guide properties")
-        try:
+        with undo_chunk("Edit guide properties"):
             for call in calls:
                 results.append(getattr(cmds, call.command)(call.guide, **call.flags))
             # The selection is inside the chunk: outside it, the first undo would only undo the selecting.
             renamed = {call.guide: result for call, result in zip(calls, results) if call.command in bmaya.core.asset.guidefields.RENAMING_COMMANDS}
             cmds.select(self._reselection(picked, renamed), replace=True)
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh()
         return results
 
@@ -329,9 +310,3 @@ class GuidesModel:
         renamed = bmaya.core.asset.guidepresets.rename_user_preset(root, preset, new_name)
         self.refresh()
         return renamed
-
-    # ---- events ----------------------------------------------------------------------------
-
-    def _on_selection_changed(self) -> None:
-        if self.active:
-            self.refresh()

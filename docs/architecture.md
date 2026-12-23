@@ -117,8 +117,8 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `core/tool_registry.py` | The tool registry and layout files, Maya-free: the dataclasses (`Tool`, `ToolCall`, `Registry`, `Layout` and its items), the check pass, version updates, atomic read and write, `run_tool` ([`tools.md`](tools.md)) |
 | `core/tool_registry_edit.py` | `RegistryEditSession`: the Registry Editor's state and commands with no Qt (picked tool, edits, unsaved flag, status, checked save), and the call picker's `list_modules`, `list_functions` and `import_module` ([`tools.md`](tools.md#editors)) |
 | `core/decorators.py` | `decorator_maker`, `log_fn_duration` |
-| `core/constants.py` | Naming constants of the older rig builder (see [`status.md`](status.md)) |
-| `core/util/` | `version_file` (a `.Versions` folder beside a file), `firstOrDefault` |
+| `core/constants.py` | `SIDES` and `OPPOSITE_SIDES`, and the naming constants of the older rig builder (see [`status.md`](status.md)) |
+| `core/util/` | `jsonfile` (JSON read and atomic write), `forward_slashes`, `version_file` (a `.Versions` folder beside a file), `firstOrDefault` |
 | `core/batch/base_batch_framework.py` | `BaseBatchEnvironment`, `BaseBatchPackage` |
 | `maya/startup.py` | `register()`: the Maya layer's registration pass |
 | `maya/constants.py` | `MAYADEV_ROOT`, the toolset paths, `MenuSpec`, `MENUS` and `menu_layout_paths`, `RIGMODULES_PLUGIN`, `IS_BATCH` |
@@ -141,10 +141,12 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya/devreload.py` | Reload and unload RigModules, and the reload hooks slot |
 | `maya/eventsregistry.py` | `EventsRegistry`, `EventType`, `pause_callbacks` |
 | `maya/batch/` | `MayaBatchEnvironment`, `MayaStandaloneBatchPackage`, `run_batch_test` |
+| `maya/tabmodel.py` | `TabModel`, what the Asset Editor's tab view-models share: `changed`, reading only while the tab shows, and `end_scrub` (called when the tab hides, so a drag cut short leaves no undo chunk open) |
+| `maya/util/undo.py` | `undo_chunk`, one undo step over several commands |
 | `maya/rigging/`, `maya/modeling/`, `maya/util/` | Skinning, joint authoring and generic Maya helpers, mostly older code ([`status.md`](status.md)) |
 | `maya_ui/startup.py` | `register()`: the UI layer's registration pass |
 | `maya_ui/prompter.py` | `QtPrompter`, `FormDialog` |
-| `maya_ui/host.py` | Maya as the host of a window: `parent_window`, `show` (one window per object name, optionally docked), `dock_control_name`, `defer`. With `menus.py`, the only file in `maya_ui` that imports Maya |
+| `maya_ui/host.py` | Maya as the host of a window: `parent_window`, `show` (one window per object name, optionally docked), `dock_control_name`, `defer`, `call_later`, `delete_at_maya_exit`. With `menus.py`, the only file in `maya_ui` that imports Maya |
 | `maya_ui/publishedload.py` | `PublishedLoader` (rig and look publish drop-downs and Load), `LoadPublishedWindow` and `show_window` |
 | `maya_ui/rigpanel.py` | `RigPanel`, the active rig panel's window over a `RigPanelSession`, and `show_window` (docked) |
 | `maya_ui/driver_picker.py` | `DriverPicker`, the Add Driver dialog: a section per rig, a tree per side, one search, suggestions, add from selection, add to mirror |
@@ -156,15 +158,15 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya_ui/posesolvers.py` | The Pose Solvers editor's window over a `PoseSolverSession`, its New and Edit solver dialog, and `show_window` (docked) |
 | `maya_ui/filtercombo.py` | `FilterCombo`, the one searchable combo: type words in any order to filter, Tab takes the first match |
 | `maya_ui/addsearch.py` | `AddSearch`, the Rig Template Editor's Tab popup: a search field over the Add menu's entries, filtered with `bmaya.core.textfilter` |
-| `maya_ui/helpmenu.py` | `add_menu`, `add_action`, `add_help_menu` and the `mayadev_doc` and `rigmodules_doc` links: the menus and the Help menu every editor shares |
+| `maya_ui/menuactions.py` | `add_menu`, `add_submenu` and `add_action`: every menu and menu action, built with a parent |
+| `maya_ui/helpmenu.py` | `add_help_menu` and the `mayadev_doc` and `rigmodules_doc` links: the Help menu every editor shares |
 | `maya_ui/assetwidgets.py` | `AssetPicker`, `OwnerCombo` and `MixedFieldForm`: the Asset Editor's reusable widgets, over plain lists and `FieldSpec`s |
 | `maya_ui/filetiles.py` | `FileTilesView`, `TileFlow`, `FileTileWidget`, `SelectionBar` and `InfoPane`: the Asset Editor's Files tab as a wrapping grid of tiles, over `FileTile` |
 | `maya_ui/librarybrowser.py` | `LibraryBrowser`, the library browser's window over a `LibrarySession` (one `QTableView` as List or Details, search, filter menu, scope and apply, save, context menu), `EditMetaDialog`, and `show_window` (docked) |
 | `maya_ui/menus.py` | The Maya menus (`ToolMenu`, `build_menus`, `delete_plugin_menus`, `reload_menus`) and the Menu Editor |
-| `maya_ui/widgets.py` | `field_widget`, `show_value` and `read_value` (an editor chosen by a type hint), `DataclassForm`, `SignatureForm`, `ListModel` (a Qt item model over a list), `TagsEdit` (a line of comma-separated tags that completes the one being typed), `NoticeBar` (a one-line note with an icon that opens the whole text) and `scroll_page` (a page in a scroll area) |
+| `maya_ui/widgets.py` | `field_widget`, `show_value` and `read_value` (an editor chosen by a type hint), `DataclassForm`, `SignatureForm`, `ListModel` (a Qt item model over a list), `TagsEdit` (a line of comma-separated tags that completes the one being typed), `NoticeBar` (a one-line note with an icon that opens the whole text), `StatusLine` and `run_command` (how a window runs an action and says what became of it) and `scroll_page` (a page in a scroll area) |
 | `maya_ui/qtbase.py` | Window, widget, tree, dialog and progress window base classes |
 | `maya_ui/tool_registry_editor.py` | The Registry Editor window, widgets over a `RegistryEditSession` |
-| `maya_ui/namingTool/` | A small naming window |
 
 ## A tool call, end to end
 
@@ -195,9 +197,9 @@ Where a file lives is kept apart from how it is read and written.
 
 - Plain functions that take arguments, with `*_interactive` entry points that take their scope from the session (the active rig, the selection, the playback range) and ask for the rest through a `Prompter`. Batch jobs call the plain ones. No `bmaya.maya` code opens a dialog.
 - Long names in command calls, keyword arguments for flags: `cmds.saveRigControlShapes(rig_root, file=path)`.
-- Windows paths go to RigModules commands with forward slashes (`path.replace("\\", "/")`), because a backslash in a command string is an escape.
+- Windows paths go to RigModules commands with forward slashes (`bmaya.core.util.paths.forward_slashes`), because a backslash in a command string is an escape.
 - Maya's API 2 (`maya.api.OpenMaya`) for new code. Older files use API 1 or mix the two ([`status.md`](status.md)).
-- A write is atomic where it matters: JSON goes through a `.tmp` file and `os.replace`, and JSON keys are sorted with one item per line so files diff and merge cleanly under Perforce.
+- A write is atomic where it matters: JSON goes through `bmaya.core.util.jsonfile.write` (a `.tmp` file and `os.replace`), and asset files sort their keys with one item per line so files diff and merge cleanly under Perforce.
 - Errors say what to do next: `"{id} has no asset.json at {folder}. Create it with New Asset first."`
 
 ## Recipes

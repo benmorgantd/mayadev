@@ -12,7 +12,8 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 try:
     import maya.standalone
@@ -26,13 +27,8 @@ class EditorTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if maya is None:
-            raise unittest.SkipTest("needs mayapy")
-        # The QApplication comes first: standalone Maya otherwise starts a QCoreApplication, which can't host
-        # widgets, and creating one then aborts the process.
-        from PySide6 import QtWidgets
-        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        maya.standalone.initialize(name="python")
+        mayaenv.qapp()   # before standalone (support.mayaenv)
+        mayaenv.standalone()
 
     def setUp(self):
         self.temp = tempfile.mkdtemp(prefix="bmaya_editors_")
@@ -50,6 +46,15 @@ class MenuEditor(EditorTest):
     def editor(self):
         import bmaya.maya_ui.menus as tool_menu
         return tool_menu.ToolMenuEditorWindow(parent=None)
+
+    def test_the_filter_takes_every_word_in_any_order(self):
+        window = self.editor()
+        tool = window.registry.tools["rigmodules.pose.flip"]
+        words = f"{tool.name} {tool.short_name}".split()
+        window.search_input.setText(" ".join(reversed(words)).upper())
+        shown = [window.tool_list.item(i) for i in range(window.tool_list.count()) if not window.tool_list.item(i).isHidden()]
+        self.assertIn("rigmodules.pose.flip", [item.toolTip() for item in shown])
+        self.assertLess(len(shown), window.tool_list.count())
 
     def test_a_layout_round_trips_through_the_tree(self):
         from bmaya.core import tool_registry as tr

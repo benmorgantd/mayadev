@@ -10,29 +10,19 @@ import sys
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
-
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    import maya.cmds as cmds
-    if not hasattr(cmds, "about"):
-        maya.standalone.initialize(name="python")
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.standalone()
+    mayaenv.require_rigmodules()
     global bmaya
     import bmaya.core.asset.context
     import bmaya.core.asset.guidepresets
     import bmaya.core.observable
     import bmaya.maya.guidesmodel
+    import bmaya.maya.util.undo
 
 
 class FakeCmds:
@@ -124,9 +114,10 @@ class GuidesModelProperties(unittest.TestCase):
     def model(self, guides, selected):
         fake = FakeCmds(guides)
         fake.selection = list(selected)
-        patcher = mock.patch.object(bmaya.maya.guidesmodel, "cmds", fake)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for module in (bmaya.maya.guidesmodel, bmaya.maya.util.undo):   # the model's commands, and its undo chunks
+            patcher = mock.patch.object(module, "cmds", fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         context = bmaya.core.asset.context.AssetContext(os.path.join(os.path.dirname(__file__), "no_projects"))
         model = bmaya.maya.guidesmodel.GuidesModel(context, bmaya.core.observable.Event())
         with mock.patch.object(bmaya.core.asset.guidepresets, "list_presets", return_value=[]):

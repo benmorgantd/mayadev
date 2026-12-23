@@ -10,7 +10,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from bmaya.core.rigtemplate import graph as rig_graph
 from bmaya.core.rigtemplate import layout
-from bmaya.maya_ui import theme
+from bmaya.maya_ui import menuactions, theme
 from bmaya.maya_ui.graphview import items
 
 MOVE_EPSILON = 0.01
@@ -315,9 +315,7 @@ class GraphScene(QtWidgets.QGraphicsScene):
         menu.addSection(title)
         actions = []
         for name in names:
-            action = QtGui.QAction(name, menu)   # built explicitly: addAction(text) returns a deleted object in a GUI Maya
-            menu.addAction(action)
-            actions.append(action)
+            actions.append(menuactions.add_action(menu, name))
         chosen = menu.exec(QtGui.QCursor.pos())
         return chosen.text() if chosen is not None else None
 

@@ -25,6 +25,8 @@ import bmaya.core.log
 import bmaya.core.observable
 from bmaya.core.nodenames import split_node
 from bmaya.core.asset.posefiles import SolverFile
+from bmaya.core.util.paths import forward_slashes
+from bmaya.core.util import jsonfile
 
 SOLVER_TYPE = "rigPoseSolver"
 GHOST_TYPE = "rigControlNode"
@@ -420,9 +422,7 @@ def write_sidecar(pose_file: str, entry: dict) -> str:
     """Writes the solver list beside pose_file (a list of the one entry) and returns its path."""
     path = sidecar_path(pose_file)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump([entry], handle, indent=2)
-        handle.write("\n")
+    jsonfile.write(path, [entry], indent=2)
     return path
 
 
@@ -454,8 +454,7 @@ def save_solver_list(commands: Any, node: str, pose_file: str) -> str | None:
 def read_json(file: str) -> object:
     """The parsed JSON of a file. Raises PoseSolverError when it cannot be read or parsed."""
     try:
-        with open(file, encoding="utf-8-sig") as handle:
-            return json.load(handle)
+        return jsonfile.read(file)
     except (OSError, ValueError) as error:
         raise PoseSolverError(f"{file} cannot be read as JSON: {error}") from error
 
@@ -1139,7 +1138,7 @@ class PoseSolverSession:
     def save(self, file: str) -> str:
         """Writes the solver's poses to file. Not undoable. Returns the path the command wrote."""
         solver = self._need_solver()
-        saved = self.commands.saveRigSolverPoses(solver.node, file=file.replace("\\", "/")) or file
+        saved = self.commands.saveRigSolverPoses(solver.node, file=forward_slashes(file)) or file
         self.write_solver_list(saved)
         return saved
 
@@ -1152,13 +1151,13 @@ class PoseSolverSession:
     def load(self, file: str) -> str:
         """Replaces the solver's poses with the file's, in one undo step. Returns 'ok' or 'idMismatch'."""
         solver = self._need_solver()
-        return self._edit("Load poses", lambda: self.commands.loadRigSolverPoses(solver.node, file=file.replace("\\", "/")),
+        return self._edit("Load poses", lambda: self.commands.loadRigSolverPoses(solver.node, file=forward_slashes(file)),
                           lambda result: [])
 
     # --- a new solver
 
     def _create_with_commands(self, solvers: list[dict], namespace: str, template_file: str | None = None) -> list[str]:
-        kwargs = {"templateFile": template_file.replace("\\", "/")} if template_file else {}
+        kwargs = {"templateFile": forward_slashes(template_file)} if template_file else {}
         return list(self.commands.createRigPoseSolvers(solvers=json.dumps(solvers), namespace=namespace, **kwargs) or [])
 
     def create_namespace(self) -> str | None:

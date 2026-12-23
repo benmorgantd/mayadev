@@ -15,7 +15,7 @@ import bmaya.core.log
 import bmaya.core.nodenames
 import bmaya.core.posesolvers
 import bmaya.core.prompts
-from bmaya.maya_ui import filtercombo, helpmenu, host, theme, widgets
+from bmaya.maya_ui import filtercombo, helpmenu, host, menuactions, theme, widgets
 
 OBJECT_NAME = "bmayaPoseSolvers"
 POLL_MS = 400   # the weight bars move at about 2.5 fps: enough to read a weight, and one getRigPoseSolver per solver each tick
@@ -37,14 +37,6 @@ HELP_TIP_CAPTURE = {
 }
 CAPTURE_TEXT = {None: "Capture", bmaya.core.posesolvers.UNDEFINED: "Capture location", bmaya.core.posesolvers.BASE: "Capture again",
                 bmaya.core.posesolvers.COMBO: "Capture combo"}
-
-
-def _button(text: str, icon: str | None, tip: str) -> QtWidgets.QPushButton:
-    button = QtWidgets.QPushButton(text)
-    if icon:
-        button.setIcon(theme.icon(icon))
-    button.setToolTip(tip)
-    return button
 
 
 def _tree(columns: list[str]) -> QtWidgets.QTreeWidget:
@@ -105,8 +97,8 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.space_combo = self._combo("Optional, matrix mode only. The driver's motion is measured in the frame of this control or socket, such as "
                                        "spine_00_M_MOD.end: the pose then holds when the spine moves. Left empty, it is measured from the driver's rest in the world.")
         self.space_combo.lineEdit().setPlaceholderText("measure relative to (optional)")
-        self.add_driver_button = _button("Add driver", "plus", "Add this driver to the solver.")
-        self.remove_driver_button = _button("", "minus", "Remove the selected driver.")
+        self.add_driver_button = widgets.command_button("Add driver", "plus", "Add this driver to the solver.")
+        self.remove_driver_button = widgets.command_button("", "minus", "Remove the selected driver.")
         row.addWidget(self.source_combo, 2)
         row.addWidget(self.space_combo, 2)
         row.addWidget(self.add_driver_button)
@@ -119,8 +111,8 @@ class NewSolverDialog(QtWidgets.QDialog):
         layout.addWidget(self.target_list, 1)   # takes the extra height when the dialog is made taller
         row = QtWidgets.QHBoxLayout()
         self.target_combo = self._combo("A child plug that has a control and gets a fixup, such as deltoidHelper_00_L_MOD.start. A plug has one solver at most. Type to filter.")
-        self.add_target_button = _button("Add target", "plus", "Add this child plug to the solver.")
-        self.remove_target_button = _button("", "minus", "Remove the selected target.")
+        self.add_target_button = widgets.command_button("Add target", "plus", "Add this child plug to the solver.")
+        self.remove_target_button = widgets.command_button("", "minus", "Remove the selected target.")
         row.addWidget(self.target_combo, 1)
         row.addWidget(self.add_target_button)
         row.addWidget(self.remove_target_button)
@@ -132,7 +124,6 @@ class NewSolverDialog(QtWidgets.QDialog):
 
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
-        self.error_label.setProperty("error", True)
         layout.addWidget(self.error_label)
         self.check_label = QtWidgets.QLabel()   # the dry run's answer: not an error, so not in the error colour
         self.check_label.setWordWrap(True)
@@ -315,7 +306,7 @@ class NewSolverDialog(QtWidgets.QDialog):
         self.add_driver()
         self.add_target()
         report = self.session.check_edit(**self.values()) if self.editing else self.session.check_entry(**self.values())
-        self.error_label.setText("\n".join(report.errors))
+        widgets.show_message(self.error_label, "\n".join(report.errors), True)
         self.check_label.setText("\n".join(f"Note: {note}" for note in report.notes) if report.ok and report.notes
                                  else "No problems found." if report.ok else "")
         return report
@@ -332,9 +323,9 @@ class NewSolverDialog(QtWidgets.QDialog):
             else:
                 self.session.build_entry(**self.values())
         except RuntimeError as error:   # PoseSolverError is one
-            self.error_label.setText(str(error))
+            widgets.show_message(self.error_label, str(error), True)
             return
-        self.error_label.setText("")
+        widgets.show_message(self.error_label, "", True)
         self.accept()
 
 
@@ -400,11 +391,11 @@ class PoseSolversWindow(QtWidgets.QWidget):
         toolbar = QtWidgets.QHBoxLayout()
         self.namespace_combo = QtWidgets.QComboBox()
         self.namespace_combo.setToolTip("The rig whose pose solvers are listed. It follows the active rig until you pick one.")
-        self.new_button = _button("New solver", "plus", "Make a pose solver on this rig: a name, drivers and targets. It lives in the scene only; Copy template entry gives the JSON to paste into the rig template.")
-        self.ghosts_button = _button("Ghosts", "eye", "Optional. Show the ghosts and the pose display (the weight bars). To author a fixup, pose the target's own control and Capture: a ghost you move is read too, but not together with its control. Hidden when the window closes.")
+        self.new_button = widgets.command_button("New solver", "plus", "Make a pose solver on this rig: a name, drivers and targets. It lives in the scene only; Copy template entry gives the JSON to paste into the rig template.")
+        self.ghosts_button = widgets.command_button("Ghosts", "eye", "Optional. Show the ghosts and the pose display (the weight bars). To author a fixup, pose the target's own control and Capture: a ghost you move is read too, but not together with its control. Hidden when the window closes.")
         self.ghosts_button.setCheckable(True)
-        self.zero_button = _button("Zero", None, "Put every control of this rig back to rest (the bind pose), in one undo step.")
-        self.refresh_button = _button("", "rotate", "Read the scene again.")
+        self.zero_button = widgets.command_button("Zero", None, "Put every control of this rig back to rest (the bind pose), in one undo step.")
+        self.refresh_button = widgets.command_button("", "rotate", "Read the scene again.")
         toolbar.addWidget(self.namespace_combo, 1)
         for button in (self.new_button, self.ghosts_button, self.zero_button, self.refresh_button):
             toolbar.addWidget(button)
@@ -434,7 +425,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.note_label = QtWidgets.QLabel()
         self.note_label.setWordWrap(True)
         self.note_label.setProperty("muted", True)
-        self.copy_entry_button = _button("Copy template entry", None, "Put the solver's poseSolvers entry (JSON) on the clipboard, to paste into the rig template.")
+        self.copy_entry_button = widgets.command_button("Copy template entry", None, "Put the solver's poseSolvers entry (JSON) on the clipboard, to paste into the rig template.")
         note_layout.addWidget(self.note_label, 1)
         note_layout.addWidget(self.copy_entry_button)
         solver_layout.addWidget(self.note_row)
@@ -448,11 +439,11 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.pose_tree.setMinimumHeight(110)
         pose_layout.addWidget(self.pose_tree, 1)
         row = QtWidgets.QHBoxLayout()
-        self.add_button = _button("Add", "plus", "Add an undefined pose slot (weight 0). Capture it with the rig posed.")
-        self.combo_button = _button("Combo", "plus", "Add a combo of the 2 to 4 base poses selected, captured with the rig posed at the combination.")
-        self.rename_button = _button("Rename", "pencil", "Rename the pose (F2). Combos that name it follow.")
-        self.remove_button = _button("Remove", "minus", "Remove the selected poses.")
-        self.mirror_button = _button("Mirror to", "mirror", "Copy the pose to the other side's solver, reflected across X.")
+        self.add_button = widgets.command_button("Add", "plus", "Add an undefined pose slot (weight 0). Capture it with the rig posed.")
+        self.combo_button = widgets.command_button("Combo", "plus", "Add a combo of the 2 to 4 base poses selected, captured with the rig posed at the combination.")
+        self.rename_button = widgets.command_button("Rename", "pencil", "Rename the pose (F2). Combos that name it follow.")
+        self.remove_button = widgets.command_button("Remove", "minus", "Remove the selected poses.")
+        self.mirror_button = widgets.command_button("Mirror to", "mirror", "Copy the pose to the other side's solver, reflected across X.")
         for button in (self.add_button, self.combo_button, self.rename_button, self.remove_button, self.mirror_button):
             row.addWidget(button)
         pose_layout.addLayout(row)
@@ -468,8 +459,8 @@ class PoseSolversWindow(QtWidgets.QWidget):
         self.detail_tree.setMinimumHeight(70)
         detail_layout.addWidget(self.detail_tree, 1)
         row = QtWidgets.QHBoxLayout()
-        self.go_button = _button("Go to Pose", "pose", "Set the controls to the pose stored with it. Nothing is keyed. Double click a pose does the same.")
-        self.capture_button = _button("Capture", "target", "Pose the target's control, then Capture: stores the drivers as they are now as the pose's location and the control's offset as its fixup, and puts the control back to rest. A locked, keyed or driven channel that is off rest refuses it.")
+        self.go_button = widgets.command_button("Go to Pose", "pose", "Set the controls to the pose stored with it. Nothing is keyed. Double click a pose does the same.")
+        self.capture_button = widgets.command_button("Capture", "target", "Pose the target's control, then Capture: stores the drivers as they are now as the pose's location and the control's offset as its fixup, and puts the control back to rest. A locked, keyed or driven channel that is off rest refuses it.")
         self.capture_button.setProperty("primary", True)
         row.addWidget(self.go_button)
         row.addWidget(self.capture_button)
@@ -481,9 +472,8 @@ class PoseSolversWindow(QtWidgets.QWidget):
         splitter.addWidget(detail_box)
         splitter.setSizes([110, 220, 160])
 
-        self.status_label = QtWidgets.QLabel()
+        self.status_label = widgets.StatusLine()
         self.status_label.setProperty("muted", True)
-        self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
         self.namespace_combo.activated.connect(self._on_namespace)
@@ -534,8 +524,8 @@ class PoseSolversWindow(QtWidgets.QWidget):
         """Tools holds what is needed now and then (files, prints, creating from a file), Help opens the docs."""
         self.menu_bar = QtWidgets.QMenuBar(self)
         layout.setMenuBar(self.menu_bar)
-        self.tools_menu = helpmenu.add_menu(self.menu_bar, "Tools")
-        add = lambda text, callback, tip: helpmenu.add_action(self.tools_menu, text, callback, tip)
+        self.tools_menu = menuactions.add_menu(self.menu_bar, "Tools")
+        add = lambda text, callback, tip: menuactions.add_action(self.tools_menu, text, callback, tip)
         self.select_controls_action = add("Select Target Controls", self._on_select_controls,
                                           "Select the controls of the selected solver's targets, to pose them before Capture.")
         self.tools_menu.addSeparator()
@@ -732,26 +722,19 @@ class PoseSolversWindow(QtWidgets.QWidget):
 
     def run(self, action, *args, **kwargs):
         """Runs a session call. A refusal or a Maya error goes to the log and the status line. Returns the result, or None."""
-        try:
-            result = action(*args, **kwargs)
-            self._set_status("", False)
-            return result
-        except (RuntimeError, OSError) as error:   # PoseSolverError is a RuntimeError; a file that cannot be read or written is an OSError
-            bmaya.core.log.error(str(error))
-            self.show_error(str(error))
+        done: list = []
+        # PoseSolverError is a RuntimeError; a file that cannot be read or written is an OSError
+        if not widgets.run_command("", lambda: done.append(action(*args, **kwargs)), (RuntimeError, OSError), self.status_label):
             return None
-
-    def _set_status(self, text: str, error: bool) -> None:
-        """The status line: its text, and the error colour on or off (applied, so a red line does not stay red)."""
-        self.status_label.setText(text)
-        theme.set_flag(self.status_label, "error", error)
+        self.status_label.clear()
+        return done[0]
 
     def show_error(self, text: str) -> None:
         """The status line in the error colour."""
-        self._set_status(text, True)
+        self.status_label.show_error(text)
 
     def say(self, text: str) -> None:
-        self._set_status(text, False)
+        self.status_label.say(text)
 
     def selected_names(self) -> list[str]:
         return [item.data(0, NAME_ROLE) for item in self.pose_tree.selectedItems()]
@@ -829,10 +812,10 @@ class PoseSolversWindow(QtWidgets.QWidget):
         if item is not None:
             self.solver_tree.setCurrentItem(item)
         menu = QtWidgets.QMenu(self)
-        helpmenu.add_action(menu, "New Solver...", self._on_new, "Make a pose solver on this rig.").setEnabled(self.new_button.isEnabled())
+        menuactions.add_action(menu, "New Solver...", self._on_new, "Make a pose solver on this rig.").setEnabled(self.new_button.isEnabled())
         has_solver = item is not None and self.session.solver is not None
-        helpmenu.add_action(menu, "Edit Drivers and Targets...", self._on_edit_solver, "Add or remove this solver's drivers and targets.").setEnabled(has_solver)
-        helpmenu.add_action(menu, "Delete Solver...", self._on_delete_solver, "Delete this solver and put its targets back.").setEnabled(has_solver)
+        menuactions.add_action(menu, "Edit Drivers and Targets...", self._on_edit_solver, "Add or remove this solver's drivers and targets.").setEnabled(has_solver)
+        menuactions.add_action(menu, "Delete Solver...", self._on_delete_solver, "Delete this solver and put its targets back.").setEnabled(has_solver)
         menu.exec(self.solver_tree.viewport().mapToGlobal(position))
 
     def _on_pose_menu(self, position: QtCore.QPoint) -> None:
@@ -844,7 +827,7 @@ class PoseSolversWindow(QtWidgets.QWidget):
         for button, callback in ((self.add_button, self._on_add), (self.combo_button, self._on_combo), (self.rename_button, self._on_rename),
                                  (self.remove_button, self._on_remove), (self.mirror_button, self._on_mirror), (self.go_button, self._on_go),
                                  (self.capture_button, self._on_capture)):
-            helpmenu.add_action(menu, button.text(), callback, button.toolTip()).setEnabled(button.isEnabled())
+            menuactions.add_action(menu, button.text(), callback, button.toolTip()).setEnabled(button.isEnabled())
         menu.exec(self.pose_tree.viewport().mapToGlobal(position))
 
     def _on_zero(self) -> None:

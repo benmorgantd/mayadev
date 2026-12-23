@@ -7,12 +7,12 @@ the project, down to the next project.json.
 from __future__ import annotations
 
 import copy
-import json
 import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from bmaya.core.util import jsonfile
 from . import assetid
 
 PROJECTS_ROOT_ENV = "RIGGING_PROJECT_DIR"
@@ -315,11 +315,10 @@ def _read_project(path: str) -> dict:
 
 
 def read_json(path: str) -> dict:
-    """The JSON object in a file. A byte order mark (Notepad adds one) is skipped. Raises ProjectError for a file that
-    can't be read, is not JSON, or does not hold an object."""
+    """The JSON object in a file (with or without a byte order mark: see jsonfile.read). Raises ProjectError for a file
+    that can't be read, is not JSON, or does not hold an object."""
     try:
-        with open(path, encoding="utf-8-sig") as handle:
-            data = json.load(handle)
+        data = jsonfile.read(path)
     except (OSError, ValueError) as error:
         raise ProjectError(f"Can't read {path}: {error}") from None
     if not isinstance(data, dict):
@@ -330,15 +329,4 @@ def read_json(path: str) -> dict:
 def write_json(path: str, data: dict) -> None:
     """Writes through a temporary file, so a failed write never leaves half a file. Sorted keys and one
     item per line keep diffs small and Perforce merges clean."""
-    temp = path + ".tmp"
-    try:
-        with open(temp, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True)
-            handle.write("\n")
-        os.replace(temp, path)
-    except BaseException:
-        try:
-            os.remove(temp)
-        except OSError:
-            pass
-        raise
+    jsonfile.write(path, data, indent=2, sort_keys=True, newline="\n")

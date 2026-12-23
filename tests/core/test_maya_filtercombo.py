@@ -9,7 +9,8 @@ import sys
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 try:
     from PySide6 import QtWidgets
@@ -20,10 +21,7 @@ ITEMS = ["armFk_00_L_MOD.start", "armFk_00_R_MOD.start", "spine_00_M_MOD.end"]
 
 
 def setUpModule():
-    if QtWidgets is None:
-        raise unittest.SkipTest("needs PySide6 (mayapy)")
-    global _APP
-    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    mayaenv.qapp()
 
 
 class Combo(unittest.TestCase):

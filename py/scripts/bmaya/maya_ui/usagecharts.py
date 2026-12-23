@@ -11,23 +11,16 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from bmaya.core import usage_report
 from bmaya.maya_ui import theme
 
-EDITOR_COLORS = {"asset_editor": "#4d8fe0", "library": "#d9a441", "rig_template_editor": "#6fbf73",
-                 "rig_panel": "#b07fd6", "skin_brush": "#e0875a", "tool": "#8b8f97"}
-FALLBACK_COLORS = ("#2e9fc4", "#d4537e", "#9aa65a", "#c97fa5")
 EDITOR_LABELS = {"tool": "Menu tools", "library": "Library", "rig_panel": "Rig Panel"}
-PANEL = "#24262a"
-PANEL_LINE = "#3f4248"
-GRID = "#2b2d31"
-AXIS = "#43464c"
 LANE_HEIGHT = 26
 LANE_LABEL_WIDTH = 100
 NICE_STEPS_S = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200)
 
 
 def editor_color(editor: str) -> str:
-    if editor in EDITOR_COLORS:
-        return EDITOR_COLORS[editor]
-    return FALLBACK_COLORS[sum(ord(letter) for letter in editor) % len(FALLBACK_COLORS)]
+    if editor in theme.USAGE_EDITOR_COLORS:
+        return theme.USAGE_EDITOR_COLORS[editor]
+    return theme.USAGE_FALLBACK_COLORS[sum(ord(letter) for letter in editor) % len(theme.USAGE_FALLBACK_COLORS)]
 
 
 def editor_label(editor: str) -> str:
@@ -70,12 +63,6 @@ def nice_maximum(value: float) -> int:
     return magnitude * 10
 
 
-def _font(widget: QtWidgets.QWidget, points: int = 8) -> QtGui.QFont:
-    font = QtGui.QFont(widget.font())
-    font.setPointSize(points)
-    return font
-
-
 def _empty_text(painter: QtGui.QPainter, rect: QtCore.QRectF, text: str) -> None:
     painter.setPen(QtGui.QColor(theme.GRAPH_TEXT_MUTED))
     painter.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, text)
@@ -101,7 +88,7 @@ class LineGraph(QtWidgets.QWidget):
 
     def _plot(self) -> QtCore.QRectF:
         """The plot area, inside margins sized to the font so the axis figures and dates are not cut off."""
-        metrics = QtGui.QFontMetricsF(_font(self))
+        metrics = QtGui.QFontMetricsF(theme.sized_font(self.font(), 8))
         left = metrics.horizontalAdvance("0000") + 10.0
         if self._days:
             top = nice_maximum(max([day.count for day in self._days] + [1]))
@@ -142,7 +129,7 @@ class LineGraph(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setFont(_font(self))
+        painter.setFont(theme.sized_font(self.font(), 8))
         plot = self._plot()
         if not self._days or not any(day.count for day in self._days):
             _empty_text(painter, QtCore.QRectF(self.rect()), "No runs in this range")
@@ -152,7 +139,7 @@ class LineGraph(QtWidgets.QWidget):
         text_height = painter.fontMetrics().height()
         for fraction in (0.0, 0.5, 1.0):
             y = self._y(top * fraction, top, plot)
-            painter.setPen(QtGui.QPen(QtGui.QColor(AXIS if fraction == 0.0 else GRID), 1.0))
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_AXIS if fraction == 0.0 else theme.USAGE_GRID), 1.0))
             painter.drawLine(QtCore.QPointF(plot.left(), y), QtCore.QPointF(plot.right(), y))
             painter.setPen(muted)
             painter.drawText(QtCore.QRectF(0, y - text_height / 2.0, plot.left() - 6, text_height),
@@ -188,7 +175,7 @@ class LineGraph(QtWidgets.QWidget):
         painter.drawText(QtCore.QRectF(plot.right() + 10 - date_width, plot.bottom() + 6, date_width, text_height),
                          QtCore.Qt.AlignmentFlag.AlignRight, short_date(self._days[-1].day))
         marked = self._hover if self._hover >= 0 else len(self._days) - 1
-        painter.setPen(QtGui.QPen(QtGui.QColor(PANEL), 2.0))
+        painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_PANEL), 2.0))
         painter.setBrush(accent)
         painter.drawEllipse(points[marked], 4.0, 4.0)
         if self._hover >= 0:
@@ -203,7 +190,7 @@ class LineGraph(QtWidgets.QWidget):
         width = metrics.horizontalAdvance(text) + 14.0
         box = QtCore.QRectF(min(max(point.x() - width / 2.0, 0.0), self.width() - width), 0.0, width,
                             metrics.height() + 2.0)
-        painter.setPen(QtGui.QPen(QtGui.QColor(PANEL_LINE), 1.0))
+        painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_PANEL_LINE), 1.0))
         painter.setBrush(QtGui.QColor(theme.GRAPH_NODE_BODY))
         painter.drawRoundedRect(box, 3.0, 3.0)
         painter.setPen(QtGui.QColor(theme.GRAPH_TEXT))
@@ -280,7 +267,7 @@ class SessionLanes(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setFont(_font(self))
+        painter.setFont(theme.sized_font(self.font(), 8))
         if not self._lanes:
             _empty_text(painter, QtCore.QRectF(self.rect()), "No sessions in this range")
             return
@@ -290,7 +277,7 @@ class SessionLanes(QtWidgets.QWidget):
             x = self._x_of(seconds)
             if x > self.width():
                 break
-            painter.setPen(QtGui.QPen(QtGui.QColor(GRID), 1.0))
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_GRID), 1.0))
             painter.drawLine(QtCore.QPointF(x, 4.0), QtCore.QPointF(x, bottom))
             painter.setPen(muted)
             painter.drawText(QtCore.QRectF(x - 30, bottom + 4, 60, 16), QtCore.Qt.AlignmentFlag.AlignCenter, label)
@@ -377,7 +364,7 @@ class Treemap(QtWidgets.QWidget):
             painter.setBrush(color)
             painter.drawRoundedRect(rect, 4.0, 4.0)
             painter.setPen(color.darker(330))
-            bold = _font(self, 9)
+            bold = theme.sized_font(self.font(), 9)
             bold.setWeight(QtGui.QFont.Weight.Medium)
             painter.setFont(bold)
             share = f"{counts[editor]:,} · {counts[editor] / total * 100:.0f}%"
@@ -386,7 +373,7 @@ class Treemap(QtWidgets.QWidget):
             if rect.height() >= title_height * 2 + 16:
                 painter.drawText(inner, QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft,
                                  editor_label(editor))
-                painter.setFont(_font(self, 8))
+                painter.setFont(theme.sized_font(self.font(), 8))
                 painter.drawText(inner.adjusted(0, title_height + 2, 0, 0),
                                  QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft, share)
             else:
@@ -434,7 +421,7 @@ class PillRow(QtWidgets.QWidget):
         self.update()
 
     def _boxes(self, width: float) -> list[QtCore.QRectF]:
-        metrics = QtGui.QFontMetricsF(_font(self, 9))
+        metrics = QtGui.QFontMetricsF(theme.sized_font(self.font(), 9))
         boxes, x, y = [], 0.0, 0.0
         for label, figure in self._items:
             box_width = metrics.horizontalAdvance(f"{label}  {figure}") + 20.0
@@ -454,12 +441,12 @@ class PillRow(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setFont(_font(self, 9))
+        painter.setFont(theme.sized_font(self.font(), 9))
         if not self._items:
             _empty_text(painter, QtCore.QRectF(self.rect()), "Nothing yet")
             return
         for (label, figure), box in zip(self._items, self._boxes(self.width())):
-            painter.setPen(QtGui.QPen(QtGui.QColor(PANEL_LINE), 1.0))
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.USAGE_PANEL_LINE), 1.0))
             painter.setBrush(QtGui.QColor(theme.GRAPH_NODE_BODY))
             painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), box.height() / 2.0, box.height() / 2.0)
             painter.setPen(QtGui.QColor(theme.GRAPH_TEXT))

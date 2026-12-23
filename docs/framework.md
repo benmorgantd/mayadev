@@ -140,11 +140,10 @@ Layouts are written in Python: there are no Qt Designer files.
 
 | Name | Is |
 |---|---|
-| `SimpleWindow`, `SimpleWidget` | A main window (with a `mainLayout`) and a widget, with a title. They delete themselves on close. Open one with `host.show`, which keeps one open per object name |
+| `SimpleWindow` | A main window with a title and a `mainLayout`. It deletes itself on close. Open one with `host.show`, which keeps one open per object name |
 | `Tree`, `TreeItem` | Convenience subclasses for the Menu Editor. `Tree` has `items` and `topLevelItems`, and `TreeItem` has `parents`, `children` and `name` |
-| `Dialog`, `ConfirmDialog` | A dialog, and a modal confirm that returns a boolean |
+| `Dialog` | A dialog with a `mainLayout` |
 | `ProgressWindow` | Shows the progress manager: listens to its `changed` `Event`, shows itself while a task is active and hides when it ends |
-| `PythonSyntaxHighlighter` | Python highlighting for a `QTextDocument`. No window uses it now: the registry editor picks a function and no longer holds script text |
 
 ### Theme
 
@@ -152,13 +151,14 @@ Layouts are written in Python: there are no Qt Designer files.
 
 | Name | Does |
 |---|---|
-| `apply(widget)` | Styles a top-level widget and everything in it: its font size, background and style sheet. It never touches the application, so Maya's own windows keep their look. `host.show`, `SimpleWindow`, `Dialog` (so `ConfirmDialog`), `FormDialog` and the prompter's confirm box call it. A window made another way calls it once on its top-level widget |
+| `apply(widget)` | Styles a top-level widget and everything in it: its font size, background and style sheet. It never touches the application, so Maya's own windows keep their look. `host.show`, `SimpleWindow`, `Dialog`, `FormDialog` and the prompter's confirm box call it. A window made another way calls it once on its top-level widget |
 | `Palette`, `DARK` | Every colour of the theme (`window`, `raised`, `header`, `input`, `border`, `text`, `accent`, `selection`, `error` ...). Change a colour here and nowhere else. A `QLabel` with the dynamic property `error` or `warning` set to `"true"` is drawn as a pill (a dark fill, a coloured outline and light text from the `error_*` and `warning_*` colours), in every window. The node graph's colours (`NODE_COLORS`, `GRAPH_*`, `PORT_ROLE_COLORS`, `SIDEBAR_*`) are in the same module; a module type with no `NODE_COLORS` entry takes one of `MODULE_FALLBACK_COLORS` |
 | `stylesheet(palette=DARK)` | The Qt style sheet. It covers buttons, fields, drop-downs, spin boxes, sliders, check boxes, radio buttons, lists, trees, tables, tabs, menus, scroll bars, progress bars and tool tips |
 | `icon(name)`, `icon_folder()` | The icons the sheet needs (`chevron_down`, `chevron_right`, `chevron_up`, `check`, `dot`) and the ones for widgets to set with `button.setIcon(theme.icon("key"))` (`plus`, `minus`, `mirror`, `rotate`, `scale`, `translate`, `key` for a keyframe diamond, `module` for a cube, and the coloured `info`, a blue circle with an i, and `warning`, a yellow triangle, for a note), drawn in code into the temp folder `bmaya_theme/<palette hash>`, because a style sheet can only name an image by a file path |
 | `sized_icon(name, size)` | An icon of the theme drawn at `size` pixels (twice that on a 2x screen), for a button that shows only the icon. Set the same size with `button.setIconSize`, so the drawing is sharp and not a 16 pixel icon stretched. `NoticeBar` and the Asset Editor's info icon use it |
+| `sized_font(font, points)`, `paint_error_badge(painter, center, radius)` | For painted widgets: a copy of a font at another size, and the red disc with a `!` that marks a file tile or a graph node with an error |
 
-A widget that must differ sets a property the sheet reads and not a style sheet of its own: `button.setProperty("primary", True)` for the accent button, `setProperty("muted", True)` or `setProperty("error", True)` on a label. A checked `QPushButton` (the Space buttons) shows in the accent colour by design. `ERROR_STYLE` in `widgets.py` takes its colour from the palette. The Naming Tool's orange Rename button still sets its own colours, and `QtPrompter`'s text, choice and file dialogs are Qt's static dialogs, which have no instance to style, so they keep Maya's look.
+A widget that must differ sets a property the sheet reads and not a style sheet of its own: `button.setProperty("primary", True)` for the accent button, `setProperty("muted", True)` or `setProperty("error", True)` on a label. A checked `QPushButton` (the Space buttons) shows in the accent colour by design. A problem shows as the red pill: `widgets.show_message(label, text, error)` sets the text and the `error` property together, so an empty label is never a pill. `QtPrompter`'s text, choice and file dialogs are Qt's static dialogs, which have no instance to style, so they keep Maya's look.
 
 ### Menus, Help and the searchable combo
 
@@ -166,10 +166,15 @@ The shared pieces of the editors' surface (the rule that decides what goes where
 
 | Name | Is |
 |---|---|
-| `bmaya.maya_ui.helpmenu` | `add_menu` and `add_action` (a `QMenu` and a `QAction` made with a parent, not `addMenu(text)` and `addAction(text)`, which a GUI Maya finds deleted), and `add_help_menu(menu_bar, [HelpLink(label, path)])`: a **Help** menu whose entries open a `.md` file in the default app (`QDesktopServices.openUrl`). `mayadev_doc(name)` and `rigmodules_doc(name)` find a page of this repo's or RigModules' `docs/` ('' when missing, and its entry shows off). Wired into the Pose Solvers editor, the Menu Layout editor and the Tool Registry editor |
+| `bmaya.maya_ui.menuactions` | `add_menu`, `add_submenu` and `add_action`: a `QMenu` and a `QAction` made with a parent, not `addMenu(text)` and `addAction(text)`, which a GUI Maya finds deleted |
+| `bmaya.maya_ui.helpmenu` | `add_help_menu(menu_bar, [HelpLink(label, path)])`: a **Help** menu whose entries open a `.md` file in the default app (`QDesktopServices.openUrl`). `mayadev_doc(name)` and `rigmodules_doc(name)` find a page of this repo's or RigModules' `docs/` ('' when missing, and its entry shows off). Wired into the Pose Solvers editor, the Menu Layout editor and the Tool Registry editor |
 | `bmaya.maya_ui.filtercombo.FilterCombo` | A `QComboBox` you type in: the popup lists the items that have every word typed, in any order, ignoring case (`bmaya.core.textfilter`), best fit first. The arrow still opens the whole list. `allow_free_text` (default on) lets an id the list lacks be typed; off, `value()` is `""` unless the text is an item. `committed(text)` on a taken item or Enter. Tab with words typed takes the first item of the list and keeps focus in the combo (an event filter on the line edit, because Qt moves focus on Tab before `keyPressEvent` is called), so Tab then Enter adds it where the owner connects `returnPressed` (the New and Edit Pose Solver pickers do) and a second Tab moves on; Tab with nothing typed or no match only moves focus, and Shift+Tab is untouched. Enter with the popup closed is used up by the combo, so a dialog's default button is not pressed by it. Themed by `theme` like the other fields |
 | `bmaya.maya_ui.widgets.NoticeBar(title, kind="info")` | One line with an icon for text that can be long (what a picker left out, and why). `set_notice(summary, details)` shows the short summary; clicking the icon opens `details` in a read-only dialog. The bar never grows with the text, and hides when `details` is empty. `kind` is `"info"` (blue circle with an i) or `"warning"` (yellow triangle). Use it instead of a wrapped label that can run to dozens of lines |
 | `bmaya.maya_ui.widgets.scroll_page(contents)` | Puts a page in a scroll area that keeps it at its size hint: a window smaller than the page scrolls it and never squeezes its fields. The area is transparent, so the page keeps the window's colour, and there is no horizontal bar. Returns the `QScrollArea` |
+| `bmaya.maya_ui.widgets.command_button(text, icon, tip, on_click=None)` | A push button with a tool tip, a theme icon (`None` or `""` for none) and what a click runs |
+| `bmaya.maya_ui.widgets.StatusLine()` | A window's one line for messages: `say(text)`, `show_error(text)` (the error pill) and `clear()` |
+| `bmaya.maya_ui.widgets.run_command(action, command, errors, status)` | Runs a button's action: one of `errors` is logged, shown on `status` and returns `False`. `action` is the usage id, not recorded when empty |
+| `bmaya.maya_ui.widgets.search_edit(placeholder, parent=None)` | A search box's line: a hint and a clear button. The caller matches with `bmaya.core.textfilter` |
 
 Candidates to adopt `FilterCombo` later (not changed): the Asset Editor's `AssetPicker` and `OwnerCombo`, the Guides panel's parent combo, the Library Browser's scope combo. Candidates for a Tools menu: the Asset Editor (its per-file buttons), the Rig panel, the Guides panel, the Library Browser, the Skin Brush panel.
 
@@ -183,7 +188,8 @@ Candidates to adopt `FilterCombo` later (not changed): the Asset Editor's `Asset
 | `show(widget, object_name=..., dock=False, width=385, height=735, beside="AttributeEditor")` | Sets the widget's object name and shows it, **once**: a visible window with the same object name is closed first. When that window refuses to close (the Registry Editor with unsaved edits the user keeps), it is raised and the new widget is dropped. Returns the window on screen. `dock=True` puts the widget in a workspace control tabbed with the one named by `beside` (the Attribute Editor by default, and also when `beside` is not open), and is a plain window outside a GUI Maya. The control is named `<object name>WorkspaceControl` (`dock_control_name`), because Maya refuses a control whose name another object has, and the control and the widget are deleted when it closes. |
 | `find(object_name)` | The visible top-level widget with that object name |
 | `defer(function)` | Calls `function` when Maya is idle (`maya.utils.executeDeferred`), or from the Qt event loop outside Maya |
-| `delete_at_maya_exit(widget, before=None)` | Closes and deletes the window when Maya starts to exit, before Maya takes its Qt windows down. `before` runs first, while the scene and the plugin are still there (stop timers, hide what the window shows). Does nothing outside Maya. A window docked in Maya must call it: without it the docked window is left for the teardown and crashes the process at exit. The Pose Solvers and Asset Editor windows call it |
+| `call_later(owner, function)` | Calls `function` once the event loop is free, unless `owner` was deleted first (the timer is `owner`'s child). Use it for a zero-delay call that touches a widget: a bare `QTimer.singleShot(0, lambda)` still runs after the window is gone and fails with "Internal C++ object already deleted" |
+| `delete_at_maya_exit(widget, before=None)` | Closes and deletes the window when Maya starts to exit, before Maya takes its Qt windows down. `before` runs first, while the scene and the plugin are still there (stop timers, hide what the window shows). Does nothing outside Maya. A window docked in Maya must call it: without it the docked window is left for the teardown and crashes the process at exit. The Pose Solvers, Asset Editor, rig panel, library browser and skin brush windows call it |
 
 Each window's `show_window()` is `host.show(Window(parent=host.parent_window()), object_name=...)`. A window's constructor takes its parent and never looks for Maya itself.
 
@@ -228,14 +234,10 @@ settings = prompter.ask_form("Clip Properties", ClipSettings(loop=True))   # two
 
 `widgets.TagsEdit` is a `QLineEdit` for tags separated by commas. `set_tags_in_use(tags)` gives it the tags a library already uses, and while the animator types a tag a pop-up offers those that start with it, ignoring case, so a library keeps one spelling of a tag. Picking one replaces only the word under the cursor. `tags()` returns the tags trimmed, with no empty ones and no repeats, and `set_tags(tags)` writes them back. The library browser uses it for Save and for Edit Tags.
 
-### Naming tool
-
-`bmaya.maya_ui.namingTool` is a small window (a name, a side and a type) built on `SimpleWindow`. It reads its side and type names from `bmaya.core.constants`, the older rig builder's naming constants ([`status.md`](status.md)).
-
 ## Doc generator (deprecated)
 
 `batch/docgen/main.py` is a batch job (`CodebaseDocGenerator`) that writes the API reference in `py/scripts/docs` and updates `py/scripts/mkdocs.yml`. It, the mkdocs site and the two old guides are deprecated ([`README.md`](README.md#the-old-mkdocs-site-deprecated)): the maintained documentation is this `docs/` folder. The generator still works, logs a deprecation warning, and is kept only because its API pages have no replacement.
 
-`batch/docgen/run.bat` runs it in mayapy, and `start_docs_server.bat` serves the site with `python -m mkdocs serve` at `http://127.0.0.1:8000`. It walks `py/scripts/bmaya`, skips `__init__.py` and the batch folders, and for each module tries to import and inspect it, falling back to parsing the source with `ast` when the import fails. A file that fails both (the three Python 2 files listed in [`status.md`](status.md)) is logged as an error and gets no page. It then rewrites the `nav` in `mkdocs.yml` (everything above `nav:` is kept) and starts the server.
+`batch/docgen/run.bat` runs it in mayapy, and `start_docs_server.bat` serves the site with `python -m mkdocs serve` at `http://127.0.0.1:8000`. It walks `py/scripts/bmaya`, skips `__init__.py` and the batch folders, and for each module tries to import and inspect it, falling back to parsing the source with `ast` when the import fails. A file that fails both is logged as an error and gets no page. It then rewrites the `nav` in `mkdocs.yml` (everything above `nav:` is kept) and starts the server.
 
 The generated pages are not edited by hand, and a module's top docstring is the first thing a reader of its page sees.

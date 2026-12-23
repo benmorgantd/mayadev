@@ -17,10 +17,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import bmaya.core.asset.library
 import bmaya.core.log
 import bmaya.core.prompts
-import bmaya.core.usage
 import bmaya.maya.librarybrowser
-from bmaya.maya_ui import host, prompter, theme
-from bmaya.maya_ui.widgets import ListModel, TagsEdit, menu_action
+from bmaya.maya_ui import host, menuactions, prompter, theme
+from bmaya.maya_ui.widgets import ListModel, StatusLine, TagsEdit, command_button, run_command, search_edit
 
 LIBRARY = bmaya.core.asset.library
 SESSION = bmaya.maya.librarybrowser
@@ -209,17 +208,13 @@ class LibraryBrowser(QtWidgets.QWidget):
         body.addLayout(self._build_apply())
         body.addLayout(self._build_save())
         layout.addWidget(self.body, 1)
-        self.status_label = QtWidgets.QLabel()
+        self.status_label = StatusLine(hide_when_empty=True)
         self.status_label.setProperty("muted", True)
-        self.status_error_label = QtWidgets.QLabel()
-        self.status_error_label.setProperty("error", True)
-        for label in (self.status_label, self.status_error_label):
-            label.setWordWrap(True)
-            label.hide()
-            layout.addWidget(label)
+        layout.addWidget(self.status_label)
 
         self.session.changed.connect(self.reload)
         self.reload()
+        host.delete_at_maya_exit(self, self.session.close)   # before Maya tears its Qt windows down (docked: see host)
 
     # ---- building -----------------------------------------------------------------------------------------
 
@@ -239,9 +234,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         for kind in LIBRARY.KINDS:
             self.kind_tabs.addTab(KIND_TITLES[kind])
         self.kind_tabs.currentChanged.connect(self._on_kind_picked)
-        self.search_edit = QtWidgets.QLineEdit()
-        self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setPlaceholderText("Search name, tag, description. tag:fist template:Human")
+        self.search_edit = search_edit("Search name, tag, description. tag:fist template:Human")
         self.search_edit.textChanged.connect(self._on_query_edited)
         self.filter_button = QtWidgets.QPushButton("Filter")
         self.filter_button.setToolTip("Filter by a tag, template, region, status or category in use")
@@ -318,9 +311,9 @@ class LibraryBrowser(QtWidgets.QWidget):
         self.masks_button = QtWidgets.QPushButton("Masks")
         self.masks_button.setToolTip("Make a mask of the selected controls, or delete one of yours")
         masks_menu = QtWidgets.QMenu(self.masks_button)
-        self.save_mask_action = menu_action(masks_menu, "Save Selection as Mask...")
+        self.save_mask_action = menuactions.add_action(masks_menu, "Save Selection as Mask...")
         self.save_mask_action.triggered.connect(lambda checked=False: self.run(self._save_mask, "library.save_mask"))
-        self.delete_mask_action = menu_action(masks_menu, "Delete Mask")
+        self.delete_mask_action = menuactions.add_action(masks_menu, "Delete Mask")
         self.delete_mask_action.triggered.connect(
             lambda checked=False: self.run(self._delete_mask, "library.delete_mask"))
         self.masks_button.setMenu(masks_menu)
@@ -406,12 +399,7 @@ class LibraryBrowser(QtWidgets.QWidget):
 
     def _button(self, text: str, command: Callable[[], object], tip: str, icon: str = "",
                 action: str = "") -> QtWidgets.QPushButton:
-        button = QtWidgets.QPushButton(text)
-        if icon:
-            button.setIcon(theme.icon(icon))
-        button.setToolTip(tip)
-        button.clicked.connect(lambda checked=False: self.run(command, action))
-        return button
+        return command_button(text, icon, tip, lambda: self.run(command, action))
 
     # ---- running a command --------------------------------------------------------------------------------
 
@@ -419,19 +407,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         """Runs a session command. A problem the session names goes to the log, where every tool's errors go, and to
         the status line, and never reaches Qt. Returns whether it ran. A person's action passes its usage id
         (bmaya.core.usage); a run with none (a refresh on show, a drag tick, typing) is not recorded."""
-        try:
-            bmaya.core.usage.call(action, command)
-        except (RuntimeError, ValueError) as error:
-            bmaya.core.log.error(str(error))
-            self.set_status(str(error), error=True)
-            return False
-        return True
-
-    def set_status(self, text: str, error: bool = False) -> None:
-        """Shows a result or a problem on the line at the bottom. Two labels, not one whose style is changed: a style
-        is only read again by a polish, and widget.style() hands back a deleted object in a GUI Maya."""
-        _show_text(self.status_error_label if error else self.status_label, text)
-        _show_text(self.status_label if error else self.status_error_label, "")
+        return run_command(action, command, (RuntimeError, ValueError), self.status_label)
 
     # ---- showing the session ------------------------------------------------------------------------------
 
@@ -613,7 +589,7 @@ class LibraryBrowser(QtWidgets.QWidget):
             self.filter_menu.addMenu(submenu)
             submenu.setEnabled(bool(values))
             for value in values:
-                action = menu_action(submenu, value)
+                action = menuactions.add_action(submenu, value)
                 action.setCheckable(True)
                 action.setChecked(LIBRARY.has_term(self.session.query, field, value))
                 action.triggered.connect(lambda checked=False, field=field, value=value: self._toggle_term(field, value))
@@ -637,13 +613,13 @@ class LibraryBrowser(QtWidgets.QWidget):
     def _apply(self) -> None:
         entry = self.session.selected
         changed = self.session.apply(mirror=self.mirror_box.isChecked(), start_frame=self._start_frame())
-        self.set_status(f"Applied {entry.name} to {len(changed)} controls.")
+        self.status_label.say(f"Applied {entry.name} to {len(changed)} controls.")
 
     def _apply_blend(self, weight: float) -> None:
         """One step from the current pose, for the context menu's Add: repeated steps compound."""
         entry = self.session.selected
         changed = self.session.apply(mirror=self.mirror_box.isChecked(), blend=weight)
-        self.set_status(f"Blended {entry.name} by {weight:+.0%} on {len(changed)} controls.")
+        self.status_label.say(f"Blended {entry.name} by {weight:+.0%} on {len(changed)} controls.")
 
     # ---- the blend drag (the slider, or a middle-drag in the list) -----------------------------------------
 
@@ -674,7 +650,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         blend, self._blend = self._blend, None
         if blend is not None and self.run(lambda: blend.end(cancel)):
             name = os.path.basename(blend.file)
-            self.set_status(f"Cancelled the blend of {name}." if cancel else f"Blended {name} by {blend.weight:.0%}.")
+            self.status_label.say(f"Cancelled the blend of {name}." if cancel else f"Blended {name} by {blend.weight:.0%}.")
         self._show_blend(0.0)
 
     def _show_blend(self, weight: float) -> None:
@@ -695,7 +671,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         session.save(name, tuple(self.tags_edit.tags()), replace=replace)
         self.tags_edit.clear()   # the next save is a different file: stale tags would be a surprise
         self.name_edit.setText(self._suggested)   # the save's reload kept the name, which the animator typed
-        self.set_status(f"Saved {name}.")
+        self.status_label.say(f"Saved {name}.")
 
     def _save_mask(self) -> None:
         name = self.asker.ask_text("Save Mask", "Name of the mask:")
@@ -704,7 +680,7 @@ class LibraryBrowser(QtWidgets.QWidget):
         mask = self.session.mask_from_selection(name)
         self.session.save_mask(mask)
         self.session.set_scope(mask.name)
-        self.set_status(f"Saved the mask {mask.name}.")
+        self.status_label.say(f"Saved the mask {mask.name}.")
 
     def _delete_mask(self) -> None:
         name = self.session.scope
@@ -734,7 +710,7 @@ class LibraryBrowser(QtWidgets.QWidget):
             ("Delete", writable, lambda: self._delete(entry), "library.delete"),
         )
         for text, enabled, command, usage_id in actions:
-            action = menu_action(menu, text)
+            action = menuactions.add_action(menu, text)
             action.setEnabled(enabled)
             action.triggered.connect(lambda checked=False, command=command, usage_id=usage_id:
                                      self.run(command, usage_id))
@@ -742,7 +718,7 @@ class LibraryBrowser(QtWidgets.QWidget):
             # A QMenu made here and inserted, not addMenu(text): that one is found deleted in a GUI Maya.
             blend_menu = QtWidgets.QMenu("Blend", menu)
             for percent in BLEND_STEPS:
-                action = menu_action(blend_menu, f"Add {percent}%")
+                action = menuactions.add_action(blend_menu, f"Add {percent}%")
                 action.setEnabled(not entry.info.error)
                 weight = percent / 100.0
                 action.triggered.connect(lambda checked=False, weight=weight, percent=percent: self.run(

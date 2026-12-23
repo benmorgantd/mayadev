@@ -28,7 +28,7 @@ import bmaya.core.prompts
 from bmaya.core import usage
 from bmaya.core.rigtemplate import edit, jsonfmt, layout, schema
 from bmaya.core.rigtemplate import graph as rig_graph
-from bmaya.maya_ui import addsearch, filtercombo, helpmenu, host, templateinspector, theme, widgets
+from bmaya.maya_ui import addsearch, filtercombo, helpmenu, host, menuactions, templateinspector, theme, widgets
 from bmaya.maya_ui.graphview import items as graph_items, legend, minimap, scene as graph_scene, view as graph_view
 
 OBJECT_NAME = "bmayaRigTemplateEditor"
@@ -184,9 +184,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self.rig_combo.setToolTip("The rig of the asset (rigs/<rig>/template.json).")
         self.use_active_button = QtWidgets.QPushButton("Use Active Rig")
         self.use_active_button.setToolTip("Show the template of the active rig.")
-        self.filter_edit = QtWidgets.QLineEdit()
-        self.filter_edit.setPlaceholderText("Filter modules")
-        self.filter_edit.setClearButtonEnabled(True)
+        self.filter_edit = widgets.search_edit("Filter modules")
         self.filter_edit.setToolTip("Dims every node whose name or type does not match. Enter selects and frames the matches.")
         self.filter_edit.setMaximumWidth(220)
         self.build_button = QtWidgets.QPushButton("Build Rig")
@@ -232,23 +230,23 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
 
     def _build_menus(self) -> None:
         bar = self.menu_bar
-        file_menu = helpmenu.add_menu(bar, "File")
-        helpmenu.add_action(file_menu, "Load Template...", self.load_dialog, "Open a template file.", usage_id="rig_template_editor.load_template").setShortcut(QtGui.QKeySequence("Ctrl+O"))
+        file_menu = menuactions.add_menu(bar, "File")
+        menuactions.add_action(file_menu, "Load Template...", self.load_dialog, "Open a template file.", usage_id="rig_template_editor.load_template").setShortcut(QtGui.QKeySequence("Ctrl+O"))
         self.recent_menu = QtWidgets.QMenu("Open Recent", file_menu)
         file_menu.addMenu(self.recent_menu)
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
-        self.reload_action = helpmenu.add_action(file_menu, "Reload", self.reload, "Read the template file again. The layout stays as it is.",
+        self.reload_action = menuactions.add_action(file_menu, "Reload", self.reload, "Read the template file again. The layout stays as it is.",
                                                 usage_id="rig_template_editor.reload")
         file_menu.addSeparator()
-        self.save_template_action = helpmenu.add_action(file_menu, "Save Template", self.save_template,
+        self.save_template_action = menuactions.add_action(file_menu, "Save Template", self.save_template,
                                                         "Write the template to its file, and the layout (node positions, groups, comments) beside it. The first save of a hand-written file reformats it once.",
                                                         usage_id="rig_template_editor.save_template")
         self.save_template_action.setShortcut(QtGui.QKeySequence("Ctrl+S"))
-        save_as = helpmenu.add_action(file_menu, "Save Template As...", self.save_template_as, "Write the template and its layout to another file.",
+        save_as = menuactions.add_action(file_menu, "Save Template As...", self.save_template_as, "Write the template and its layout to another file.",
                                       usage_id="rig_template_editor.save_template_as")
         save_as.setShortcut(QtGui.QKeySequence("Ctrl+Shift+S"))
 
-        edit_menu = helpmenu.add_menu(bar, "Edit")
+        edit_menu = menuactions.add_menu(bar, "Edit")
         self.undo_action = self.undo_stack.createUndoAction(edit_menu, "Undo")
         self.redo_action = self.undo_stack.createRedoAction(edit_menu, "Redo")
         self.undo_action.setShortcut(QtGui.QKeySequence("Ctrl+Z"))
@@ -256,19 +254,19 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         edit_menu.addAction(self.undo_action)
         edit_menu.addAction(self.redo_action)
         edit_menu.addSeparator()
-        helpmenu.add_action(edit_menu, "Select All", self.select_all, "Select every node.", usage_id="rig_template_editor.select_all").setShortcut(QtGui.QKeySequence("Ctrl+A"))
-        helpmenu.add_action(edit_menu, "Group Selected...", self.group_selected, "Group the selected nodes under a name. Double-click a group to collapse it.", usage_id="rig_template_editor.group_selected").setShortcut(QtGui.QKeySequence("Ctrl+G"))
-        helpmenu.add_action(edit_menu, "Ungroup", self.ungroup, "Dissolve the selected group, or the group of the selected nodes.", usage_id="rig_template_editor.ungroup").setShortcut(QtGui.QKeySequence("Ctrl+Shift+G"))
-        helpmenu.add_action(edit_menu, "Rename Group...", self.rename_group, "Give the selected group another name.",
+        menuactions.add_action(edit_menu, "Select All", self.select_all, "Select every node.", usage_id="rig_template_editor.select_all").setShortcut(QtGui.QKeySequence("Ctrl+A"))
+        menuactions.add_action(edit_menu, "Group Selected...", self.group_selected, "Group the selected nodes under a name. Double-click a group to collapse it.", usage_id="rig_template_editor.group_selected").setShortcut(QtGui.QKeySequence("Ctrl+G"))
+        menuactions.add_action(edit_menu, "Ungroup", self.ungroup, "Dissolve the selected group, or the group of the selected nodes.", usage_id="rig_template_editor.ungroup").setShortcut(QtGui.QKeySequence("Ctrl+Shift+G"))
+        menuactions.add_action(edit_menu, "Rename Group...", self.rename_group, "Give the selected group another name.",
                             usage_id="rig_template_editor.rename_group")
         edit_menu.addSeparator()
-        delete_action = helpmenu.add_action(edit_menu, "Delete", self.delete_selected, "Remove only the selected modules, constraints or connections. What named a "
+        delete_action = menuactions.add_action(edit_menu, "Delete", self.delete_selected, "Remove only the selected modules, constraints or connections. What named a "
                                             "deleted module stays and is marked as a problem; no node moves. Undo brings it all back.",
                                             usage_id="rig_template_editor.delete")
         delete_action.setShortcut(QtGui.QKeySequence("Delete"))
         self.delete_action = delete_action
 
-        add_menu = self.add_menu = helpmenu.add_menu(bar, "Add")
+        add_menu = self.add_menu = menuactions.add_menu(bar, "Add")
         # The module and constraint types are the plugin's: with none loaded those two menus are empty.
         for title, names in {"Modules": schema.module_types(), "Constraints": schema.constraint_types(), "Solvers": ("Pose Solver",),
                              "Remaps": ("Remap",)}.items():
@@ -276,87 +274,87 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
             add_menu.addMenu(sub)
             for name in names:
                 if title == "Modules":
-                    helpmenu.add_action(sub, name, lambda module_type=name: self.add_module(module_type),
+                    menuactions.add_action(sub, name, lambda module_type=name: self.add_module(module_type),
                                         f"Add an empty {name} module at the centre of the view (Tab in the graph: at the cursor). Its type cannot change afterwards.",
                                         usage_id=f"rig_template_editor.add_module.{name}")
                 elif title == "Constraints":
-                    helpmenu.add_action(sub, name, lambda constraint_type=name: self.add_constraint(constraint_type),
+                    menuactions.add_action(sub, name, lambda constraint_type=name: self.add_constraint(constraint_type),
                                         f"Add a {name} constraint with no target. Pick its target and drivers in the sidebar; until then it sits on the layout.",
                                         usage_id=f"rig_template_editor.add_constraint.{name}")
                 elif title == "Solvers":
-                    helpmenu.add_action(sub, name, lambda: self.add_solver(),
+                    menuactions.add_action(sub, name, lambda: self.add_solver(),
                                         "Add a pose solver with no targets and no drivers. Pick them in the sidebar; until a target is set it sits on the layout.",
                                         usage_id="rig_template_editor.add_solver")
                 else:
-                    helpmenu.add_action(sub, name, lambda: self.add_remap(),
+                    menuactions.add_action(sub, name, lambda: self.add_remap(),
                                         "Add a remap at the centre of the view (Tab in the graph: at the cursor), with one channel. Set its source, ranges and curve in the sidebar.",
                                         usage_id="rig_template_editor.add_remap")
 
         add_menu.addSeparator()
-        helpmenu.add_action(add_menu, "Comment", lambda: self.add_comment(False),
+        menuactions.add_action(add_menu, "Comment", lambda: self.add_comment(False),
                             "Add a note at the centre of the view (Tab in the graph: at the cursor). Double-click it to edit the text. It is kept beside the template, never in it.",
                             usage_id="rig_template_editor.add_comment")
-        helpmenu.add_action(add_menu, "Comment Frame", lambda: self.add_comment(True),
+        menuactions.add_action(add_menu, "Comment Frame", lambda: self.add_comment(True),
                             "Add a tinted frame behind the nodes it covers, with a title. It holds nothing: select it with nodes and Group to hold them.",
                             usage_id="rig_template_editor.add_comment_frame")
         comment_menu = QtWidgets.QMenu("Comment", edit_menu)
         edit_menu.insertMenu(delete_action, comment_menu)
-        helpmenu.add_action(comment_menu, "Edit Text...", lambda: [self.edit_comment_text(comment_id) for comment_id in self.scene.selected_comment_ids()[:1]],
+        menuactions.add_action(comment_menu, "Edit Text...", lambda: [self.edit_comment_text(comment_id) for comment_id in self.scene.selected_comment_ids()[:1]],
                             "Change the text of the selected comment.", usage_id="rig_template_editor.edit_comment_text")
-        helpmenu.add_action(comment_menu, "Frame or Note", self.toggle_comment_frame, "Switch the selected comments between a note and a frame behind the nodes.",
+        menuactions.add_action(comment_menu, "Frame or Note", self.toggle_comment_frame, "Switch the selected comments between a note and a frame behind the nodes.",
                             usage_id="rig_template_editor.toggle_comment_frame")
         for color in layout.COMMENT_COLORS:
-            helpmenu.add_action(comment_menu, color.capitalize(), lambda color=color: self.set_comment_color(color), f"Tint the selected comments {color}.",
+            menuactions.add_action(comment_menu, color.capitalize(), lambda color=color: self.set_comment_color(color), f"Tint the selected comments {color}.",
                                 usage_id=f"rig_template_editor.comment_color.{color}")
 
-        view_menu = helpmenu.add_menu(bar, "View")
-        helpmenu.add_action(view_menu, "Frame Selected or All (F)", lambda: self.view.frame(True), "Frame the selection, or everything when nothing is selected.",
+        view_menu = menuactions.add_menu(bar, "View")
+        menuactions.add_action(view_menu, "Frame Selected or All (F)", lambda: self.view.frame(True), "Frame the selection, or everything when nothing is selected.",
                             usage_id="rig_template_editor.frame")
         view_menu.addSeparator()
-        helpmenu.add_action(view_menu, "Auto Layout (L)", self.scene.auto_layout, "Place every node by parent depth, left to right, with room between the columns. A limb comes before its foot or ribbon.",
+        menuactions.add_action(view_menu, "Auto Layout (L)", self.scene.auto_layout, "Place every node by parent depth, left to right, with room between the columns. A limb comes before its foot or ribbon.",
                             usage_id="rig_template_editor.auto_layout.menu")
         mode_menu = QtWidgets.QMenu("Collapse", view_menu)
         view_menu.addMenu(mode_menu)
         for number, mode in enumerate(layout.MODES, 1):
-            helpmenu.add_action(mode_menu, f"{mode.capitalize()}: selected ({number})", lambda mode=mode: self.set_mode_selected(mode),
+            menuactions.add_action(mode_menu, f"{mode.capitalize()}: selected ({number})", lambda mode=mode: self.set_mode_selected(mode),
                                 {"minimal": "Title bar only.", "partial": "The plugs and sockets the template connects.", "full": "Those and the module's arguments."}[mode],
                                 usage_id=f"rig_template_editor.collapse_selected.{mode}")
         mode_menu.addSeparator()
         for mode in layout.MODES:
-            helpmenu.add_action(mode_menu, f"{mode.capitalize()}: all", lambda mode=mode: self.scene.set_default_mode(mode), f"Every node {mode}.",
+            menuactions.add_action(mode_menu, f"{mode.capitalize()}: all", lambda mode=mode: self.scene.set_default_mode(mode), f"Every node {mode}.",
                                 usage_id=f"rig_template_editor.collapse_all.{mode}")
         view_menu.addSeparator()
-        self.implicit_action = helpmenu.add_action(view_menu, "Show Implicit Parents", self._edge_options_changed,
+        self.implicit_action = menuactions.add_action(view_menu, "Show Implicit Parents", self._edge_options_changed,
                                                    "Draw the default parent: a plug the template does not list attaches to layout_00_M_MOD.end.", checkable=True,
                                                    usage_id="rig_template_editor.toggle_implicit_parents")
-        self.constraint_edges_action = helpmenu.add_action(view_menu, "Show All Constraint Edges", self._edge_options_changed,
+        self.constraint_edges_action = menuactions.add_action(view_menu, "Show All Constraint Edges", self._edge_options_changed,
                                                            "Draw every driver edge. Otherwise only those of the selected constraint or module.", checkable=True,
                                                            usage_id="rig_template_editor.toggle_constraint_edges")
         # Both are on by default, and the choice is remembered between sessions
         self.implicit_action.setChecked(self.settings.value(SETTING_IMPLICIT, True, type=bool))
         self.constraint_edges_action.setChecked(self.settings.value(SETTING_CONSTRAINT_EDGES, True, type=bool))
         self.scene.set_edge_options(show_implicit=self.implicit_action.isChecked(), show_constraint_edges=self.constraint_edges_action.isChecked())
-        self.navigator_action = helpmenu.add_action(view_menu, "Show Navigator", lambda: self.navigator.setVisible(self.navigator_action.isChecked()),
+        self.navigator_action = menuactions.add_action(view_menu, "Show Navigator", lambda: self.navigator.setVisible(self.navigator_action.isChecked()),
                                                     "The overview in the bottom right corner.", checkable=True,
                                                     usage_id="rig_template_editor.toggle_navigator")
         self.navigator_action.setChecked(True)
-        self.legend_action = helpmenu.add_action(view_menu, "Show Port Legend", self._legend_changed,
+        self.legend_action = menuactions.add_action(view_menu, "Show Port Legend", self._legend_changed,
                                                  "What the marks beside a port's name mean: a DAG or matrix parent, a constraint driver or target.", checkable=True,
                                                  usage_id="rig_template_editor.toggle_port_legend")
         self.legend_action.setChecked(self.settings.value(SETTING_LEGEND, True, type=bool))
         self.legend.setVisible(self.legend_action.isChecked())
 
-        validate_menu = helpmenu.add_menu(bar, "Validate")
-        helpmenu.add_action(validate_menu, "Check Template", self.check_template, "Check the names, references and parent loops that can be found from the file alone.",
+        validate_menu = menuactions.add_menu(bar, "Validate")
+        menuactions.add_action(validate_menu, "Check Template", self.check_template, "Check the names, references and parent loops that can be found from the file alone.",
                             usage_id="rig_template_editor.check_template")
-        helpmenu.add_action(validate_menu, "Check With RigModules", self.check_with_rigmodules, "Runs RigModules' own read phase checks on the template: "
+        menuactions.add_action(validate_menu, "Check With RigModules", self.check_with_rigmodules, "Runs RigModules' own read phase checks on the template: "
                             "keys, arguments, names, module types and parent structure. It does not resolve joints, so a clean result is not a build.",
                             usage_id="rig_template_editor.check_with_rigmodules")
 
         help_menu = helpmenu.add_help_menu(bar, [helpmenu.HelpLink("Rig Templates", helpmenu.rigmodules_doc("templates.md")),
                                                  helpmenu.HelpLink("Modules", helpmenu.rigmodules_doc("modules.md"))])
         help_menu.addSeparator()
-        helpmenu.add_action(help_menu, "Navigation Controls", lambda: widgets.show_text_dialog(self, "Navigation Controls", graph_view.NAVIGATION_HELP),
+        menuactions.add_action(help_menu, "Navigation Controls", lambda: widgets.show_text_dialog(self, "Navigation Controls", graph_view.NAVIGATION_HELP),
                             "Mouse and key controls of the graph.")
 
     # ---- the rig root ----------------------------------------------------------------------
@@ -491,12 +489,12 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         menu.clear()
         paths = [path for path in self.recent_paths() if os.path.isfile(path)]
         for path, label in zip(paths, recent_labels(paths)):
-            helpmenu.add_action(menu, label.replace("&", "&&"), functools.partial(self.load_path, path), path)
+            menuactions.add_action(menu, label.replace("&", "&&"), functools.partial(self.load_path, path), path)
         if not paths:
-            helpmenu.add_action(menu, "(none)", lambda: None, "No template has been opened yet.").setEnabled(False)
+            menuactions.add_action(menu, "(none)", lambda: None, "No template has been opened yet.").setEnabled(False)
             return
         menu.addSeparator()
-        helpmenu.add_action(menu, "Clear Recent", self.clear_recent, "Forget the list of recent files.")
+        menuactions.add_action(menu, "Clear Recent", self.clear_recent, "Forget the list of recent files.")
 
     def clear_recent(self) -> None:
         self.settings.setValue("recent", [])
@@ -919,7 +917,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._framing_open = True
         self._framing_timer.start(OPEN_FRAME_MS)
         self.view.frame(False)
-        QtCore.QTimer.singleShot(0, lambda: self.view.frame(False))
+        host.call_later(self, lambda: self.view.frame(False))
 
     def _stop_framing_open(self) -> None:
         self._framing_open = False
@@ -928,7 +926,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         super().resizeEvent(event)
         if self._framing_open:
             self._framing_timer.start(OPEN_FRAME_MS)   # still settling
-            QtCore.QTimer.singleShot(0, lambda: self.view.frame(False))
+            host.call_later(self, lambda: self.view.frame(False))
 
 
 def show_window() -> QtWidgets.QWidget:

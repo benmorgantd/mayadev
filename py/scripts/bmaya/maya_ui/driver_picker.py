@@ -17,10 +17,9 @@ import bmaya.core.driver_catalog
 import bmaya.core.log
 import bmaya.core.nodenames
 import bmaya.maya.rigpanel
-from bmaya.maya_ui import theme
-from bmaya.maya_ui.widgets import CollapsibleSection
+from bmaya.maya_ui import menuactions, theme
+from bmaya.maya_ui.widgets import CollapsibleSection, search_edit, show_message
 
-SIDE_COLORS = {"Right": "#c0504d", "Center": "#c9a227", "Left": "#3b78c4"}   # a side with no coloured control shows its usual colour
 ID_ROLE = QtCore.Qt.ItemDataRole.UserRole
 MODULE_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
 SEARCH_DELAY_MS = 120
@@ -116,7 +115,7 @@ class DriverPicker(QtWidgets.QDialog):
 
     def _side_colors(self) -> dict[str, str]:
         """The colour of each side's column band: the first coloured control of that side, else the usual colour."""
-        colors = dict(SIDE_COLORS)
+        colors = dict(theme.SIDE_COLORS)   # a side with no coloured control shows its usual colour
         found: set[str] = set()
         for entry in self.entries:
             if entry.color is not None and entry.side not in found:
@@ -126,9 +125,7 @@ class DriverPicker(QtWidgets.QDialog):
 
     def _build_search_row(self) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
-        self.search = QtWidgets.QLineEdit()
-        self.search.setPlaceholderText(SEARCH_HINT)
-        self.search.setClearButtonEnabled(True)
+        self.search = search_edit(SEARCH_HINT)
         self.search.setToolTip("Every word must match the rig, module, type, side, usage or name. A word of one or two letters "
                                "must start a word, so L is the left side and not every name with an l in it.")
         self.search.textChanged.connect(self._queue_rebuild)
@@ -151,10 +148,8 @@ class DriverPicker(QtWidgets.QDialog):
         self.type_menu = QtWidgets.QMenu(self.type_button)
         self.type_actions: dict[str, QtGui.QAction] = {}
         for module_type in sorted({entry.module_type for entry in self.entries if entry.module_type}):
-            action = QtGui.QAction(module_type, self.type_menu)   # built explicitly: addAction(text) dies in a GUI Maya
-            action.setCheckable(True)
+            action = menuactions.add_action(self.type_menu, module_type, checkable=True)
             action.toggled.connect(self._on_type_toggled)
-            self.type_menu.addAction(action)
             self.type_actions[module_type] = action
         self.type_button.setMenu(self.type_menu)
         self.type_button.setText("Type")
@@ -212,7 +207,8 @@ class DriverPicker(QtWidgets.QDialog):
         layout.setSpacing(2)
         band = QtWidgets.QLabel(side)
         band.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        band.setStyleSheet(f"background-color: {self._colors[side]}; color: #ffffff; padding: 2px 6px; border-radius: 2px;")
+        band.setObjectName("sideBand")   # theme.py styles its text and shape
+        band.setStyleSheet(f"background-color: {self._colors[side]};")   # the colour is the rig's own
         tree = QtWidgets.QTreeWidget()
         tree.setHeaderHidden(True)
         tree.setUniformRowHeights(True)
@@ -405,8 +401,7 @@ class DriverPicker(QtWidgets.QDialog):
         self._show_status(text, error)
 
     def _show_status(self, text: str, error: bool) -> None:
-        self.status_label.setText(text)
-        self.status_label.setStyleSheet(f"color: {theme.DARK.error};" if error else "")
+        show_message(self.status_label, text, error)
 
     def _on_selection_changed(self) -> None:
         if not self._rebuilding:

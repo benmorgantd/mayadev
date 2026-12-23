@@ -37,11 +37,14 @@ import rigmodules.skinweights
 
 import bmaya.core.asset.textures
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.posesolvers
 import bmaya.maya.eventsregistry
 
 from bmaya.core.asset import animproperties, handlers, library, sourcecontrol, versions
 from bmaya.core.asset.asset import Asset
+from bmaya.core.util.paths import forward_slashes
+from bmaya.maya.util.undo import undo_chunk
 
 # The namespace a model's meshes are copied into while they are exported, so the file is written without it.
 MODEL_EXPORT_NAMESPACE = "bmaya_model_export"
@@ -103,7 +106,7 @@ def export_meshes(meshes: list[str], path: str) -> None:
     top level with that namespace left out of every name. They are on the default shading group: the look's textures
     file builds the shading when the look is applied. The scratch namespace and everything in it is deleted
     afterwards, and the current namespace and the selection are restored."""
-    names = [_short_name(mesh) for mesh in meshes]
+    names = [bmaya.core.nodenames.leaf_name(mesh) for mesh in meshes]
     repeated = sorted({name for name in names if names.count(name) > 1})
     if repeated:
         raise RuntimeError("A model file holds each mesh under its own name, and these are used twice: " + ", ".join(repeated))
@@ -166,13 +169,13 @@ class RigSkeletonHandler(handlers.FileHandler):
         Returns the skeleton hash."""
         if not joints:
             raise ValueError("Pass joints, the joints of the skeleton.")
-        return cmds.saveRigSkeleton(*joints, file=path.replace("\\", "/"))
+        return cmds.saveRigSkeleton(*joints, file=forward_slashes(path))
 
     def load(self, asset: Asset | None, path: str, namespace: str | None = None, **context) -> list[str]:
         """Creates the file's joints, at rest and marked, in namespace (the current one when left out). Returns
         them."""
         flags = {"namespace": namespace} if namespace is not None else {}
-        return cmds.loadRigSkeleton(file=path.replace("\\", "/"), **flags) or []
+        return cmds.loadRigSkeleton(file=forward_slashes(path), **flags) or []
 
 
 class RigGuidesHandler(handlers.FileHandler):
@@ -185,7 +188,7 @@ class RigGuidesHandler(handlers.FileHandler):
         if not cmds.getRigGuides():
             raise ValueError("There are no guides in the scene to save.")
         flags = {"guides": list(guides)} if guides else {}
-        return cmds.saveRigGuides(file=path.replace("\\", "/"), **flags)
+        return cmds.saveRigGuides(file=forward_slashes(path), **flags)
 
     def load(self, asset: Asset | None, path: str, guides: list[str] | None = None, parent: str | None = None,
              **context) -> list[str]:
@@ -196,7 +199,7 @@ class RigGuidesHandler(handlers.FileHandler):
             flags["guides"] = list(guides)
         if parent:
             flags["parent"] = parent
-        return cmds.loadRigGuides(file=path.replace("\\", "/"), **flags) or []
+        return cmds.loadRigGuides(file=forward_slashes(path), **flags) or []
 
 
 class RigMarkersHandler(handlers.FileHandler):
@@ -208,13 +211,13 @@ class RigMarkersHandler(handlers.FileHandler):
         markers hash."""
         if not markers:
             raise ValueError("Pass markers, the marker locators to save.")
-        return cmds.saveRigMarkers(*markers, file=path.replace("\\", "/"))
+        return cmds.saveRigMarkers(*markers, file=forward_slashes(path))
 
     def load(self, asset: Asset | None, path: str, namespace: str | None = None, **context) -> list[str]:
         """Creates a marked locator for each marker, on the marked joints of namespace (the current one when left out),
         and in it. Returns them."""
         flags = {"namespace": namespace} if namespace is not None else {}
-        return cmds.loadRigMarkers(file=path.replace("\\", "/"), **flags) or []
+        return cmds.loadRigMarkers(file=forward_slashes(path), **flags) or []
 
 
 class RigShapesHandler(handlers.FileHandler):
@@ -275,13 +278,13 @@ class RigSkinWeightsHandler(handlers.FileHandler):
         unmarked = [mesh for mesh in meshes if not rigmodules.skinweights.get_mesh_id(mesh)]
         if unmarked:
             raise RuntimeError("These meshes have no meshId. Run Mark Meshes for Skinning on them first: "
-                               + ", ".join(_short_name(mesh) for mesh in unmarked))
+                               + ", ".join(bmaya.core.nodenames.leaf_name(mesh) for mesh in unmarked))
 
         os.makedirs(path, exist_ok=True)
         written = {}
         for mesh in meshes:
-            file_path = os.path.join(path, _short_name(mesh) + ".json")
-            cmds.saveRigSkinWeights(mesh, file=file_path.replace("\\", "/"))
+            file_path = os.path.join(path, bmaya.core.nodenames.leaf_name(mesh) + ".json")
+            cmds.saveRigSkinWeights(mesh, file=forward_slashes(file_path))
             written[rigmodules.skinweights.get_mesh_id(mesh)] = os.path.normcase(file_path)
         for stale in self.files(path):
             if os.path.normcase(stale) not in written.values() and rigmodules.skinweights.read_file_mesh_id(stale) in written:
@@ -308,8 +311,7 @@ class RigSkinWeightsHandler(handlers.FileHandler):
         by_names = rigmodules.skinweights.get_meshes_by_name(namespace) if by_name else {}
 
         loaded, changed = [], []
-        cmds.undoInfo(openChunk=True, chunkName="Load Skin Weights by Name" if by_name else "Load Skin Weights")
-        try:
+        with undo_chunk("Load Skin Weights by Name" if by_name else "Load Skin Weights"):
             for mesh_id, file_path in sorted(files.items(), key=lambda item: item[1]):
                 if by_name:
                     mesh = self._take_id_by_name(file_path, mesh_id, namespace, meshes, by_names, changed)
@@ -319,10 +321,8 @@ class RigSkinWeightsHandler(handlers.FileHandler):
                         bmaya.core.log.warning(f"No mesh in namespace {namespace!r} has meshId {mesh_id}: skipped {file_path}")
                 if mesh is None:
                     continue
-                cmds.loadRigSkinWeights(mesh, file=file_path.replace("\\", "/"))
+                cmds.loadRigSkinWeights(mesh, file=forward_slashes(file_path))
                 loaded.append(mesh)
-        finally:
-            cmds.undoInfo(closeChunk=True)
         if changed:
             bmaya.core.log.warning("These meshes took their weight file's meshId: " + ", ".join(changed)
                                    + ". Save the model so the next build matches them by meshId.")
@@ -343,13 +343,13 @@ class RigSkinWeightsHandler(handlers.FileHandler):
             return mesh
         holder = meshes.get(mesh_id)
         if holder is not None:
-            bmaya.core.log.warning(f"{_short_name(holder)} already has meshId {mesh_id}, so {_short_name(mesh)} can't "
+            bmaya.core.log.warning(f"{bmaya.core.nodenames.leaf_name(holder)} already has meshId {mesh_id}, so {bmaya.core.nodenames.leaf_name(mesh)} can't "
                                    f"take it: skipped {file_path}")
             return None
         rigmodules.skinweights.set_mesh_id(mesh, mesh_id)
         meshes.pop(current, None)
         meshes[mesh_id] = mesh
-        changed.append(f"{_short_name(mesh)} ({current or 'no id'} -> {mesh_id})")
+        changed.append(f"{bmaya.core.nodenames.leaf_name(mesh)} ({current or 'no id'} -> {mesh_id})")
         return mesh
 
 
@@ -458,7 +458,7 @@ class AnimClipHandler(handlers.FileHandler):
                 animproperties.write(properties_path, properties or animproperties.AnimProperties())
             if captured:
                 cmds.saveRigAnimation(
-                    rig_root, file=self.control_anim_path(fbx).replace("\\", "/"), startFrame=start_frame, endFrame=end_frame)
+                    rig_root, file=forward_slashes(self.control_anim_path(fbx)), startFrame=start_frame, endFrame=end_frame)
         finally:
             if captured and os.path.exists(captured):
                 os.remove(captured)
@@ -533,7 +533,7 @@ class ControlDataHandler(handlers.FileHandler):
         if not scope:
             raise ValueError("Pass scope: a rig root, or controls of one rig.")
         os.makedirs(path, exist_ok=True)
-        self._write(scope, file.replace("\\", "/"), **context)
+        self._write(scope, forward_slashes(file), **context)
         return file
 
     def load(self, asset: Asset | None, path: str, name: str | None = None, scope: list[str] | None = None, **context) -> list[str]:
@@ -544,7 +544,7 @@ class ControlDataHandler(handlers.FileHandler):
             raise FileNotFoundError(f"{path} has no file {name!r}. It has: {', '.join(self.names(path)) or 'none'}.")
         if not scope:
             raise ValueError("Pass scope: a rig root, or controls of one rig.")
-        return self._read(scope, file.replace("\\", "/"), **context) or []
+        return self._read(scope, forward_slashes(file), **context) or []
 
 
 class PoseFilesHandler(handlers.FileHandler):
@@ -559,7 +559,7 @@ class PoseFilesHandler(handlers.FileHandler):
         written = []
         for node, file in files:
             os.makedirs(os.path.dirname(file), exist_ok=True)
-            written.append(cmds.saveRigSolverPoses(node, file=file.replace("\\", "/")) or file)
+            written.append(cmds.saveRigSolverPoses(node, file=forward_slashes(file)) or file)
             bmaya.core.posesolvers.save_solver_list(cmds, node, file)   # the solver's definition beside its poses
         return written
 
@@ -569,12 +569,9 @@ class PoseFilesHandler(handlers.FileHandler):
         if not files:
             raise ValueError("Pass files, a list of (solver node, file path) to read.")
         results: dict[str, str] = {}
-        cmds.undoInfo(openChunk=True, chunkName="Load pose files")
-        try:
+        with undo_chunk("Load pose files"):
             for node, file in files:
-                results[node] = cmds.loadRigSolverPoses(node, file=file.replace("\\", "/"))
-        finally:
-            cmds.undoInfo(closeChunk=True)
+                results[node] = cmds.loadRigSolverPoses(node, file=forward_slashes(file))
         return results
 
 
@@ -698,9 +695,6 @@ def _json_indent(text: str) -> int:
             return len(line) - len(stripped)
     return 4
 
-
-def _short_name(node: str) -> str:
-    return node.split("|")[-1].split(":")[-1]
 
 
 def _require_namespace(namespace: str | None) -> str:

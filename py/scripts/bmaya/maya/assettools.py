@@ -22,7 +22,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
-import re
 import tempfile
 import typing
 
@@ -31,6 +30,8 @@ import rigmodules.displaylayers
 import rigmodules.groups
 import rigmodules.jointclip
 import rigmodules.markers
+import rigmodules.markup
+import rigmodules.naming
 import rigmodules.query
 import rigmodules.skinweights
 import rigmodules.template
@@ -46,7 +47,9 @@ import bmaya.core.asset.publishes
 import bmaya.core.asset.publishing
 import bmaya.core.asset.sources
 import bmaya.core.asset.textures
+import bmaya.core.constants
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.prompts
 from bmaya.core.prompts import ImagePath
 import bmaya.maya.activerig
@@ -56,13 +59,14 @@ import bmaya.maya.devreload
 import bmaya.maya.eventsregistry
 import bmaya.maya.posetools
 import bmaya.maya.skinbrush
+from bmaya.core.util.paths import forward_slashes
+from bmaya.maya.util.undo import undo_chunk
 
 SCENE_FILTER = "Maya ASCII (*.ma)"
 SHAPES_FILTER = "Shape files (*.json)"
 TEMPLATE_FILTER = "Rig templates (*.json)"
 DEFAULT_NAME = "default"   # the name offered for an asset's first skeleton and first look (RigModules D54)
 # The six markers a RigModules ReverseFoot finds on its side (RigModules D74), which Add Foot Markers makes.
-MARKER_SIDES = ("Center", "Left", "Right")
 FOOT_MARKERS = ("heel", "ball", "bankIn", "bankOut", "toeTip", "toe")
 POSE_FILTER = "Pose files (*.controlpose.json *.json)"
 ANIMATION_FILTER = "Animation files (*.controlanim.json *.json)"
@@ -138,7 +142,7 @@ def save_skeleton(asset_id: str, skeleton: str = DEFAULT_NAME, joints: list[str]
     handle, scratch = tempfile.mkstemp(suffix=".skeleton.json")
     os.close(handle)
     try:
-        cmds.saveRigSkeleton(*joints, file=scratch.replace("\\", "/"))
+        cmds.saveRigSkeleton(*joints, file=forward_slashes(scratch))
     finally:
         os.remove(scratch)
     bmaya.maya.assethandlers.register()
@@ -209,7 +213,7 @@ def make_guides_from_skeleton(asset_id: str | None = None, rig: str | None = Non
     if asset_id and rig:
         asset = require_asset(asset_id)
         if asset.file_exists("template", rig):
-            flags["template"] = asset.path("template", rig).replace("\\", "/")
+            flags["template"] = forward_slashes(asset.path("template", rig))
     return cmds.createRigGuidesFromSkeleton(**flags) or []
 
 
@@ -229,7 +233,7 @@ def save_guide_preset(asset_id: str, name: str, guides: list[str]) -> str:
     if os.path.exists(path):
         raise bmaya.core.asset.guidepresets.PresetError(f"There is already a user preset named {name!r}.")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    cmds.saveRigGuides(file=path.replace("\\", "/"), guides=list(guides))
+    cmds.saveRigGuides(file=forward_slashes(path), guides=list(guides))
     bmaya.core.log.info(f"Saved the guide preset {name!r}: {path}")
     return path
 
@@ -238,7 +242,7 @@ def load_guide_preset(preset: bmaya.core.asset.guidepresets.Preset, parent: str 
     """Creates a preset's guides in the scene, its top guide under the guide pin parent (such as 'arm_00_L_GDE.end') when
     given, else under the set's root. Returns the first pin of each top guide."""
     flags = {"parent": parent} if parent else {}
-    return cmds.loadRigGuides(file=preset.path.replace("\\", "/"), **flags) or []
+    return cmds.loadRigGuides(file=forward_slashes(preset.path), **flags) or []
 
 
 def save_markers(asset_id: str, markers: list[str] | None = None) -> str:
@@ -449,12 +453,12 @@ def _build_rig_nodes(sources: bmaya.core.asset.sources.Sources, look: str | None
         raise RuntimeError(f"The skeleton {skeleton!r} of {skeleton_asset.id} has no joints.")
     flags = {"parentRig": parent_root} if parent_root is not None else {}
     if sources.file_exists("markers"):
-        flags["markers"] = sources.path("markers").replace("\\", "/")
+        flags["markers"] = forward_slashes(sources.path("markers"))
     elif sources.rig_publish is not None:
         # A publish made before markers were copied into it. The working file is not used: it may have moved since.
         bmaya.core.log.warning(f"The publish {sources.rig_publish} of the rig {rig!r} of {asset.id} has no markers, so "
                                f"the rig is built with none. Publish the rig again to keep its markers.")
-    cmds.createRigFromTemplate(*joints, template=template.replace("\\", "/"), asset=asset.id, namespace=namespace, **flags)
+    cmds.createRigFromTemplate(*joints, template=forward_slashes(template), asset=asset.id, namespace=namespace, **flags)
 
     (rig_info,) = rigmodules.query.get_rigs(namespace)
     rig_root = rig_info.rig_root
@@ -524,8 +528,7 @@ def apply_look(node: str, look: str, publish: str | None = None) -> str | None:
     file_ids = {rigmodules.skinweights.read_file_mesh_id(path): path for path in files}
 
     bmaya.maya.assethandlers.register()
-    cmds.undoInfo(openChunk=True, chunkName="Apply Look")
-    try:
+    with undo_chunk("Apply Look"):
         model_nodes = bmaya.core.asset.handlers.load(asset, "model", look, namespace=info.namespace,
                                                      path=sources.path("model", look))
         try:
@@ -568,7 +571,7 @@ def apply_look(node: str, look: str, publish: str | None = None) -> str | None:
                 flags = {"rigidMesh": [marked[mesh_id] for mesh_id in unweighted]} if unweighted else {}
                 if weighted:
                     flags["mesh"] = [marked[mesh_id] for mesh_id in weighted]
-                    flags["file"] = [file_ids[mesh_id].replace("\\", "/") for mesh_id in weighted]
+                    flags["file"] = [forward_slashes(file_ids[mesh_id]) for mesh_id in weighted]
                 status = bmaya.core.asset.lookstatus.LookStatus.parse(
                     cmds.setRigLook(info.rig_root, asset=asset.id, look=look, publishVersion=sources.look_publish or "", **flags))
                 look_root = status.look_root
@@ -592,8 +595,6 @@ def apply_look(node: str, look: str, publish: str | None = None) -> str | None:
         rigmodules.groups.parent_meshes(info.rig_root, new_meshes)
         _apply_textures(look, sources.path("textures", look), info.namespace)
         cmds.select(clear=True)   # inside the chunk, so an undo takes the whole apply and not just the selection
-    finally:
-        cmds.undoInfo(closeChunk=True)
     if look_root is not None:
         bmaya.core.log.info(f"Put the rig {info.rig_name!r} of {asset.id} in the look {look!r}.")
     return look_root
@@ -764,7 +765,7 @@ def ask_and_import_textures(rig_root: str, look: str | None = None,
     if not chosen:
         raise bmaya.core.asset.AssetError("Select the meshes that wear these textures first (the head, or the body and "
                                           "its props), then import them.")
-    answer = _prompter(prompter).ask_form("Import Textures", TextureFiles())
+    answer = bmaya.core.prompts.or_current(prompter).ask_form("Import Textures", TextureFiles())
     if answer is None:
         return None
     textures = bmaya.core.asset.textures
@@ -777,13 +778,13 @@ def ask_and_import_textures(rig_root: str, look: str | None = None,
 def import_textures_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> None:
     """Import Textures for the active rig: asks which look when the rig can wear several."""
     rig = bmaya.maya.activerig.get_active_rig()
-    look, cancelled = _ask_rig_look(_prompter(prompter), "Import Textures", rig)
+    look, cancelled = _ask_rig_look(bmaya.core.prompts.or_current(prompter), "Import Textures", rig)
     if not cancelled:
         ask_and_import_textures(rig.rig_root, look, prompter)
 
 
 def _short_node_name(node: str) -> str:
-    return node.split("|")[-1].split(":")[-1]
+    return bmaya.core.nodenames.leaf_name(node)
 
 
 def load_textures(node: str, look: str | None = None) -> bmaya.maya.assettextures.ApplyReport:
@@ -796,12 +797,9 @@ def load_textures(node: str, look: str | None = None) -> bmaya.maya.assettexture
     path = bmaya.core.asset.textures.get_path(folder)
     if not os.path.isfile(path):
         raise bmaya.core.asset.AssetError(f"The look {look!r} of {asset.id} has no textures file. Save Textures first.")
-    cmds.undoInfo(openChunk=True, chunkName="Load Textures")
-    try:
+    with undo_chunk("Load Textures"):
         report = bmaya.maya.assettextures.apply(bmaya.core.asset.textures.read(path),
                                                 rigmodules.skinweights.get_meshes(info.namespace), folder, info.namespace)
-    finally:
-        cmds.undoInfo(closeChunk=True)
     _log_texture_report(look, report)
     return report
 
@@ -876,7 +874,7 @@ def save_rig(node: str, prompter: bmaya.core.prompts.Prompter | None = None) -> 
     info = rigmodules.query.get_rig_info(node)
     asset = find_asset(info.asset_id)
     if asset is None:
-        path = _prompter(prompter).ask_file("Save Rig", SCENE_FILTER, save=True)
+        path = bmaya.core.prompts.or_current(prompter).ask_file("Save Rig", SCENE_FILTER, save=True)
         if path:
             cmds.file(rename=path)
             cmds.file(save=True, type="mayaAscii", force=True)
@@ -896,7 +894,7 @@ def save_control_shapes(node: str, prompter: bmaya.core.prompts.Prompter | None 
     info = rigmodules.query.get_rig_info(node)
     asset = find_asset(info.asset_id)
     if asset is None:
-        path = _prompter(prompter).ask_file("Save Control Shapes", SHAPES_FILTER, save=True)
+        path = bmaya.core.prompts.or_current(prompter).ask_file("Save Control Shapes", SHAPES_FILTER, save=True)
         if path:
             cmds.saveRigControlShapes(info.rig_root, file=path)
         return path
@@ -913,7 +911,7 @@ def load_control_shapes(node: str, prompter: bmaya.core.prompts.Prompter | None 
     info = rigmodules.query.get_rig_info(node)
     asset = find_asset(info.asset_id)
     if asset is None:
-        path = _prompter(prompter).ask_file("Load Control Shapes", SHAPES_FILTER, save=False)
+        path = bmaya.core.prompts.or_current(prompter).ask_file("Load Control Shapes", SHAPES_FILTER, save=False)
         if path:
             cmds.loadRigControlShapes(info.rig_root, file=path)
         return path
@@ -1015,7 +1013,7 @@ def save_skin_weights(node: str, look: str | None = None,
     asset = find_asset(info.asset_id)
     handler = bmaya.maya.assethandlers.RigSkinWeightsHandler()
     if asset is None:
-        folder = _ask_folder(_prompter(prompter), "Save Skin Weights: pick the weights folder")
+        folder = _ask_folder(bmaya.core.prompts.or_current(prompter), "Save Skin Weights: pick the weights folder")
         if not folder:
             return None
         written = handler.save(None, folder, namespace=info.namespace)
@@ -1045,7 +1043,7 @@ def publish_rig(asset_id: str, rig: str, prompter: bmaya.core.prompts.Prompter |
     is never refused. Returns the folder, or None when the user declined."""
     asset = require_asset(asset_id)
     changes = bmaya.core.asset.publishing.rig_breaking_changes(asset, rig)
-    if changes and not _prompter(prompter).confirm(
+    if changes and not bmaya.core.prompts.or_current(prompter).confirm(
             "Publish Rig", f"The skeleton of {rig!r} breaks the last publish. Animation, other rigs and exports may depend on it:\n"
             + "\n".join(changes), accept="Publish Anyway"):
         return None
@@ -1104,7 +1102,7 @@ def load_skin_weights(node: str, look: str | None = None,
     asset = find_asset(info.asset_id)
     title = "Load Skin Weights by Name" if by_name else "Load Skin Weights"
     if asset is None:
-        folder = _ask_folder(_prompter(prompter), f"{title}: pick the weights folder")
+        folder = _ask_folder(bmaya.core.prompts.or_current(prompter), f"{title}: pick the weights folder")
         handler = bmaya.maya.assethandlers.RigSkinWeightsHandler()
         return handler.load(None, folder, namespace=info.namespace, by_name=by_name) if folder else None
 
@@ -1218,7 +1216,7 @@ def activate_skin_brush(operation: str | None = None, radius: float | None = Non
 
 def new_project_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> str | None:
     """Asks for a folder and makes it a project. Returns the folder, or None when cancelled."""
-    folder = _ask_folder(_prompter(prompter), "New Project: pick the project folder")
+    folder = _ask_folder(bmaya.core.prompts.or_current(prompter), "New Project: pick the project folder")
     if folder:
         project = bmaya.core.asset.Project.create(folder)
         bmaya.core.log.info(f"Created {project.root}")
@@ -1229,7 +1227,7 @@ def new_project_interactive(prompter: bmaya.core.prompts.Prompter | None = None)
 def new_asset_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> str | None:
     """Asks for the new asset's id and type and makes it. Returns the id, or None when cancelled. It never offers the
     Asset Editor's asset: the id is a new one."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     asset_id = _ask_asset_id(prompter, "New Asset", "Asset id, its folder below the projects root (game\\project\\type\\name):",
                              use_context=False)
     if not asset_id:
@@ -1247,7 +1245,7 @@ def new_rig_interactive(prompter: bmaya.core.prompts.Prompter | None = None, ass
     """Asks for the asset (unless asset_id is given), the template to copy, the rig's name (the template's rigName
     offered) and the skeleton the rig is built on, then adds the rig. Returns the rig's name, or None when
     cancelled."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     asset_id = asset_id or _ask_asset_id(prompter, "New Rig")
     if not asset_id:
         return None
@@ -1271,7 +1269,7 @@ def new_rig_interactive(prompter: bmaya.core.prompts.Prompter | None = None, ass
 def new_look_interactive(prompter: bmaya.core.prompts.Prompter | None = None, asset_id: str | None = None) -> str | None:
     """Asks for the asset (unless asset_id is given), the look's name ("default" offered for its first look) and the
     skeleton its meshes bind to, then adds the look. Returns the look's name, or None when cancelled."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     asset_id = asset_id or _ask_asset_id(prompter, "New Look")
     if not asset_id:
         return None
@@ -1286,7 +1284,7 @@ def new_look_interactive(prompter: bmaya.core.prompts.Prompter | None = None, as
 def save_skeleton_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> None:
     """Asks for the asset and the skeleton's name (its only skeleton, or "default", offered), then saves the scene's
     joints as that skeleton."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     asset_id = _ask_asset_id(prompter, "Save Skeleton")
     if not asset_id:
         return
@@ -1300,7 +1298,7 @@ def save_skeleton_interactive(prompter: bmaya.core.prompts.Prompter | None = Non
 
 def load_skeleton_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> None:
     """Asks for the asset and which of its skeletons, then creates its joints in the scene and selects them."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     asset_id = _ask_asset_id(prompter, "Load Skeleton")
     if not asset_id:
         return
@@ -1311,7 +1309,7 @@ def load_skeleton_interactive(prompter: bmaya.core.prompts.Prompter | None = Non
 
 def save_markers_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> None:
     """Asks for the asset, then saves every marker locator in the current namespace as its markers file."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     asset_id = _ask_asset_id(prompter, "Save Markers")
     if asset_id:
         save_markers(asset_id)
@@ -1319,7 +1317,7 @@ def save_markers_interactive(prompter: bmaya.core.prompts.Prompter | None = None
 
 def load_markers_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> None:
     """Asks for the asset, then creates its marker locators on the skeleton in the current namespace and selects them."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     asset_id = _ask_asset_id(prompter, "Load Markers")
     if asset_id:
         cmds.select(load_markers(asset_id), replace=True)
@@ -1331,10 +1329,10 @@ def add_foot_markers_interactive() -> list[str]:
     joints = _get_selected_joints()
     if len(joints) != 1:
         raise RuntimeError("Select one joint: the markers follow it.")
-    side = cmds.rigJointMarkup(joints[0], query=True, side=True)[0]
-    if not side:
+    markup = rigmodules.markup.get_markup(joints)[joints[0]]
+    if markup is None:
         raise RuntimeError(f"{joints[0]} has no joint markup, so the markers would have no joint to follow.")
-    markers = add_foot_markers(joints[0], side)
+    markers = add_foot_markers(joints[0], markup.side)
     cmds.select(markers, replace=True)
     return markers
 
@@ -1348,17 +1346,18 @@ def add_marker(joint: str, name: str, side: str) -> str:
 def add_marker_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> str | None:
     """Asks for a marker name and a side (the joint's own side first) for the selected joint, makes the marker there
     and selects it to move into place. Returns it, None when cancelled."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     joints = _get_selected_joints()
     if len(joints) != 1:
         raise RuntimeError("Select one joint: the marker follows it.")
-    joint_side = cmds.rigJointMarkup(joints[0], query=True, side=True)[0]
-    if not joint_side:
+    markup = rigmodules.markup.get_markup(joints)[joints[0]]
+    if markup is None:
         raise RuntimeError(f"{joints[0]} has no joint markup, so the marker would have no joint to follow.")
+    joint_side = markup.side
     name = prompter.ask_text("Add Marker", "Marker name (its usage, such as handAttach):")
     if not name:
         return None
-    side = prompter.choose("Add Marker", f"Side of {name}:", [joint_side] + [side for side in MARKER_SIDES if side != joint_side])
+    side = prompter.choose("Add Marker", f"Side of {name}:", [joint_side] + [side for side in bmaya.core.constants.SIDES if side != joint_side])
     if not side:
         return None
     marker = add_marker(joints[0], name.strip(), side)
@@ -1380,7 +1379,7 @@ def mirror_markers_interactive() -> list[str]:
 def save_model_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> None:
     """Asks for the asset and which of its looks, then saves every visible mesh in the scene as that look's model.
     The selection is not used: a stray selection once saved a model of one mesh over the real one."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     asset_id = _ask_asset_id(prompter, "Save Model")
     if not asset_id:
         return
@@ -1392,7 +1391,7 @@ def save_model_interactive(prompter: bmaya.core.prompts.Prompter | None = None) 
 def build_rig_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> None:
     """Asks for the asset and which of its rigs, and for the look only when the rig can wear more than one, then
     builds the rig and selects its rig root."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     asset_id = _ask_asset_id(prompter, "Build Rig")
     if not asset_id:
         return
@@ -1426,35 +1425,36 @@ def mirror_control_shapes_interactive(left_to_right: bool = True) -> None:
 
 
 def print_joint_markup_interactive() -> None:
-    """Prints each selected joint's markup JSON."""
-    joints = _get_selected_joints()
-    for joint, markup in zip(joints, cmds.rigJointMarkup(*joints, query=True)):
+    """Prints each selected joint's markup, None for a joint that has none."""
+    for joint, markup in rigmodules.markup.get_markup(_get_selected_joints()).items():
         print(f"{joint}: {markup}")
 
 
-_NAME_SIDES = {"L": "Left", "R": "Right", "M": "Center"}
-_MARKUP_NAME = re.compile(r"^(?P<name>[A-Za-z][A-Za-z0-9]*)_(?P<number>\d+)_(?P<side>[LRM])_(?P<suffix>[A-Za-z]+)$")
+def _parse_joint_name(joint: str) -> rigmodules.naming.RigName | None:
+    """The parts of a joint's name (path and namespace ignored), None when it isn't a joint name in the convention."""
+    name = rigmodules.naming.parse(bmaya.core.nodenames.leaf_name(joint))
+    return name if name is not None and name.kind == "Joint" else None
 
 
 def mark_joints_from_names(joints: list[str], export: bool = True, skin: bool = True) -> dict[str, str]:
-    """Marks each joint named <name>_<number>_<side>_<suffix> (arm_00_L_JNT; a namespace is ignored) with usage
-    <name>_<number>, the side the L, R or M names, and export and skin. A joint whose name does not fit is not marked:
-    it is a RuntimeError naming every one, raised before any joint is marked. Existing markup is replaced. Returns
-    each joint's usage."""
-    parsed: dict[str, tuple[str, str]] = {}
-    unfit = []
-    for joint in joints:
-        match = _MARKUP_NAME.match(joint.rsplit("|", 1)[-1].rsplit(":", 1)[-1])
-        if match:
-            parsed[joint] = (f"{match['name']}_{match['number']}", _NAME_SIDES[match["side"]])
-        else:
-            unfit.append(joint)
+    """Marks each joint named in the naming convention (arm_00_L_JNT; a namespace is ignored) with usage arm_00, the
+    side the L, R or M names, and export and skin. A joint whose name does not fit is not marked: it is a RuntimeError
+    naming every one, raised before any joint is marked. Existing markup is replaced. One undo step. Returns each
+    joint's usage."""
+    names = {joint: _parse_joint_name(joint) for joint in joints}
+    unfit = [joint for joint, name in names.items() if name is None]
     if unfit:
-        raise RuntimeError("These joints are not named <name>_<number>_<L, R or M>_<suffix>, so none were marked: "
+        raise RuntimeError("These joints are not named like arm_00_L_JNT (the naming convention), so none were marked: "
                            + ", ".join(unfit))
-    for joint, (usage, side) in parsed.items():
-        cmds.rigJointMarkup(joint, usage=usage, side=side, export=export, skin=skin)
-    return {joint: usage for joint, (usage, _side) in parsed.items()}
+    usages = {joint: f"{name.base}_{name.index:02d}" for joint, name in names.items()}
+    current = rigmodules.markup.get_markup(list(names))
+    with undo_chunk("markJointsFromNames"):
+        for joint, name in names.items():
+            if current[joint] is None:
+                rigmodules.markup.add_markup(joint, rigmodules.markup.JointMarkup(usages[joint], name.side, export, skin))
+            else:
+                rigmodules.markup.edit_markup([joint], usage=usages[joint], side=name.side, export=export, skin=skin)
+    return usages
 
 
 def mark_joints_from_names_interactive() -> dict[str, str]:
@@ -1466,25 +1466,20 @@ def mark_joints_from_names_interactive() -> dict[str, str]:
 
 def remove_joint_markup_interactive() -> None:
     """Removes the markup of the selected joints."""
-    cmds.rigJointMarkup(*_get_selected_joints(), remove=True)
-
-
-_MIRROR_SOURCE_SUFFIX = "_L_JNT"
-_MIRROR_TARGET_SUFFIX = "_R_JNT"
-_MIRROR_SIDES = {"Left": "Right", "Right": "Left"}
+    rigmodules.markup.remove_markup(_get_selected_joints())
 
 
 def mirror_joints(joints: list[str]) -> list[str]:
-    """Mirrors each joint named ``*_L_JNT`` across YZ with mirror behavior, onto a joint named ``*_R_JNT`` that gets
-    the mirrored joint's markup side. Returns the new joints in the order of ``joints``.
+    """Mirrors each Left joint (``arm_00_L_JNT``, the naming convention) across YZ with mirror behavior, onto the same
+    name on the Right, which gets the mirrored joint's markup side. Returns the new joints in the order of ``joints``.
 
     Maya's own Mirror Joint tool mirrors a joint with its children, so a flat set of joints (ribbon and twist joints
     under one parent) can't be mirrored in place. This does what a rigger does by hand: duplicates the joints under a
     temporary root, mirrors the root, parents each mirrored joint to the mirror of its parent and renames it. A joint
-    whose parent is also in ``joints`` goes under that parent's mirror. Any other parent is replaced by its ``_R_JNT``
-    counterpart, which must exist, or kept when it has no ``_L_JNT`` name (a Center joint).
+    whose parent is also in ``joints`` goes under that parent's mirror. Any other Left joint parent is replaced by its
+    Right counterpart, which must exist. Every other parent (a Center joint) is kept.
 
-    Nothing is changed when a joint isn't named ``_L_JNT``, its mirror name is taken, or a parent's counterpart is
+    Nothing is changed when a joint isn't a Left joint name, its mirror name is taken, or a parent's counterpart is
     missing. One undo step.
     """
     gone = [joint for joint in joints if not cmds.ls(joint, long=True)]
@@ -1492,11 +1487,16 @@ def mirror_joints(joints: list[str]) -> list[str]:
         raise RuntimeError("These joints don't exist: " + ", ".join(gone))
     joints = [str(cmds.ls(joint, long=True)[0]) for joint in joints]
     targets = _mirror_targets(joints)
-    cmds.undoInfo(openChunk=True, chunkName="mirrorJoints")
-    try:
+    with undo_chunk("mirrorJoints"):
         return _mirror_joints(joints, targets)
-    finally:
-        cmds.undoInfo(closeChunk=True)
+
+
+def _left_mirror_name(node: str) -> str | None:
+    """The Right name of a Left joint, namespace kept. None when node isn't a Left joint name."""
+    name = _parse_joint_name(node)
+    if name is None or name.side != "Left":
+        return None
+    return rigmodules.naming.mirror_name(bmaya.core.nodenames.short_name(node))
 
 
 def _mirror_targets(joints: list[str]) -> dict[str, tuple[str, str | None]]:
@@ -1506,11 +1506,10 @@ def _mirror_targets(joints: list[str]) -> dict[str, tuple[str, str | None]]:
     chosen = set(joints)
     new_names = {}
     for joint in joints:
-        name = joint.rpartition("|")[2]
-        if not name.endswith(_MIRROR_SOURCE_SUFFIX):
-            errors.append(f"{name} isn't named *{_MIRROR_SOURCE_SUFFIX}.")
+        new_name = _left_mirror_name(joint)
+        if new_name is None:
+            errors.append(f"{bmaya.core.nodenames.short_name(joint)} isn't a Left joint name like arm_00_L_JNT.")
             continue
-        new_name = name[:-len(_MIRROR_SOURCE_SUFFIX)] + _MIRROR_TARGET_SUFFIX
         new_names[joint] = new_name
         if cmds.objExists(new_name):
             errors.append(f"{new_name} already exists.")
@@ -1520,12 +1519,10 @@ def _mirror_targets(joints: list[str]) -> dict[str, tuple[str, str | None]]:
         if parent is None or parent in chosen:
             targets[joint] = (new_name, None)
             continue
-        parent_name = parent.rpartition("|")[2]
-        if not parent_name.endswith(_MIRROR_SOURCE_SUFFIX):
+        mirror_parent = _left_mirror_name(parent)
+        if mirror_parent is None:
             targets[joint] = (new_name, parent)
-            continue
-        mirror_parent = parent_name[:-len(_MIRROR_SOURCE_SUFFIX)] + _MIRROR_TARGET_SUFFIX
-        if cmds.objExists(mirror_parent):
+        elif cmds.objExists(mirror_parent):
             targets[joint] = (new_name, mirror_parent)
         else:
             errors.append(f"{new_name}'s parent {mirror_parent} doesn't exist.")
@@ -1561,31 +1558,27 @@ def _mirror_joints(joints: list[str], targets: dict[str, tuple[str, str | None]]
     for index, joint in enumerate(joints):
         new_name = targets[joint][0]
         results.append(cmds.ls(cmds.rename(f"{mirror_prefix}{index}", new_name), long=True)[0])
-    for node in results:
-        side = cmds.rigJointMarkup(node, query=True, side=True)[0]
-        if side:
-            cmds.rigJointMarkup(node, edit=True, side=_MIRROR_SIDES.get(side, side))
+    for node, markup in rigmodules.markup.get_markup(results).items():
+        if markup is not None:
+            rigmodules.markup.edit_markup([node], side=bmaya.core.constants.OPPOSITE_SIDES.get(markup.side, markup.side))
     cmds.select(results, replace=True)
     return results
 
 
 def mirror_joints_interactive() -> None:
-    """Mirrors the selected ``*_L_JNT`` joints onto ``*_R_JNT`` joints (see ``mirror_joints``)."""
+    """Mirrors the selected Left joints onto the Right (see ``mirror_joints``)."""
     mirror_joints(_get_selected_joints())
 
 
 @dataclasses.dataclass(frozen=True)
 class TwistJointSettings:
-    """What Add Twist Joints asks for. ``name`` is the joint name before its number and side, so ``shoulderTwist``
+    """What Add Twist Joints asks for. ``name`` is the joints' camelCase base name, so ``shoulderTwist``
     gives ``shoulderTwist_00_L_JNT``, and the markup usage ``shoulderTwist_00``."""
 
     name: str = "twist"
     count: int = 3
     skin: bool = True
     include_ends: bool = True
-
-
-_JOINT_NAME = re.compile(r"^(?P<namespace>.*:)?(?P<base>.+)_(?P<side>[LRM])_JNT$")
 
 
 def add_twist_joints(start: str, end: str, count: int, name: str, skin: bool = True,
@@ -1595,51 +1588,53 @@ def add_twist_joints(start: str, end: str, count: int, name: str, skin: bool = T
 
     With ``include_ends`` the first joint sits on ``start`` and the last on ``end`` (``count`` is at least 2), the
     spacing of a twist chain. Without it they are spread strictly between the two, at 1/(count+1), 2/(count+1) and so
-    on. The joints have no rotation or joint orient, so they share ``start``'s orientation. They are named
-    ``{name}_{NN}_{side}_JNT`` with the side and namespace of ``start``'s name, which must end in ``_L_JNT``,
-    ``_R_JNT`` or ``_M_JNT``, and get markup copied from ``start`` (its side) with the usage ``{name}_{NN}``, export
-    on and ``skin`` as given, when ``start`` has markup. Nothing is created when a name is taken. One undo step.
-    Returns the new joints in order."""
+    on. The joints have no rotation or joint orient, so they share ``start``'s orientation. They are made in
+    ``start``'s namespace and named by rigmodules.naming.rename_nodes with the base ``name`` and ``start``'s side, so
+    ``start`` must be a joint name in the convention. They get markup copied from ``start`` (its side) with the usage
+    ``{name}_{NN}``, export on and ``skin`` as given, when ``start`` has markup. No joint is left when a name is
+    refused (not camelCase, or taken). One undo step. Returns the new joints in order."""
     minimum = 2 if include_ends else 1
     if count < minimum:
         raise RuntimeError(f"Make at least {minimum} joint(s).")
-    if not name or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", name):
-        raise RuntimeError(f"{name!r} isn't a name: use letters and digits, starting with a letter.")
-    match = _JOINT_NAME.match(start.rpartition("|")[2])
-    if match is None:
-        raise RuntimeError(f"{start} isn't named *_L_JNT, *_R_JNT or *_M_JNT.")
-    prefix, side = match.group("namespace") or "", match.group("side")
-    names = [f"{prefix}{name}_{index:02d}_{side}_JNT" for index in range(count)]
-    taken = [joint for joint in names if cmds.objExists(joint)]
-    if taken:
-        raise RuntimeError("Can't add the joints: " + ", ".join(taken) + " already exist(s).")
+    if not name:
+        raise RuntimeError("Give the joints a name.")
+    start_name = _parse_joint_name(start)
+    if start_name is None:
+        raise RuntimeError(f"{start} isn't named like arm_00_L_JNT (the naming convention).")
+    namespace = cmds.ls(start, showNamespace=True)[1].strip(":")
+    temporary = f":{namespace}:twistJointTmp" if namespace else ":twistJointTmp"
     first = cmds.xform(start, query=True, worldSpace=True, translation=True)
     last = cmds.xform(end, query=True, worldSpace=True, translation=True)
-    markup_side = cmds.rigJointMarkup(start, query=True, side=True)[0]
+    start_markup = rigmodules.markup.get_markup([start])[start]
     radius = cmds.getAttr(f"{start}.radius")
-    cmds.undoInfo(openChunk=True, chunkName="addTwistJoints")
-    try:
-        joints = []
-        for index, joint_name in enumerate(names):
-            fraction = index / (count - 1) if include_ends else (index + 1) / (count + 1)
+    with undo_chunk("addTwistJoints"):
+        created = []
+        for _index in range(count):
             cmds.select(clear=True)
-            joint = cmds.joint(name=joint_name, radius=radius)
+            created.append(cmds.joint(name=temporary, radius=radius))
+        try:
+            names = rigmodules.naming.rename_nodes(created, base=name, side=start_name.side)
+        except RuntimeError as error:
+            cmds.delete(created)
+            raise RuntimeError(f"Can't add the joints: {error}") from error
+        joints = []
+        for index, joint in enumerate(names):
+            fraction = index / (count - 1) if include_ends else (index + 1) / (count + 1)
             # relative: a plain parent keeps the world orientation by writing a joint orient, and these share start's
             joint = cmds.parent(joint, start, relative=True)[0]
             cmds.xform(joint, worldSpace=True, translation=[a + (b - a) * fraction for a, b in zip(first, last)])
-            if markup_side:
-                cmds.rigJointMarkup(joint, usage=f"{name}_{index:02d}", side=markup_side, export=True, skin=skin)
+            if start_markup is not None:
+                markup = rigmodules.markup.JointMarkup(f"{name}_{index:02d}", start_markup.side, export=True, skin=skin)
+                rigmodules.markup.add_markup(joint, markup)
             joints.append(cmds.ls(joint, long=True)[0])
         cmds.select(joints, replace=True)
-    finally:
-        cmds.undoInfo(closeChunk=True)
     return joints
 
 
 def add_twist_joints_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> list[str] | None:
     """Select the start joint, then the end joint, and fill in a form: the joints get created between them
     (``add_twist_joints``). Returns the new joints, or None when cancelled."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     selected = cmds.ls(orderedSelection=True, type="joint", long=True)
     if len(selected) != 2:
         raise RuntimeError("Select the start joint, then the end joint.")
@@ -1660,7 +1655,7 @@ def save_pose_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -
     """Saves the pose of the selected controls, or of the whole active rig, under a name the user gives, in the
     own library of the user for the asset. Before the asset's folder exists, asks for a file instead. Returns the
     path, or None when cancelled."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     scope = bmaya.maya.posetools.get_scope()
     info = rigmodules.query.get_rig_info(scope[0])
     asset = find_asset(info.asset_id)
@@ -1687,7 +1682,7 @@ def load_pose_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -
     scope = bmaya.maya.posetools.get_scope()
     info = rigmodules.query.get_rig_info(scope[0])
     asset = find_asset(info.asset_id)
-    path = _prompter(prompter).ask_file("Load Pose", POSE_FILTER, save=False,
+    path = bmaya.core.prompts.or_current(prompter).ask_file("Load Pose", POSE_FILTER, save=False,
                                         folder=_library_folder(asset, info.rig_name, bmaya.core.asset.library.POSE))
     if path:
         bmaya.maya.posetools.load_pose(scope, path)
@@ -1698,7 +1693,7 @@ def save_animation_interactive(prompter: bmaya.core.prompts.Prompter | None = No
     """Saves the keys of the selected controls, or of the whole active rig, over the playback range, under a name
     the user gives, in the own library of the user for the asset. Before the asset's folder exists, asks for a file
     instead. Returns the path, or None when cancelled."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     scope = bmaya.maya.posetools.get_scope()
     start, end = _playback_range()
     info = rigmodules.query.get_rig_info(scope[0])
@@ -1706,7 +1701,7 @@ def save_animation_interactive(prompter: bmaya.core.prompts.Prompter | None = No
     if asset is None:
         path = prompter.ask_file("Save Animation", ANIMATION_FILTER, save=True)
         if path:
-            cmds.saveRigAnimation(*scope, file=_command_path(path), startFrame=start, endFrame=end)
+            cmds.saveRigAnimation(*scope, file=forward_slashes(path), startFrame=start, endFrame=end)
         return path
 
     user = bmaya.core.asset.library.user_source(asset, info.rig_name)
@@ -1727,7 +1722,7 @@ def load_animation_interactive(mirror: bool = False, prompter: bmaya.core.prompt
     scope = bmaya.maya.posetools.get_scope()
     info = rigmodules.query.get_rig_info(scope[0])
     asset = find_asset(info.asset_id)
-    path = _prompter(prompter).ask_file("Load Animation", ANIMATION_FILTER, save=False,
+    path = bmaya.core.prompts.or_current(prompter).ask_file("Load Animation", ANIMATION_FILTER, save=False,
                                         folder=_library_folder(asset, info.rig_name, bmaya.core.asset.library.ANIMATION))
     if path:
         bmaya.maya.posetools.load_animation(scope, path, mirror=mirror)
@@ -1762,14 +1757,14 @@ def capture_joint_clip_interactive(prompter: bmaya.core.prompts.Prompter | None 
     name the user gives, in the asset's exports folder. Before the asset's folder exists, asks for a file instead.
     Returns the FBX path, or None when cancelled."""
     start, end = _playback_range()
-    return _capture_joint_clip(_prompter(prompter), "Capture Joint Clip", start, end)
+    return _capture_joint_clip(bmaya.core.prompts.or_current(prompter), "Capture Joint Clip", start, end)
 
 
 def capture_joint_pose_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> str | None:
     """Captures the active rig's export joints at the current frame as an FBX clip with one pose, saved as
     capture_joint_clip_interactive saves a clip. Returns the FBX path, or None when cancelled."""
     frame = int(cmds.currentTime(query=True))
-    return _capture_joint_clip(_prompter(prompter), "Capture Joint Pose", frame, frame)
+    return _capture_joint_clip(bmaya.core.prompts.or_current(prompter), "Capture Joint Pose", frame, frame)
 
 
 def _capture_joint_clip(prompter: bmaya.core.prompts.Prompter, caption: str, start_frame: int,
@@ -1792,10 +1787,10 @@ def _capture_joint_clip(prompter: bmaya.core.prompts.Prompter, caption: str, sta
 def pose_from_joint_pose_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> str | None:
     """Sets the selected controls, or the whole active rig, from an FBX clip with one pose that the user picks
     (RigModules D42). Returns the FBX path, or None when cancelled."""
-    clip = _ask_clip(_prompter(prompter), "Pose Rig From Joint Pose")
+    clip = _ask_clip(bmaya.core.prompts.or_current(prompter), "Pose Rig From Joint Pose")
     if clip:
         changed = cmds.poseRigFromJointPose(
-            *bmaya.maya.posetools.get_scope(), jointPose=_command_path(clip.joint_clip)) or []
+            *bmaya.maya.posetools.get_scope(), jointPose=forward_slashes(clip.joint_clip)) or []
         bmaya.core.log.info(f"Posed {len(changed)} control(s) from the joint pose: {clip.fbx}")
         return clip.fbx
     return None
@@ -1804,10 +1799,10 @@ def pose_from_joint_pose_interactive(prompter: bmaya.core.prompts.Prompter | Non
 def animate_from_joint_clip_interactive(prompter: bmaya.core.prompts.Prompter | None = None) -> str | None:
     """Keys the selected controls, or the whole active rig, from an FBX clip the user picks (RigModules D42), with
     the ControlAnim beside it as the sidecar when it has one. Returns the FBX path, or None when cancelled."""
-    clip = _ask_clip(_prompter(prompter), "Animate Rig From Joint Clip")
+    clip = _ask_clip(bmaya.core.prompts.or_current(prompter), "Animate Rig From Joint Clip")
     if clip:
-        sidecar = {"sidecar": _command_path(clip.sidecar)} if clip.sidecar else {}
-        cmds.animateRigFromJointClip(*bmaya.maya.posetools.get_scope(), jointClip=_command_path(clip.joint_clip), **sidecar)
+        sidecar = {"sidecar": forward_slashes(clip.sidecar)} if clip.sidecar else {}
+        cmds.animateRigFromJointClip(*bmaya.maya.posetools.get_scope(), jointClip=forward_slashes(clip.joint_clip), **sidecar)
         bmaya.core.log.info(f"Animated the rig from the joint clip: {clip.fbx}")
         return clip.fbx
     return None
@@ -1825,10 +1820,6 @@ def _ask_clip(prompter: bmaya.core.prompts.Prompter, caption: str) -> bmaya.maya
     return bmaya.maya.assethandlers.AnimClipHandler().load(asset, folder, name=os.path.splitext(file_name)[0])
 
 
-def _command_path(path: str) -> str:
-    return path.replace("\\", "/")
-
-
 def save_skeleton_export_interactive() -> str | None:
     """Writes the active rig's skeleton export (the export joints at rest, as the skeleton asset source for the
     engine, with its bone map) into the exports folder of its skeleton. Needs the asset's folder. Returns the FBX
@@ -1843,7 +1834,7 @@ def check_clip_skeleton_interactive(prompter: bmaya.core.prompts.Prompter | None
     the joints differ, naming them. Returns the FBX path, or None when cancelled."""
     rig = bmaya.maya.activerig.get_active_rig()
     asset = find_asset(rig.asset_id)
-    path = _prompter(prompter).ask_file("Check Clip Against Skeleton", CLIP_FILTER, save=False,
+    path = bmaya.core.prompts.or_current(prompter).ask_file("Check Clip Against Skeleton", CLIP_FILTER, save=False,
                                         folder=_exports_folder(asset, rig.rig_name))
     if path:
         check_clip_skeleton(rig.asset_id, rig.rig_name, path)
@@ -1863,7 +1854,7 @@ def edit_clip_properties_interactive(prompter: bmaya.core.prompts.Prompter | Non
     """Sets the engine properties of an exported clip: an FBX the user picks, starting in the exports folder of the
     active rig's skeleton, then loop, root motion and additive type in a form. Events and curves are kept as they
     are. Returns the FBX path, or None when cancelled."""
-    prompter = _prompter(prompter)
+    prompter = bmaya.core.prompts.or_current(prompter)
     rig = bmaya.maya.activerig.get_active_rig()
     asset = find_asset(rig.asset_id)
     path = prompter.ask_file("Edit Clip Properties: pick the clip", CLIP_FILTER, save=False,
@@ -1884,7 +1875,7 @@ def save_skin_weights_interactive(prompter: bmaya.core.prompts.Prompter | None =
     """Saves the active rig's skin weights to a look of its asset: the only look the rig can wear, or one the user
     picks."""
     rig = bmaya.maya.activerig.get_active_rig()
-    look, cancelled = _ask_rig_look(_prompter(prompter), "Save Skin Weights", rig)
+    look, cancelled = _ask_rig_look(bmaya.core.prompts.or_current(prompter), "Save Skin Weights", rig)
     if not cancelled:
         save_skin_weights(rig.rig_root, look, prompter=prompter)
 
@@ -1893,7 +1884,7 @@ def load_skin_weights_interactive(prompter: bmaya.core.prompts.Prompter | None =
     """Loads a look's skin weights onto the active rig's meshes: the only look the rig can wear, or one the user
     picks."""
     rig = bmaya.maya.activerig.get_active_rig()
-    look, cancelled = _ask_rig_look(_prompter(prompter), "Load Skin Weights", rig)
+    look, cancelled = _ask_rig_look(bmaya.core.prompts.or_current(prompter), "Load Skin Weights", rig)
     if not cancelled:
         load_skin_weights(rig.rig_root, look, prompter=prompter)
 
@@ -1902,7 +1893,7 @@ def load_skin_weights_by_name_interactive(prompter: bmaya.core.prompts.Prompter 
     """Loads a look's skin weights onto the active rig's meshes matched by mesh name, giving each mesh its file's
     meshId (RigModules D68): the only look the rig can wear, or one the user picks."""
     rig = bmaya.maya.activerig.get_active_rig()
-    look, cancelled = _ask_rig_look(_prompter(prompter), "Load Skin Weights by Name", rig)
+    look, cancelled = _ask_rig_look(bmaya.core.prompts.or_current(prompter), "Load Skin Weights by Name", rig)
     if not cancelled:
         load_skin_weights(rig.rig_root, look, prompter=prompter, by_name=True)
 
@@ -1921,10 +1912,6 @@ def _ask_rig_look(prompter: bmaya.core.prompts.Prompter, title: str,
 
 
 # ---- questions the workflows share ----------------------------------------------------------
-
-def _prompter(prompter: bmaya.core.prompts.Prompter | None) -> bmaya.core.prompts.Prompter:
-    return prompter or bmaya.core.prompts.current()
-
 
 def _playback_range() -> tuple[int, int]:
     return int(cmds.playbackOptions(query=True, minTime=True)), int(cmds.playbackOptions(query=True, maxTime=True))

@@ -6,13 +6,12 @@ Run with tests/asset/run.bat, or: python -m unittest discover -s tests/asset -p 
 
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import projects  # noqa: E402  (also adds py/scripts)
 
 from bmaya.core.asset import Asset, AssetIdError, Project, Registry, RigRef, SkeletonRef, assetid, library, versions  # noqa: E402
 from bmaya.core.asset.library import ANIMATION, POSE, FileInfo, LibraryError, Mask, MaskItem  # noqa: E402
@@ -27,14 +26,11 @@ class LibraryBase(unittest.TestCase):
     is a copy of it (rig.json's source), and the signed-in user fixed to "tester". Every source is of a rig."""
 
     def setUp(self):
-        temp = tempfile.mkdtemp(prefix="bmaya_library_")
-        self.addCleanup(shutil.rmtree, temp, True)
-        self.root = os.path.join(temp, "projects")
-        for patcher in (mock.patch.dict(os.environ, {versions.VERSIONS_DIR_ENV: os.path.join(temp, "local_versions")}),
-                        mock.patch.object(library, "login", return_value="tester")):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.project = Project.create(os.path.join(self.root, "shooter", "main"))
+        temp = projects.temp_projects(self, "bmaya_library_", root_env=False)
+        self.root, self.project = temp.root, temp.project
+        patcher = mock.patch.object(library, "login", return_value="tester")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.biped = Asset.create(BIPED, "Skeleton", root=self.root)
         self.biped.add_rig(RIG, SkeletonRef("default"))
         self.hero = Asset.create(HERO, "Character", root=self.root)

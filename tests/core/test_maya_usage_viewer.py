@@ -14,7 +14,8 @@ import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 try:
     from PySide6 import QtCore, QtGui, QtWidgets
@@ -25,10 +26,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 
 
 def setUpModule():
-    if QtWidgets is None:
-        raise unittest.SkipTest("needs PySide6 (mayapy)")
-    global _APP
-    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    mayaenv.qapp()
 
 
 class ViewerCase(unittest.TestCase):
@@ -242,8 +240,9 @@ class Helpers(unittest.TestCase):
         self.assertEqual(charts.axis_ticks(40.0)[1][1], "10 s")
 
     def test_editor_colours_are_stable(self):
+        import bmaya.maya_ui.theme as theme
         import bmaya.maya_ui.usagecharts as charts
-        self.assertEqual(charts.editor_color("asset_editor"), charts.EDITOR_COLORS["asset_editor"])
+        self.assertEqual(charts.editor_color("asset_editor"), theme.USAGE_EDITOR_COLORS["asset_editor"])
         self.assertEqual(charts.editor_color("something_new"), charts.editor_color("something_new"))
         self.assertEqual(charts.editor_label("rig_template_editor"), "Rig Template Editor")
         self.assertEqual(charts.editor_label("tool"), "Menu tools")

@@ -25,6 +25,8 @@ import json
 import math
 import os
 
+from bmaya.core.util import jsonfile
+
 FORMAT_VERSION = 1
 ADDITIVE_TYPES = ("none", "local", "mesh")
 FILE_SUFFIX = ".animproperties.json"
@@ -96,11 +98,10 @@ def get_path(fbx: str) -> str:
 
 def read(path: str) -> AnimProperties:
     """The properties in the file at path. Raises FileNotFoundError, and AnimPropertiesError."""
-    with open(path, encoding="utf-8-sig") as handle:
-        try:
-            data = json.load(handle)
-        except json.JSONDecodeError as error:
-            raise AnimPropertiesError(f"{path} is not valid JSON: {error}") from error
+    try:
+        data = jsonfile.read(path)
+    except json.JSONDecodeError as error:
+        raise AnimPropertiesError(f"{path} is not valid JSON: {error}") from error
     try:
         return AnimProperties.from_json(data)
     except AnimPropertiesError as error:
@@ -109,10 +110,7 @@ def read(path: str) -> AnimProperties:
 
 def write(path: str, properties: AnimProperties) -> None:
     """Writes properties to path. A failed write leaves an existing file as it was."""
-    temp = path + ".tmp"
-    with open(temp, "w", encoding="utf-8") as handle:
-        json.dump(properties.to_json(), handle, indent=4)
-    os.replace(temp, path)
+    jsonfile.write(path, properties.to_json(), indent=4, final_newline=False)
 
 
 def _is_number(value: object) -> bool:

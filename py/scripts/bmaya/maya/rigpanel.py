@@ -25,6 +25,7 @@ import bmaya.maya.activerig
 import bmaya.maya.eventsregistry
 import bmaya.maya.posetools
 import bmaya.maya.publishedload
+from bmaya.maya.util.undo import undo_chunk
 
 SELECTION_CALLBACK = "rig_panel_selection_changed"
 MAX_LIMB_SELECTION = 7   # a TwoBoneIk limb has seven controls (its IK start included)
@@ -207,15 +208,12 @@ class RigPanelSession:
             raise RuntimeError(f"The mode must be one of {', '.join(IK_FK_BLENDS)}, not {mode!r}.")
         if limb.mode == mode:
             return
-        cmds.undoInfo(openChunk=True, chunkName="Switch IK/FK")
-        try:
+        with undo_chunk("Switch IK/FK"):
             if key:
                 rigmodules.pose.key_controls(list(limb.controls), time=cmds.currentTime(query=True) - 1)
             cmds.setRigIkFkBlend(limb.module, blend=IK_FK_BLENDS[mode])
             if key:
                 rigmodules.pose.key_controls(list(limb.controls))
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh_limb()
 
     def refresh_space(self) -> None:
@@ -314,14 +312,13 @@ class RigPanelSession:
         if not driver_ids:
             return []
         skipped: list[str] = []
-        cmds.undoInfo(openChunk=True, chunkName="Add drivers")
         try:
-            for driver in driver_ids:
-                rigmodules.constraint.add_driver(control, driver)
-            if mirror:
-                skipped = self._add_mirrored(control, driver_ids)
+            with undo_chunk("Add drivers"):
+                for driver in driver_ids:
+                    rigmodules.constraint.add_driver(control, driver)
+                if mirror:
+                    skipped = self._add_mirrored(control, driver_ids)
         finally:
-            cmds.undoInfo(closeChunk=True)
             self.refresh_space()
         return skipped
 
@@ -392,15 +389,12 @@ class RigPanelSession:
 
     def _switch(self, name: str, space: SpaceState, key: bool, change: Callable[[], object]) -> None:
         """Runs change, keying the control around it when asked, as one undo chunk."""
-        cmds.undoInfo(openChunk=True, chunkName=name)
-        try:
+        with undo_chunk(name):
             if key:
                 rigmodules.pose.key_controls([space.control], time=cmds.currentTime(query=True) - 1)
             change()
             if key:
                 rigmodules.pose.key_controls([space.control])
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.refresh_space()
 
     def refresh(self) -> None:

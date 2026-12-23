@@ -8,10 +8,13 @@ from PySide6 import QtWidgets, QtCore
 from bmaya.core import log
 from bmaya.core import tool_registry
 from bmaya.core.tool_registry import Layout, LayoutItem, Registry, Separator, Submenu, ToolItem
+import bmaya.core.textfilter
 import bmaya.maya.constants
 from bmaya.maya_ui import host
 import bmaya.maya_ui.helpmenu
+import bmaya.maya_ui.menuactions
 from bmaya.maya_ui.qtbase import SimpleWindow, Tree, TreeItem
+from bmaya.maya_ui.widgets import search_edit
 
 ROLE_TYPE = QtCore.Qt.ItemDataRole.UserRole
 ROLE_TOOL_ID = QtCore.Qt.ItemDataRole.UserRole + 1
@@ -128,14 +131,14 @@ class ToolMenuEditorWindow(SimpleWindow):
         menu_bar = self.menuBar()
 
         # helpmenu builds each menu and action with a parent: addMenu(text) and addAction(text) are found deleted in a GUI Maya
-        file_menu = bmaya.maya_ui.helpmenu.add_menu(menu_bar, "File")
-        self.action_load_registry = bmaya.maya_ui.helpmenu.add_action(file_menu, "Load Master Registry...")
+        file_menu = bmaya.maya_ui.menuactions.add_menu(menu_bar, "File")
+        self.action_load_registry = bmaya.maya_ui.menuactions.add_action(file_menu, "Load Master Registry...")
         file_menu.addSeparator()
-        self.action_open_layout = bmaya.maya_ui.helpmenu.add_action(file_menu, "Open Menu Layout...")
-        self.action_save_layout = bmaya.maya_ui.helpmenu.add_action(file_menu, "Save Menu Layout")
-        self.action_save_layout_as = bmaya.maya_ui.helpmenu.add_action(file_menu, "Save Menu Layout As...")
+        self.action_open_layout = bmaya.maya_ui.menuactions.add_action(file_menu, "Open Menu Layout...")
+        self.action_save_layout = bmaya.maya_ui.menuactions.add_action(file_menu, "Save Menu Layout")
+        self.action_save_layout_as = bmaya.maya_ui.menuactions.add_action(file_menu, "Save Menu Layout As...")
         file_menu.addSeparator()
-        self.action_exit = bmaya.maya_ui.helpmenu.add_action(file_menu, "Exit")
+        self.action_exit = bmaya.maya_ui.menuactions.add_action(file_menu, "Exit")
         bmaya.maya_ui.helpmenu.add_help_menu(menu_bar, [
             bmaya.maya_ui.helpmenu.HelpLink("Tool registry and menu layouts", bmaya.maya_ui.helpmenu.mayadev_doc("tools.md")),
             bmaya.maya_ui.helpmenu.HelpLink("Architecture: the registration pass", bmaya.maya_ui.helpmenu.mayadev_doc("architecture.md"))])
@@ -153,8 +156,7 @@ class ToolMenuEditorWindow(SimpleWindow):
         left_group = QtWidgets.QGroupBox("Available Registry Tools")
         left_group_layout = QtWidgets.QVBoxLayout(left_group)
 
-        self.search_input = QtWidgets.QLineEdit()
-        self.search_input.setPlaceholderText("Filter registry tools...")
+        self.search_input = search_edit("Filter registry tools...")
         left_group_layout.addWidget(self.search_input)
 
         self.tool_list = QtWidgets.QListWidget()
@@ -234,11 +236,10 @@ class ToolMenuEditorWindow(SimpleWindow):
         self._filter_registry_items(self.search_input.text())
 
     def _filter_registry_items(self, search_text: str) -> None:
-        """Hides tool entries contextually according to search strings."""
-        search_text = search_text.lower()
+        """Hides the tools whose name and short name don't have every word of the search."""
         for i in range(self.tool_list.count()):
             item = self.tool_list.item(i)
-            item.setHidden(search_text not in item.text().lower())
+            item.setHidden(not bmaya.core.textfilter.matches(item.text(), search_text))
 
     # --- tree rows -------------------------------------------------------------------------------------------
 

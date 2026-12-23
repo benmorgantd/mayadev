@@ -17,7 +17,7 @@ import types
 import typing
 from collections.abc import Sequence
 
-from bmaya.core import tool_registry
+from bmaya.core import textfilter, tool_registry
 from bmaya.core.observable import Event
 from bmaya.core.tool_registry import Registry, Tool, ToolCall, ToolDataError
 
@@ -114,10 +114,9 @@ class RegistryEditSession:
         return self.registry.tools.get(self.active_tool_id) if self.active_tool_id else None
 
     def search(self, text: str) -> list[str]:
-        """The ids of the tools whose name, short name or id contains text, ignoring case, in registry order."""
-        text = text.lower()
+        """The ids of the tools whose name, short name and id together match text (`textfilter.matches`), in registry order."""
         return [tool.id for tool in self.registry.tools.values()
-                if text in tool.name.lower() or text in tool.short_name.lower() or text in tool.id]
+                if textfilter.matches(f"{tool.name} {tool.short_name} {tool.id}", text)]
 
     def select(self, tool_id: str | None) -> None:
         """Picks a tool, or none. Raises KeyError for an id the registry doesn't have."""

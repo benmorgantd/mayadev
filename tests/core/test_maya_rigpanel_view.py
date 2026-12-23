@@ -10,27 +10,14 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
-
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    from PySide6 import QtWidgets
-    global _APP
-    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    import maya.cmds as cmds
-    if not hasattr(cmds, "about"):
-        maya.standalone.initialize(name="python")
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.qapp()
+    mayaenv.standalone()
+    mayaenv.require_rigmodules()
 
 
 def make_rig(rig_root, namespace, rig_name="main"):
@@ -52,7 +39,6 @@ def picker_controls():
 
 PICKER_IDS = ["spine_00_M_MOD.spine_00_M", "spine_00_M_MOD.head_00_M", "spine_00_M_MOD.end", "spine_00_M_MOD.index_0",
               "arm_00_L_MOD.wrist_00_L", "arm_00_L_MOD.end", "arm_00_R_MOD.wrist_00_R"]
-
 
 
 class FakeSession:
@@ -230,6 +216,11 @@ class RigPanelView(unittest.TestCase):
         with mock.patch("bmaya.core.log.error") as error:
             panel.buttons["key_modules"].click()
         error.assert_called_once_with("Select modules or controls of the active rig.")
+        self.assertEqual(panel.status_label.text(), "Select modules or controls of the active rig.")
+        self.assertTrue(panel.status_label.isVisible() and panel.status_label.property("error"))
+        session.error = None
+        panel.buttons["key_modules"].click()
+        self.assertTrue(panel.status_label.isHidden(), "the next command that works takes the line away")
 
     def test_no_rig_shows_the_empty_state_and_only_refresh_works(self):
         panel = self.panel(FakeSession([]))

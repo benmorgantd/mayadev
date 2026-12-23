@@ -11,14 +11,12 @@ from collections.abc import Callable
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-import bmaya.core.log
 import bmaya.core.nodenames
-import bmaya.core.usage
 import bmaya.maya.rigpanel
 import bmaya.maya_ui.driver_picker
 import bmaya.maya_ui.publishedload
 from bmaya.maya_ui import host, theme
-from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox
+from bmaya.maya_ui.widgets import CollapsibleSection, FlowBox, StatusLine, command_button, run_command
 
 OBJECT_NAME = "bmayaRigPanel"
 EMPTY_TEXT = "There is no RigModules rig in the scene."
@@ -66,6 +64,8 @@ class RigPanel(QtWidgets.QWidget):
         contents = QtWidgets.QWidget()
         scroll.setWidget(contents)
         outer.addWidget(scroll)
+        self.status_label = StatusLine(hide_when_empty=True)   # under the scroll area, so it shows wherever the page is
+        outer.addWidget(self.status_label)
         layout = QtWidgets.QVBoxLayout(contents)
         self.rig_section = CollapsibleSection("Rig")
         self.select_section = CollapsibleSection("Select")
@@ -169,6 +169,7 @@ class RigPanel(QtWidgets.QWidget):
         self._reload_space_timer.setSingleShot(True)
         self._reload_space_timer.setInterval(0)
         self._reload_space_timer.timeout.connect(self.reload_space)
+        host.delete_at_maya_exit(self, self._release_for_maya_exit)
         self.session.spaces_changed.connect(self.queue_reload_space)
         self.session.limb_changed.connect(self.reload_limb)
         self.reload()
@@ -177,21 +178,16 @@ class RigPanel(QtWidgets.QWidget):
 
     def _button(self, name: str, text: str, command: Callable[[], None], tip: str,
                 icon: str = "") -> QtWidgets.QPushButton:
-        button = QtWidgets.QPushButton(text)
-        if icon:
-            button.setIcon(theme.icon(icon))
-        button.setToolTip(tip)
-        button.clicked.connect(lambda checked=False: self.run(command, f"rig_panel.{name}"))
+        button = command_button(text, icon, tip, lambda: self.run(command, f"rig_panel.{name}"))
         self.buttons[name] = button
         return button
 
     def run(self, command: Callable[[], None], action: str = "") -> None:
         """Runs a session command, recorded as the usage action (bmaya.core.usage; none for a run that is not a
-        person's). An error from Maya goes to the log, where every tool's errors go, and never reaches Qt."""
-        try:
-            bmaya.core.usage.call(action, command)
-        except RuntimeError as error:
-            bmaya.core.log.error(str(error))
+        person's). An error from Maya goes to the log, where every tool's errors go, and to the status line, and never
+        reaches Qt."""
+        self.status_label.clear()
+        run_command(action, command, (RuntimeError,), self.status_label)
 
     def reload(self) -> None:
         """Fills the rig picker and the group buttons from the session."""
@@ -227,6 +223,11 @@ class RigPanel(QtWidgets.QWidget):
         self.empty_label.setVisible(not has_rig)
         self.select_section.body.setEnabled(has_rig)
         self.pose_section.body.setEnabled(has_rig)
+
+    def _release_for_maya_exit(self) -> None:
+        """Maya is exiting: stop the deferred reload and the session's callbacks while the scene is still there."""
+        self._reload_space_timer.stop()
+        self.session.close()
 
     def queue_reload_space(self) -> None:
         """Rebuilds the Space section once the signal that asked for it has returned."""

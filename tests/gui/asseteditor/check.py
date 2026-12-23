@@ -1,75 +1,36 @@
 """The Asset Editor docked in a GUI Maya: what mayapy can't check. Run by run.py through mayalaunch.run_gui, which sets
-AE_LOG, AE_WORK, AE_SHOTS, AE_PLUGIN and AE_TEMPLATE. Writes ok / FAIL lines to the log and screenshots of the window to
-AE_SHOTS.
+the GUICHECK_ variables (support.guicheck). Writes
+ok / FAIL lines to the log and screenshots of the window.
 
 Checks: the docked window, the Files tab's tiles (a tile per owner, wrapped to columns, the selection bar and Details), the
 Publishing tab and menu, twenty errors taking no room, Open in Explorer through the tile menu, and Load on the Template tile
 opening the Rig Template Editor on the file."""
 import os
-import traceback
 
-LOG = os.environ["AE_LOG"]
-SHOTS = os.environ["AE_SHOTS"]
+from support.guicheck import check, log, pump, shot, start, template_path
+
 HERO = "shooter" + chr(92) + "main" + chr(92) + "characters" + chr(92) + "hero"
-
-
-def log(message):
-    with open(LOG, "a", encoding="utf-8") as handle:
-        handle.write(str(message) + "\n")
-
 
 log("start")
 
 import maya.cmds as cmds
-import maya.utils
-from PySide6 import QtCore
 
 STATE = {}
 
 
-def pump(milliseconds=400):
-    loop = QtCore.QEventLoop()
-    QtCore.QTimer.singleShot(milliseconds, loop.quit)
-    loop.exec()
-
-
-def check(condition, message):
-    log(("ok   " if condition else "FAIL ") + message)
-    return condition
-
-
-def shot(window, name):
-    window.grab().save(os.path.join(SHOTS, name + ".png"))
-
-
 def steps():
-    cmds.loadPlugin(os.environ["AE_PLUGIN"])
+    cmds.loadPlugin(os.environ["GUICHECK_PLUGIN"])
     import bmaya.core.asset
     import bmaya.maya.assettools
     import bmaya.maya_ui.asseteditor
 
     bmaya.core.asset.Project.create(os.path.join(os.environ["RIGGING_PROJECT_DIR"], "shooter", "main"))
     bmaya.core.asset.Asset.create(HERO, "Character")
-    bmaya.maya.assettools.new_rig(HERO, os.environ["AE_TEMPLATE"])
-    bmaya.maya.assettools.new_rig(HERO, os.environ["AE_TEMPLATE"], rig="face")
+    bmaya.maya.assettools.new_rig(HERO, template_path("template"))
+    bmaya.maya.assettools.new_rig(HERO, template_path("template"), rig="face")
     pump(6000)   # a user opens the window long after startup has finished laying out the windows
     window = bmaya.maya_ui.asseteditor.show_window()
     STATE["window"] = window
-    maya.utils.executeDeferred(rest)
-
-
-def rest():
-    if not STATE.get("idle_passes"):
-        STATE["idle_passes"] = 1
-        maya.utils.executeDeferred(rest)   # one more idle pass: the dock's deferred restore has run by the next
-        return
-    try:
-        steps_rest()
-    except Exception:
-        log("EXCEPTION " + traceback.format_exc())
-    finally:
-        log("finished")
-        cmds.quit(force=True)
 
 
 def steps_rest():
@@ -127,7 +88,7 @@ def steps_rest():
     pump(400)
     popup = window.issues.popup
     check(popup is not None and popup.isVisible() and popup.height() <= 240, "the popup opens and does not grow")
-    popup.grab().save(os.path.join(SHOTS, "3_error_popup.png"))
+    popup.grab().save(os.path.join(os.environ["GUICHECK_SHOTS"], "3_error_popup.png"))
     popup.close()
     shot(window, "4_errors")
 
@@ -150,13 +111,4 @@ def steps_rest():
         editor.close()
 
 
-def run():
-    try:
-        steps()
-    except Exception:
-        log("EXCEPTION " + traceback.format_exc())
-        log("finished")
-        cmds.quit(force=True)
-
-
-maya.utils.executeDeferred(run)
+start(steps, steps_rest)

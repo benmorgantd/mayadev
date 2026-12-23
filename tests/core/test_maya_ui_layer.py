@@ -15,12 +15,8 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
-
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 
 class Colour(enum.Enum):
@@ -40,18 +36,8 @@ class Everything:
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    # The QApplication comes first: standalone Maya otherwise starts a QCoreApplication, which can't host widgets
-    # (tests/README.md).
-    from PySide6 import QtWidgets
-    global _APP
-    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    # Initialize only once per process: a second initialize after test_maya_tool_editors crashed Maya 2026 in
-    # melRemoveDynamicProc while it sourced its startup MEL.
-    import maya.cmds as cmds
-    if not hasattr(cmds, "about"):
-        maya.standalone.initialize(name="python")
+    mayaenv.qapp()
+    mayaenv.standalone()
 
 
 class MayaUiTest(unittest.TestCase):
@@ -398,6 +384,56 @@ class ListPopupTest(MayaUiTest):
         self.assertIsNone(popup.picked())
 
 
+class StatusLineTest(MayaUiTest):
+    def line(self, **kwargs):
+        import bmaya.maya_ui.widgets
+        line = bmaya.maya_ui.widgets.StatusLine(**kwargs)
+        self.addCleanup(line.deleteLater)
+        return line
+
+    def test_an_error_is_the_error_pill_until_the_line_says_something_else(self):
+        line = self.line()
+        line.show_error("broken")
+        self.assertEqual((line.text(), line.property("error")), ("broken", True))
+        line.say("fine")
+        self.assertEqual((line.text(), line.property("error")), ("fine", False))
+        line.show_error("broken")
+        line.clear()
+        self.assertEqual((line.text(), line.property("error")), ("", False))
+
+    def test_a_line_that_hides_when_empty_shows_only_while_it_says_something(self):
+        line = self.line(hide_when_empty=True)
+        self.assertTrue(line.isHidden())
+        line.say("fine")
+        self.assertFalse(line.isHidden())
+        line.clear()
+        self.assertTrue(line.isHidden())
+
+    def test_run_command_shows_and_logs_only_the_errors_it_is_given(self):
+        import bmaya.maya_ui.widgets
+        run_command = bmaya.maya_ui.widgets.run_command
+        line = self.line()
+
+        def fail(error):
+            raise error
+
+        self.assertTrue(run_command("", lambda: None, (RuntimeError,), line))
+        with mock.patch("bmaya.core.log.error") as log:
+            self.assertFalse(run_command("", lambda: fail(RuntimeError("no rig")), (RuntimeError,), line))
+        log.assert_called_once_with("no rig")
+        self.assertEqual((line.text(), line.property("error")), ("no rig", True))
+        with self.assertRaises(KeyError):
+            run_command("", lambda: fail(KeyError("x")), (RuntimeError,), line)
+        self.assertEqual(line.text(), "no rig")
+
+    def test_run_command_records_its_usage_id(self):
+        import bmaya.maya_ui.widgets
+        with mock.patch("bmaya.core.usage.call") as call:
+            command = mock.Mock()
+            bmaya.maya_ui.widgets.run_command("tool.action", command, (RuntimeError,), self.line())
+        call.assert_called_once_with("tool.action", command)
+
+
 class CollapsibleSectionTest(MayaUiTest):
 
     def section(self, **kwargs):
@@ -684,6 +720,7 @@ class QtPrompterTest(MayaUiTest):
         dialog.accept()
         self.assertNotEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
         self.assertIn("data: not valid JSON", dialog.problem.text())
+        self.assertTrue(dialog.problem.property("error"))
 
 
 if __name__ == "__main__":

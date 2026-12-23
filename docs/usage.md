@@ -28,7 +28,7 @@ Nothing is recorded until the GUI startup (`bmaya.maya_ui.startup.register()`) c
 | Library Browser | `LibraryBrowser.run(command, action)` | `library.*` |
 | Active Rig panel | `RigPanel.run(command, action)` | `rig_panel.*` |
 | Skin Brush Settings | `run("skin_brush.…")` for discrete choices | `skin_brush.*` |
-| Rig Template Editor | `helpmenu.add_action(usage_id=)` and the graph signals | `rig_template_editor.*` |
+| Rig Template Editor | `menuactions.add_action(usage_id=)` and the graph signals | `rig_template_editor.*` |
 
 A run with no id is not recorded. Skin brush strokes are not hooked yet.
 

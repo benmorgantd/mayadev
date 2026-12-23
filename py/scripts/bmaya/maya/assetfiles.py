@@ -809,7 +809,7 @@ class AssetFilesModel:
             raise RuntimeError(f"{row.label} is not saved from here.")
         if row.save_blocked:
             raise RuntimeError(row.save_blocked)
-        prompter = prompter or bmaya.core.prompts.current()
+        prompter = bmaya.core.prompts.or_current(prompter)
         if row.exists and action.confirms and not prompter.confirm(f"Save {row.label}", f"The {row.label.lower()} of {self.asset_id} "
                                                "exists. Replace it? The old file is kept as a local version.",
                                                accept="Replace"):
@@ -827,7 +827,7 @@ class AssetFilesModel:
         if not row.versions:
             raise RuntimeError(f"The {row.label.lower()} of {self.asset_id} has no local versions.")
         numbers = [number for number, _ in bmaya.core.asset.versions.list_versions(row.path, self.asset.root)]
-        prompter = prompter or bmaya.core.prompts.current()
+        prompter = bmaya.core.prompts.or_current(prompter)
         answer = prompter.ask_form(f"Restore {row.label} (versions {numbers[0]} to {numbers[-1]})",
                                    RestoreChoice(version=numbers[-1]))
         if answer is None:

@@ -10,23 +10,16 @@ import contextlib
 import io
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+from support import mayaenv, projects, rigs  # noqa: E402  (also adds py/scripts)
 
 from bmaya.core import tool_registry  # noqa: E402
 
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
-
 TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "toolsets")
-PLUGIN = os.environ.get("RIGMODULES_PLUGIN", "")
 TEMPLATE = {
     "rigVersion": 1,
     "rigTemplateName": "MenuTest",
@@ -123,9 +116,7 @@ class RegistryCalls(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if maya is None:
-            raise unittest.SkipTest("needs mayapy")
-        maya.standalone.initialize(name="python")
+        mayaenv.standalone()
 
     def test_every_registry_call_resolves_and_binds_to_its_function(self):
         issues = tool_registry.check_calls(_registry())
@@ -136,24 +127,15 @@ class MenuScripts(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if maya is None:
-            raise unittest.SkipTest("needs mayapy")
-        if not os.path.isfile(PLUGIN):
-            raise unittest.SkipTest("set RIGMODULES_PLUGIN to a RigModules.mll")
-        maya.standalone.initialize(name="python")
+        mayaenv.load_plugin()
         from maya import cmds
-        if not cmds.pluginInfo(PLUGIN, query=True, loaded=True):
-            cmds.loadPlugin(PLUGIN)
         cls.cmds = cmds
         cls.tools = _menu_tools()
 
     def setUp(self):
-        self.temp = tempfile.mkdtemp(prefix="bmaya_rigmodules_menu_")
-        self.addCleanup(shutil.rmtree, self.temp, True)
+        self.temp = projects.temp_dir(self, "bmaya_rigmodules_menu_")
         self.cmds.file(new=True, force=True)
-        path = os.path.join(self.temp, "template.json")
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(TEMPLATE, handle)
+        path = rigs.write_json(os.path.join(self.temp, "template.json"), TEMPLATE)
         self.cmds.createRigFromTemplate(*self.make_skeleton(), template=path.replace("\\", "/"), asset="shooter\\hero", namespace="hero")
         # The build moves the joints into the asset's namespace, so look them up afterwards.
         self.joints = self.cmds.ls(type="joint")
@@ -205,7 +187,7 @@ class MenuScripts(unittest.TestCase):
             self.run_tool("Print Joint Markup", self.joints)
         lines = out.getvalue().splitlines()
         self.assertEqual(len(lines), len(self.joints))
-        self.assertIn('hero:spine1_00_M_JNT: {"export":true,"markupVersion":1,"side":"Center","skin":true,"usage":"spine1"}', lines)
+        self.assertIn("hero:spine1_00_M_JNT: JointMarkup(usage='spine1', side='Center', export=True, skin=True)", lines)
 
     def test_add_twist_joints_fills_in_the_form_and_adds_joints_between_the_selection(self):
         import bmaya.maya.assettools
@@ -221,10 +203,10 @@ class MenuScripts(unittest.TestCase):
 
     def test_mirror_joints_mirrors_the_selected_left_joints(self):
         self.cmds.select(clear=True)
-        self.cmds.joint(name="arm_twist_00_L_JNT", position=(3, 10, 0))
-        self.run_tool("Mirror Joints (L to R)", ["arm_twist_00_L_JNT"])
-        self.assertEqual(self.selected(), ["arm_twist_00_R_JNT"])
-        self.assertEqual([round(v, 4) for v in self.cmds.xform("arm_twist_00_R_JNT", query=True, worldSpace=True, translation=True)], [-3, 10, 0])
+        self.cmds.joint(name="armTwist_00_L_JNT", position=(3, 10, 0))
+        self.run_tool("Mirror Joints (L to R)", ["armTwist_00_L_JNT"])
+        self.assertEqual(self.selected(), ["armTwist_00_R_JNT"])
+        self.assertEqual([round(v, 4) for v in self.cmds.xform("armTwist_00_R_JNT", query=True, worldSpace=True, translation=True)], [-3, 10, 0])
 
     def test_add_foot_markers_then_mirror_them(self):
         # Add Foot Markers makes the six ReverseFoot markers at the selected joint on its side (RigModules D73, D74), and
@@ -270,6 +252,19 @@ class MenuScripts(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "odd_JNT"):
             self.run_tool("Mark Joints from Names", [good, bad])
         self.assertEqual(cmds.rigJointMarkup(good, query=True, usage=True), [""])
+
+    def test_mark_joints_from_names_replaces_markup_in_one_undo_step(self):
+        cmds = self.cmds
+        cmds.undoInfo(state=True, infinity=True)
+        cmds.select(clear=True)
+        marked = cmds.joint(name="shoulder_00_L_JNT", position=(0, 0, 0))
+        unmarked = cmds.joint(name="hip_01_R_JNT", position=(1, 0, 0))
+        cmds.rigJointMarkup(marked, usage="old", side="Center", export=False, skin=False)
+        self.run_tool("Mark Joints from Names", [marked, unmarked])
+        self.assertEqual(cmds.rigJointMarkup(marked, unmarked, query=True, usage=True), ["shoulder_00", "hip_01"])
+        self.assertIn('"export":true', cmds.rigJointMarkup(marked, query=True)[0])
+        cmds.undo()
+        self.assertEqual(cmds.rigJointMarkup(marked, unmarked, query=True, usage=True), ["old", ""])
 
     def test_joint_tools_need_joints(self):
         with self.assertRaises(RuntimeError):

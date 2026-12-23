@@ -12,46 +12,21 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv, projects, rigs  # noqa: E402  (also adds py/scripts)
 
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
-
-PLUGIN = os.environ.get("RIGMODULES_PLUGIN", "")
 HERO = "shooter\\main\\characters\\hero"
 VILLAIN = "shooter\\main\\characters\\villain"
 # The hero's rig is "game" and its skeleton and look are "default" (RigModules D54).
-TEMPLATE = {
-    "rigVersion": 1,
-    "rigTemplateName": "AssetToolsTest",
-    "rigName": "game",
-    "rigAuthor": "tests",
-    "rigModules": [
-        {"moduleType": "FkChain", "name": "spine_00_M_MOD", "shapeType": "Box",
-         "moduleArgs": {"joints": [["Center", "spine1"], ["Center", "spine2"]]}},
-    ],
-}
+TEMPLATE = rigs.spine_template("AssetToolsTest")
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    if not os.path.isfile(PLUGIN):
-        raise unittest.SkipTest("set RIGMODULES_PLUGIN to a RigModules.mll")
-    maya.standalone.initialize(name="python")
-    from maya import cmds
-    if not cmds.pluginInfo(PLUGIN, query=True, loaded=True):
-        cmds.loadPlugin(PLUGIN)
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.load_plugin()
+    mayaenv.require_rigmodules()
 
 
 class AssetTools(unittest.TestCase):
@@ -65,16 +40,7 @@ class AssetTools(unittest.TestCase):
 
         self.cmds = cmds
         self.tools = bmaya.maya.assettools
-        temp = tempfile.mkdtemp(prefix="bmaya_asset_tools_")
-        self.addCleanup(shutil.rmtree, temp, True)
-        self.temp = temp
-        self.root = os.path.join(temp, "projects")
-        environ = {"RIGGING_PROJECT_DIR": self.root, "BMAYA_VERSIONS_DIR": os.path.join(temp, "local_versions")}
-        patcher = mock.patch.dict(os.environ, environ)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-        bmaya.core.asset.Project.create(os.path.join(self.root, "shooter", "main"))
+        self.temp, self.root = projects.temp_projects(self, "bmaya_asset_tools_")[:2]
         self.hero = bmaya.core.asset.Asset.create(HERO, "Character")
         self.template = self.write_template(TEMPLATE)
         for file_type in ("skeleton", "model", "rig", "shapes", "template", "weights", "textures"):
@@ -88,23 +54,10 @@ class AssetTools(unittest.TestCase):
         return bmaya.core.prompts.ScriptedPrompter(answers)
 
     def write_template(self, data, name="template.json"):
-        path = os.path.join(self.temp, name)
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(data, handle)
-        return path
+        return rigs.write_json(os.path.join(self.temp, name), data)
 
     def make_skeleton(self):
-        cmds = self.cmds
-        joints = []
-        for i, usage in enumerate(("spine1", "spine2")):
-            if joints:
-                cmds.select(joints[-1], replace=True)
-            else:
-                cmds.select(clear=True)
-            joint = cmds.joint(name=f"{usage}_00_M_JNT", position=(0, i * 2, 0))
-            cmds.rigJointMarkup(joint, usage=usage, side="Center", export=True, skin=True)
-            joints.append(joint)
-        return joints
+        return rigs.spine_skeleton(self.cmds)
 
     def make_buildable_asset(self):
         """A hero with the rig game and its skeleton saved as "default", in a new empty scene."""
@@ -2342,10 +2295,10 @@ class MirrorJoints(unittest.TestCase):
         cmds = self.cmds
         cmds.namespace(add="skel")
         cmds.select(clear=True)
-        left = cmds.joint(name="skel:arm_L_JNT", position=(4, 8, 1))
+        left = cmds.joint(name="skel:arm_00_L_JNT", position=(4, 8, 1))
         self.tools.mirror_joints([left])
-        self.assertTrue(cmds.objExists("skel:arm_R_JNT"))
-        self.assertEqual(self.position("skel:arm_R_JNT"), [-4, 8, 1])
+        self.assertTrue(cmds.objExists("skel:arm_00_R_JNT"))
+        self.assertEqual(self.position("skel:arm_00_R_JNT"), [-4, 8, 1])
 
     def test_no_temporary_nodes_are_left(self):
         before = set(self.cmds.ls(type="joint"))
@@ -2374,7 +2327,7 @@ class MirrorJoints(unittest.TestCase):
         lonely_parent = self.joint("elbow_00_L_JNT", (3, 3, 3), None, "Left", "elbow")
         child = self.joint("wrist_00_L_JNT", (4, 3, 3), lonely_parent, "Left", "wrist")
         before = set(cmds.ls(type="joint"))
-        for joints, message in (([center], "neck_00_M_JNT isn't named"), ([self.ribbon_0], "ribbon_00_R_JNT already exists"),
+        for joints, message in (([center], "neck_00_M_JNT isn't a Left joint name"), ([self.ribbon_0], "ribbon_00_R_JNT already exists"),
                                 ([child], "elbow_00_R_JNT doesn't exist")):
             with self.assertRaisesRegex(RuntimeError, message):
                 self.tools.mirror_joints(joints)
@@ -2468,7 +2421,8 @@ class AddTwistJoints(unittest.TestCase):
         for args, message in (((self.start, self.end, 1, "t"), "at least 2"),
                               ((self.start, self.end, 0, "t", True, False), "at least 1"),
                               ((self.start, self.end, 3, "t"), "t_01_L_JNT already exist"),
-                              ((self.start, self.end, 3, "bad name"), "isn't a name"),
+                              ((self.start, self.end, 3, "bad name"), "camelCase"),
+                              ((self.start, self.end, 3, ""), "Give the joints a name"),
                               ((plain, self.end, 3, "t"), "plain isn't named")):
             with self.assertRaisesRegex(RuntimeError, message):
                 self.tools.add_twist_joints(*args)

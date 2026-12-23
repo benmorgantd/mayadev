@@ -13,6 +13,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 import bmaya.core.textfilter
 from bmaya.maya_ui import theme
+from bmaya.maya_ui.widgets import search_edit
 
 ENTRY_ROLE = QtCore.Qt.ItemDataRole.UserRole
 
@@ -38,9 +39,7 @@ class AddSearch(QtWidgets.QDialog):
         super().__init__(parent, QtCore.Qt.WindowType.Popup)
         self.entries = list(entries)
         self.chosen: QtGui.QAction | None = None
-        self.field = QtWidgets.QLineEdit(self)
-        self.field.setPlaceholderText("Search to add...")
-        self.field.setClearButtonEnabled(True)
+        self.field = search_edit("Search to add...", self)
         self.results = QtWidgets.QListWidget(self)
         self.results.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self.results.setMinimumWidth(260)

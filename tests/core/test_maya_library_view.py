@@ -11,27 +11,14 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
-
-try:
-    import maya.standalone
-except ImportError:
-    maya = None
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from support import mayaenv  # noqa: E402  (also adds py/scripts)
 
 
 def setUpModule():
-    if maya is None:
-        raise unittest.SkipTest("needs mayapy")
-    from PySide6 import QtWidgets
-    global _APP
-    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    import maya.cmds as cmds
-    if not hasattr(cmds, "about"):
-        maya.standalone.initialize(name="python")
-    try:
-        import rigmodules.query  # noqa: F401
-    except ImportError:
-        raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+    mayaenv.qapp()
+    mayaenv.standalone()
+    mayaenv.require_rigmodules()
 
 
 def make_entry(name, kind="pose", source="user", tags=(), error="", unmatched=(), modified=1_700_000_000.0,
@@ -376,10 +363,10 @@ class Applying(BrowserTest):
         with mock.patch("bmaya.core.log.error") as error:
             browser.apply_button.click()
         error.assert_called_once_with("Select controls of the active rig, or choose another scope.")
-        self.assertEqual(browser.status_error_label.text(), "Select controls of the active rig, or choose another scope.")
-        self.assertTrue(browser.status_error_label.isVisible() and not browser.status_label.isVisible())
-        browser.set_status("Done.")
-        self.assertTrue(browser.status_label.isVisible() and not browser.status_error_label.isVisible())
+        self.assertEqual(browser.status_label.text(), "Select controls of the active rig, or choose another scope.")
+        self.assertTrue(browser.status_label.isVisible() and browser.status_label.property("error"))
+        browser.status_label.say("Done.")
+        self.assertTrue(browser.status_label.isVisible() and not browser.status_label.property("error"))
 
     def test_the_details_show_the_summary_the_origin_and_warnings(self):
         session = FakeSession(self.entries())
@@ -764,7 +751,7 @@ class Blending(BrowserTest):
         browser.blend_slider.sliderMoved.emit(50)
         browser.blend_slider.sliderReleased.emit()
         self.assertFalse([call for call in session.calls if call[0].startswith("blend")])
-        self.assertIn("Select a pose to blend.", browser.status_error_label.text())
+        self.assertIn("Select a pose to blend.", browser.status_label.text())
 
     def test_a_middle_drag_on_a_row_selects_it_and_blends_by_distance(self):
         from PySide6 import QtCore, QtTest

@@ -28,6 +28,7 @@ import bmaya.core.asset
 import bmaya.core.asset.library
 import bmaya.core.asset.versions
 import bmaya.core.log
+import bmaya.core.nodenames
 import bmaya.core.observable
 import bmaya.maya.activerig
 import bmaya.maya.assettools
@@ -59,7 +60,7 @@ def rig_masks(controls: list[rigmodules.query.RigControl]) -> list[LIBRARY.Mask]
     for side in dict.fromkeys(control.side for control in controls):
         add(side, [LIBRARY.MaskItem(side=side)])
     for module in dict.fromkeys(control.module for control in controls):
-        add(_short_name(module), [LIBRARY.MaskItem(side=control.side, usage=control.usage)
+        add(bmaya.core.nodenames.leaf_name(module), [LIBRARY.MaskItem(side=control.side, usage=control.usage)
                                   for control in controls if control.module == module])
     return list(masks.values())
 
@@ -464,9 +465,6 @@ class LibrarySession:
     def _on_active_rig_changed(self, rig_root: str | None) -> None:
         self.refresh()
 
-
-def _short_name(node: str) -> str:
-    return node.split("|")[-1].split(":")[-1]
 
 
 def _scene_frame_rate() -> float:
