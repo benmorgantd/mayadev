@@ -18,9 +18,19 @@ except ImportError:
 def setUpModule():
     if maya is None:
         raise unittest.SkipTest("needs mayapy")
+    from PySide6 import QtWidgets
+    global _APP
+    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])   # before standalone, or a later window test aborts
     import maya.cmds as cmds
     if not hasattr(cmds, "about"):
         maya.standalone.initialize(name="python")
+
+
+def clear_scene(cmds):
+    """Empties the scene without cmds.file(new=True), which crashes mayapy once test_maya_tool_editors has run in the same process."""
+    cameras = {"persp", "top", "front", "side"}
+    cmds.delete([node for node in cmds.ls(assemblies=True) if node not in cameras])
+    cmds.delete(cmds.ls("axis_*_SHD", "axis_*_SG"))
 
 
 class SceneBoundingBox(unittest.TestCase):
@@ -28,7 +38,7 @@ class SceneBoundingBox(unittest.TestCase):
     def setUp(self):
         import maya.cmds as cmds
         self.cmds = cmds
-        cmds.file(new=True, force=True)
+        clear_scene(cmds)
 
     def test_the_box_wraps_every_mesh_in_world_space(self):
         import bmaya.maya.util.boundingBoxUtils as boxes
@@ -49,7 +59,7 @@ class MathUtils(unittest.TestCase):
         import bmaya.maya.util.mathUtils as math_utils
         self.cmds = cmds
         self.math = math_utils
-        cmds.file(new=True, force=True)
+        clear_scene(cmds)
 
     def chain(self, *positions):
         self.cmds.select(clear=True)
@@ -97,7 +107,7 @@ class Metadata(unittest.TestCase):
         import bmaya.maya.util.dgUtils as dg_utils
         self.cmds = cmds
         self.dg = dg_utils
-        cmds.file(new=True, force=True)
+        clear_scene(cmds)
 
     def test_metadata_that_is_not_an_object_reads_as_empty_and_can_be_set(self):
         node = self.cmds.createNode("transform")
@@ -117,7 +127,7 @@ class MatrixConstraint(unittest.TestCase):
         import bmaya.maya.util.matrixConstraint as matrix_constraint
         self.cmds = cmds
         self.constraint = matrix_constraint
-        cmds.file(new=True, force=True)
+        clear_scene(cmds)
 
     def assert_world_kept(self, child, before):
         after = self.cmds.xform(child, query=True, matrix=True, worldSpace=True)
@@ -162,7 +172,7 @@ class SelectionCenter(unittest.TestCase):
     def test_an_empty_selection_is_a_runtime_error_that_says_what_to_select(self):
         import maya.cmds as cmds
         import bmaya.maya.rigging.joint as joint
-        cmds.file(new=True, force=True)
+        clear_scene(cmds)
         with self.assertRaisesRegex(RuntimeError, "Select"):
             joint.create_joint_at_selection_center()
 
@@ -174,7 +184,7 @@ class WeightIo(unittest.TestCase):
         import shutil
         import maya.cmds as cmds
         self.cmds = cmds
-        cmds.file(new=True, force=True)
+        clear_scene(cmds)
         self.folder = tempfile.mkdtemp(prefix="bmaya_weightio_")
         self.addCleanup(shutil.rmtree, self.folder, True)
 

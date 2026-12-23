@@ -89,7 +89,7 @@ Found and not fixed:
 | Tool registry, checks, `run_tool` | `tests/core/test_core_tool_registry.py` (54 tests): plain Python |
 | Editors, `build_menus` | `tests/core/test_maya_tool_editors.py` (28 tests): mayapy, offscreen, no plugin. `build_menus` runs with the menu drawing replaced, because standalone Maya has no `MayaWindow` |
 | Menu layout and tools | `tests/rigging/rigmodules_menu` (43 tests): the layout checks run in plain Python, `check_calls` over the repo registry needs mayapy, the tool runs need the plugin |
-| Some | `maya/util` (bounding boxes, metadata, the pole vector, quat twist, the matrix constraint) and `weightio` in `tests/core/test_maya_util.py`, `fileUtils` and the batch configuration in plain Python |
+| Some | `maya/util` (bounding boxes, metadata, the pole vector, quat twist, the matrix constraint) and `weightio` in `tests/core/test_maya_scene_util.py`, `fileUtils` and the batch configuration in plain Python |
 | Nothing | The reload half of `devreload`, `qtbase` apart from what the editors use, `rigging/` apart from the joint menu tools and `weightio`, `modeling/`, the rest of `util/`, the rest of `batch/` |
 
 ## Proposed tests

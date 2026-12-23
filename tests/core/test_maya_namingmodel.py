@@ -19,6 +19,9 @@ except ImportError:
 def setUpModule():
     if maya is None:
         raise unittest.SkipTest("needs mayapy")
+    from PySide6 import QtWidgets
+    global _APP
+    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])   # before standalone, or a later window test aborts
     import maya.cmds as cmds
     if not hasattr(cmds, "about"):
         maya.standalone.initialize(name="python")
@@ -26,6 +29,12 @@ def setUpModule():
         import rigmodules.naming  # noqa: F401
     except ImportError:
         raise unittest.SkipTest("put RigModules' python folder on the path (RigModules.mod)")
+
+
+def clear_scene(cmds):
+    """Empties the scene without cmds.file(new=True), which crashes mayapy once test_maya_tool_editors has run in the same process."""
+    cameras = {"persp", "top", "front", "side"}
+    cmds.delete([node for node in cmds.ls(assemblies=True) if node not in cameras])
 
 
 class MirrorUndoTests(unittest.TestCase):
@@ -37,7 +46,7 @@ class MirrorUndoTests(unittest.TestCase):
         import rigmodules.naming
         self.cmds = cmds
         self.naming = rigmodules.naming
-        cmds.file(new=True, force=True)
+        clear_scene(cmds)
         cmds.undoInfo(state=True, infinity=True)
         self.selection_changed = bmaya.core.observable.Event()
         self.model = bmaya.maya.namingmodel.NamingModel(self.selection_changed)
