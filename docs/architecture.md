@@ -141,12 +141,12 @@ None of the code that asks imports a UI, so every tool runs in mayapy with a `Sc
 | `maya/devreload.py` | Reload and unload RigModules, and the reload hooks slot |
 | `maya/eventsregistry.py` | `EventsRegistry`, `EventType`, `pause_callbacks` |
 | `maya/batch/` | `MayaBatchEnvironment`, `MayaStandaloneBatchPackage`, `run_batch_test` |
-| `maya/tabmodel.py` | `TabModel`, what the Asset Editor's tab view-models share: `changed`, and reading only while the tab shows |
+| `maya/tabmodel.py` | `TabModel`, what the Asset Editor's tab view-models share: `changed`, reading only while the tab shows, and `end_scrub` (called when the tab hides, so a drag cut short leaves no undo chunk open) |
 | `maya/util/undo.py` | `undo_chunk`, one undo step over several commands |
 | `maya/rigging/`, `maya/modeling/`, `maya/util/` | Skinning, joint authoring and generic Maya helpers, mostly older code ([`status.md`](status.md)) |
 | `maya_ui/startup.py` | `register()`: the UI layer's registration pass |
 | `maya_ui/prompter.py` | `QtPrompter`, `FormDialog` |
-| `maya_ui/host.py` | Maya as the host of a window: `parent_window`, `show` (one window per object name, optionally docked), `dock_control_name`, `defer`. With `menus.py`, the only file in `maya_ui` that imports Maya |
+| `maya_ui/host.py` | Maya as the host of a window: `parent_window`, `show` (one window per object name, optionally docked), `dock_control_name`, `defer`, `call_later`, `delete_at_maya_exit`. With `menus.py`, the only file in `maya_ui` that imports Maya |
 | `maya_ui/publishedload.py` | `PublishedLoader` (rig and look publish drop-downs and Load), `LoadPublishedWindow` and `show_window` |
 | `maya_ui/rigpanel.py` | `RigPanel`, the active rig panel's window over a `RigPanelSession`, and `show_window` (docked) |
 | `maya_ui/driver_picker.py` | `DriverPicker`, the Add Driver dialog: a section per rig, a tree per side, one search, suggestions, add from selection, add to mirror |

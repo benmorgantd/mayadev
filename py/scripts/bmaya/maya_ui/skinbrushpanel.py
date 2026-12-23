@@ -127,6 +127,7 @@ class SkinBrushPanel(QtWidgets.QWidget):
         self.timer.timeout.connect(self.session.refresh)
         self.session.changed.connect(self.reload)
         self.reload()
+        host.delete_at_maya_exit(self, self.timer.stop)   # before Maya tears its Qt windows down (docked: see host)
 
     @staticmethod
     def _row(slider: QtWidgets.QSlider, box: QtWidgets.QDoubleSpinBox) -> QtWidgets.QWidget:

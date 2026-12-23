@@ -13,8 +13,12 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py", "scripts"))
 
 import bmaya.core.prompts  # noqa: E402
-import bmaya.maya.posesolvers  # noqa: E402
-import bmaya.maya.posesolvertools as tools  # noqa: E402
+
+try:
+    import bmaya.maya.posesolvers  # noqa: E402
+    import bmaya.maya.posesolvertools as tools  # noqa: E402
+except ImportError as error:   # rigmodules (RigModules' python folder) or maya is not on the path: skip, as the other Maya tests do
+    raise unittest.SkipTest(f"needs mayapy and RigModules' python folder on the path: {error}")  # noqa: B904
 
 L = "|hero:armPose_00_L_CON"
 R = "|hero:armPose_00_R_CON"

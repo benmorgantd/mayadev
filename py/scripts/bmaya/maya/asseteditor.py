@@ -105,6 +105,8 @@ class AssetEditorSession:
         registry = bmaya.maya.eventsregistry.EventsRegistry()
         for key in self._keys.values():
             registry.unregister(key)
+        self.shapes.end_scrub()   # a drag open when the window goes must not leave its undo chunk open
+        self.guides.end_scrub()
         bmaya.maya.activerig.ActiveRigTracker.changed.disconnect(self._on_active_rig_changed)
         self.context.changed.disconnect(self._on_context_changed)
         self.context.stop()

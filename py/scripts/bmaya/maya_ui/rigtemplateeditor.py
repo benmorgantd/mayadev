@@ -917,7 +917,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         self._framing_open = True
         self._framing_timer.start(OPEN_FRAME_MS)
         self.view.frame(False)
-        QtCore.QTimer.singleShot(0, lambda: self.view.frame(False))
+        host.call_later(self, lambda: self.view.frame(False))
 
     def _stop_framing_open(self) -> None:
         self._framing_open = False
@@ -926,7 +926,7 @@ class RigTemplateEditorWindow(QtWidgets.QWidget):
         super().resizeEvent(event)
         if self._framing_open:
             self._framing_timer.start(OPEN_FRAME_MS)   # still settling
-            QtCore.QTimer.singleShot(0, lambda: self.view.frame(False))
+            host.call_later(self, lambda: self.view.frame(False))
 
 
 def show_window() -> QtWidgets.QWidget:

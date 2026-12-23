@@ -169,6 +169,7 @@ class RigPanel(QtWidgets.QWidget):
         self._reload_space_timer.setSingleShot(True)
         self._reload_space_timer.setInterval(0)
         self._reload_space_timer.timeout.connect(self.reload_space)
+        host.delete_at_maya_exit(self, self._release_for_maya_exit)
         self.session.spaces_changed.connect(self.queue_reload_space)
         self.session.limb_changed.connect(self.reload_limb)
         self.reload()
@@ -222,6 +223,11 @@ class RigPanel(QtWidgets.QWidget):
         self.empty_label.setVisible(not has_rig)
         self.select_section.body.setEnabled(has_rig)
         self.pose_section.body.setEnabled(has_rig)
+
+    def _release_for_maya_exit(self) -> None:
+        """Maya is exiting: stop the deferred reload and the session's callbacks while the scene is still there."""
+        self._reload_space_timer.stop()
+        self.session.close()
 
     def queue_reload_space(self) -> None:
         """Rebuilds the Space section once the signal that asked for it has returned."""
