@@ -49,8 +49,8 @@ def get_scope() -> list[str]:
 def get_selected_modules(rig_root: str) -> list[str]:
     """The modules of the rig that the selection names: a selected module node, or the module of a selected
     control. Raises RuntimeError when it names none."""
-    module_nodes = {cmds.ls(control.module, long=True)[0]: control.module
-                    for control in rigmodules.query.get_rig_controls(rig_root)}
+    names = list(dict.fromkeys(control.module for control in rigmodules.query.get_rig_controls(rig_root)))
+    module_nodes = dict(zip(cmds.ls(names, long=True), names)) if names else {}   # one query for all of them
     modules = []
     for node in cmds.ls(selection=True, objectsOnly=True, long=True):
         control = rigmodules.query.find_control(node)
