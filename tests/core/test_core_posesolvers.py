@@ -30,6 +30,14 @@ def scene(**kwargs):
     return commands, posesolvers.PoseSolverSession(commands, **kwargs)
 
 
+class PoseFileMessage(unittest.TestCase):
+
+    def test_a_pose_file_with_wrong_shaped_drivers_still_gets_its_message(self):
+        data = {"poses": [{"name": "a", "drivers": 5, "fixups": ["x"]}, {"name": "b", "drivers": {"m_00_L_MOD.start": {}}}]}
+        text = posesolvers.pose_file_message("a.rigposes.json", data)
+        self.assertIn("m_00_L_MOD.start", text)
+
+
 class Names(unittest.TestCase):
 
     def test_the_twin_name_of_a_solver_is_the_asset_twin_name_with_the_namespace(self):

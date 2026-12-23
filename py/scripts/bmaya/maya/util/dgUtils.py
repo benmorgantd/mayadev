@@ -117,9 +117,10 @@ def get_metadata(node):
     # TODO: this could be open maya for getting a string attr fast
 
     try:
-        return json.loads(get_string_attribute(node, METADATA_ATTR_NAME))
-    except json.JSONDecodeError as e:
+        metadata = json.loads(get_string_attribute(node, METADATA_ATTR_NAME))
+    except json.JSONDecodeError:
         return dict()
+    return metadata if isinstance(metadata, dict) else dict()   # a list or a number was not written by set_metadata_value
 
 
 def get_metadata_value(node, key):

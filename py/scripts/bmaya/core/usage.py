@@ -293,11 +293,13 @@ def track(action: str, kind: str = KIND_CLICK) -> Callable[[F], F]:
 def load_aliases(path: str | None = None) -> dict[str, str]:
     """{old id: new id} from usage_aliases.json. A missing or unreadable file means no aliases."""
     try:
-        with open(path or ALIASES_FILE, encoding="utf-8") as handle:
+        with open(path or ALIASES_FILE, encoding="utf-8-sig") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return {}
-    aliases = data.get("aliases", {}) if isinstance(data, dict) else {}
+    aliases = data.get("aliases") if isinstance(data, dict) else None
+    if not isinstance(aliases, dict):
+        return {}
     return {str(old): str(new) for old, new in aliases.items() if isinstance(old, str) and isinstance(new, str)}
 
 

@@ -84,11 +84,11 @@ class UndoChunkTest(unittest.TestCase):
         import bmaya.maya.namingmodel
         module = bmaya.maya.namingmodel
         model = module.NamingModel(bmaya.core.observable.Event())
-        model.nodes = ["|a_00_L_JNT"]
+        model.nodes = ["|a_00_L_JNT", "|b_00_L_JNT"]   # the first is renamed, so there is something to undo
         name = types.SimpleNamespace(base="a", side="Left", index=0)
         with mock.patch.object(module, "cmds") as cmds, mock.patch.object(model, "refresh"), \
                 mock.patch.object(model, "_parse", return_value=name), \
-                mock.patch.object(module.rigmodules.naming, "rename_nodes", side_effect=ValueError("boom")):
+                mock.patch.object(module.rigmodules.naming, "rename_nodes", side_effect=[["a_00_R_JNT"], ValueError("boom")]):
             with self.assertRaises(ValueError):
                 model.mirror()
         self.assertIn(mock.call(closeChunk=True), cmds.undoInfo.call_args_list)

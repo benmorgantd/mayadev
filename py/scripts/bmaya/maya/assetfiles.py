@@ -452,7 +452,7 @@ class TemplateAction(FileAction):
     def save(self, model):
         path = self.path(model, model.owner(self))
         try:
-            with open(path, encoding="utf-8") as handle:
+            with open(path, encoding="utf-8-sig") as handle:
                 data = json.load(handle)
         except ValueError as error:   # JSONDecodeError and UnicodeDecodeError. Checked before a version is made
             raise ValueError(f"{path} is not valid JSON, so it was not saved: {error}") from error

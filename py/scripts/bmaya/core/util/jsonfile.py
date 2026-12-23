@@ -7,8 +7,8 @@ import os
 
 
 def read(path: str) -> object:
-    """The parsed JSON of a UTF-8 file. Raises OSError when it can't be read and ValueError when it isn't JSON."""
-    with open(path, encoding="utf-8") as handle:
+    """The parsed JSON of a UTF-8 file, with or without a byte order mark (Notepad adds one). Raises OSError when it can't be read and ValueError when it isn't JSON."""
+    with open(path, encoding="utf-8-sig") as handle:
         return json.load(handle)
 
 

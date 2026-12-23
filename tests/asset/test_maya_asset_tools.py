@@ -2312,6 +2312,12 @@ class MirrorJoints(unittest.TestCase):
         self.cmds.redo()
         self.assertTrue(self.cmds.objExists("tip_00_R_JNT"))
 
+    def test_a_joint_that_is_gone_is_a_runtime_error_naming_it(self):
+        self.cmds.delete(self.tip)
+        with self.assertRaisesRegex(RuntimeError, "tip_00_L_JNT"):
+            self.tools.mirror_joints([self.ribbon_0, "tip_00_L_JNT"])
+        self.assertFalse(self.cmds.objExists("ribbon_00_R_JNT"))
+
     def test_refusals_change_nothing(self):
         cmds = self.cmds
         cmds.select(clear=True)

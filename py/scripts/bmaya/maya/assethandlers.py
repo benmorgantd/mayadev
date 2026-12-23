@@ -242,7 +242,7 @@ class RigTemplateHandler(handlers.FileHandler):
             raise ValueError("Pass source, the template file to copy into the asset.")
         if not owner:
             raise ValueError("A template belongs to a rig: pass the rig's name.")
-        with open(source, encoding="utf-8") as handle:
+        with open(source, encoding="utf-8-sig") as handle:
             text = handle.read()
         data = json.loads(text)
         if not isinstance(data, dict):

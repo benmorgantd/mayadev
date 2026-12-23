@@ -115,6 +115,41 @@ class TempRoot(unittest.TestCase):
             return handle.read()
 
 
+class ProjectJsonShapes(TempRoot):
+    """A project.json or a masks file that is saved with a BOM, or holds the wrong shape, reads or fails clearly."""
+
+    def raw(self, path, data: bytes):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.write(data)
+
+    def test_a_project_json_saved_with_a_byte_order_mark_loads(self):
+        folder = os.path.join(self.root, "shooter", "other")
+        self.raw(os.path.join(folder, "project.json"), b"\xef\xbb\xbf" + json.dumps(DEFAULT_PROJECT).encode("utf-8"))
+        self.assertEqual(Project(folder).asset_types, DEFAULT_PROJECT["assetTypes"])
+
+    def test_a_project_json_that_is_not_an_object_is_a_project_error(self):
+        folder = os.path.join(self.root, "shooter", "other")
+        self.raw(os.path.join(folder, "project.json"), b"[]")
+        with self.assertRaisesRegex(ProjectError, "project.json"):
+            Project(folder)
+
+    def test_a_file_type_with_no_path_is_a_project_error_naming_it(self):
+        folder = os.path.join(self.root, "shooter", "other")
+        data = json.loads(json.dumps(DEFAULT_PROJECT))
+        data["fileTypes"]["shapes"] = {"folder": False}
+        self.raw(os.path.join(folder, "project.json"), json.dumps(data).encode("utf-8"))
+        with self.assertRaisesRegex(ProjectError, "shapes"):
+            Project(folder)
+
+    def test_a_masks_file_that_is_not_an_object_is_a_library_error(self):
+        from bmaya.core.asset import library
+        path = os.path.join(self.root, "masks.json")
+        self.raw(path, b"[]")
+        with self.assertRaises(library.LibraryError):
+            library.read_masks(path, library.USER)
+
+
 class AssetIds(unittest.TestCase):
 
     def test_valid_ids_any_depth(self):

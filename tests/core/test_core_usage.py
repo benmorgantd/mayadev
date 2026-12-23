@@ -137,6 +137,13 @@ class Aliases(UsageCase):
             handle.write("{")
         self.assertEqual(usage.load_aliases(broken), {})
 
+    def test_aliases_that_are_not_an_object_mean_no_aliases(self):
+        wrong = os.path.join(self.folder, "wrong.json")
+        for text in ('{"aliases": ["a", "b"]}', '{"aliases": 5}', '[]'):
+            with open(wrong, "w") as handle:
+                handle.write(text)
+            self.assertEqual(usage.load_aliases(wrong), {}, text)
+
     def test_the_shipped_alias_file_is_valid_and_points_at_live_ids(self):
         with open(usage.ALIASES_FILE, encoding="utf-8") as handle:
             data = json.load(handle)

@@ -194,6 +194,10 @@ def read(path: str) -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("poses"), list) or not all(
             isinstance(pose, dict) and isinstance(pose.get("name"), str) for pose in data["poses"]):
         raise PoseFileError("it has no list of named poses")
+    for pose in data["poses"]:
+        for key, shape in (("drivers", dict), ("fixups", dict), ("controlPose", dict), ("combo", list)):
+            if pose.get(key) is not None and not isinstance(pose[key], shape):
+                raise PoseFileError(f"pose {pose['name']!r} has a {key} that is not {'an object' if shape is dict else 'a list'}")
     return data
 
 
@@ -202,8 +206,12 @@ def named_ids(poses: Iterable[dict]) -> tuple[set[str], set[str]]:
     drivers: set[str] = set()
     targets: set[str] = set()
     for pose in poses:
-        drivers.update(pose.get("drivers") or {})
-        targets.update(pose.get("fixups") or {})
+        if not isinstance(pose, dict):
+            continue
+        if isinstance(pose.get("drivers"), dict):   # a file that is not shaped so is a pose file's own problem, not a crash here
+            drivers.update(pose["drivers"])
+        if isinstance(pose.get("fixups"), dict):
+            targets.update(pose["fixups"])
     return drivers, targets
 
 

@@ -175,13 +175,13 @@ def read_state(template_path: str) -> tuple[LayoutState | None, str]:
     if not os.path.exists(path):
         return None, ""
     try:
-        with open(path, encoding="utf-8") as stream:
+        with open(path, encoding="utf-8-sig") as stream:
             data = json.load(stream)
         if not isinstance(data, dict):
             raise TypeError("not a JSON object")
         newer = file_version(data) > FORMAT_VERSION
         state = LayoutState.from_json(data if newer else migrate(data))
-    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         return None, f"Could not read {os.path.basename(path)} ({error}): the layout is made again and a save replaces that file."
     if newer:
         return state, (f"{os.path.basename(path)} is version {file_version(data)}, newer than this editor reads ({FORMAT_VERSION}): "
@@ -196,7 +196,7 @@ def load_state(template_path: str) -> LayoutState | None:
 def is_newer_on_disk(template_path: str) -> bool:
     """True when the sidecar was written by a newer version than this one: saving would drop what this version does not know."""
     try:
-        with open(sidecar_path(template_path), encoding="utf-8") as stream:
+        with open(sidecar_path(template_path), encoding="utf-8-sig") as stream:
             data = json.load(stream)
     except (OSError, ValueError):
         return False

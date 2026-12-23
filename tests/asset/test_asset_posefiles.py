@@ -43,6 +43,13 @@ class PoseFilesTests(unittest.TestCase):
     def file(self, entries=None, **kwargs):
         return posefiles.solver_file(self.asset, "poses", solver(**kwargs), entries or {})
 
+    def test_a_pose_whose_drivers_are_not_an_object_is_an_unreadable_file_not_a_crash(self):
+        for bad in ({"name": "a", "drivers": 5}, {"name": "a", "fixups": ["x"]}, {"name": "a", "combo": "ab"}):
+            path = self.write("poses/shoulderFix_00_L_CON.rigposes.json", poses=[bad])
+            found = self.file()
+            self.assertEqual(found.state, posefiles.UNREADABLE, bad)
+            os.remove(path)
+
     def test_a_solver_with_no_template_entry_uses_its_name_in_the_poses_folder(self):
         found = self.file()
         self.assertEqual((found.relative, found.source, found.state), ("poses/shoulderFix_00_L_CON.rigposes.json", "default", posefiles.NO_FILE))

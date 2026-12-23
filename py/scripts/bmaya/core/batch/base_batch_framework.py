@@ -74,10 +74,13 @@ class BaseBatchPackage:
         if not os.path.exists(json_path):
             raise FileNotFoundError(f"Configuration profile missing: {json_path}")
 
-        with open(json_path, "r", encoding="utf-8") as f:
+        with open(json_path, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
 
-        return cls(file_list=data.get("file_list", []), config_source_path=json_path)
+        file_list = data.get("file_list", []) if isinstance(data, dict) else None
+        if not isinstance(file_list, list) or not all(isinstance(path, str) for path in file_list):
+            raise ValueError(f"{json_path} must be an object with a file_list: a list of file paths.")
+        return cls(file_list=file_list, config_source_path=json_path)
 
     def execute(self, item_path: str | None) -> tuple[bool, str]:
         """Core execution hook. Must be overridden by individual test classes.

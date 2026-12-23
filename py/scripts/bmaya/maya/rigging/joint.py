@@ -13,6 +13,8 @@ def create_joint_at_selection_center():
     # Create joint at center
     cmds.select(cmds.polyListComponentConversion(toVertex=True))
     sel = cmds.ls(sl=1, flatten=1)
+    if not sel:
+        raise RuntimeError("Select a mesh, or its vertices, to put a joint at the center of.")
     sum_x = 0
     sum_y = 0
     sum_z = 0
