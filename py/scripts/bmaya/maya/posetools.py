@@ -27,12 +27,12 @@ from bmaya.maya.util.undo import undo_chunk
 def get_controls(nodes: list[str] | None = None, long: bool = False, limit: int | None = None) -> list[str]:
     """The rig controls among nodes, or among the selection when nodes is None. A rig control is a transform with a
     controlMarkup attribute and has no node type of its own, so cmds.ls(type=...) cannot find one. More than limit
-    transforms are not checked (one query each) and give an empty list."""
+    transforms are not checked and give an empty list."""
     transforms = (cmds.ls(nodes, long=long, type="transform") if nodes is not None
                   else cmds.ls(selection=True, long=long, type="transform")) or []
     if limit is not None and len(transforms) > limit:
         return []
-    return [node for node in transforms if rigmodules.query.is_control(node)]
+    return rigmodules.query.filter_controls(transforms, long=long)
 
 
 def get_selected_controls(long: bool = False) -> list[str]:
@@ -49,8 +49,8 @@ def get_scope() -> list[str]:
 def get_selected_modules(rig_root: str) -> list[str]:
     """The modules of the rig that the selection names: a selected module node, or the module of a selected
     control. Raises RuntimeError when it names none."""
-    module_nodes = {cmds.ls(control.module, long=True)[0]: control.module
-                    for control in rigmodules.query.get_rig_controls(rig_root)}
+    names = list(dict.fromkeys(control.module for control in rigmodules.query.get_rig_controls(rig_root)))
+    module_nodes = dict(zip(cmds.ls(names, long=True), names)) if names else {}   # one query for all of them
     modules = []
     for node in cmds.ls(selection=True, objectsOnly=True, long=True):
         control = rigmodules.query.find_control(node)

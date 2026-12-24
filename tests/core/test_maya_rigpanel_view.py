@@ -415,7 +415,7 @@ class SlotDriversSession(unittest.TestCase):
         session.space = None
         found = rigmodules.query.ControlSpace(self.POLE, ("Ik", "Chest"), -1, "", weights)
         patches = [mock.patch("maya.cmds.ls", return_value=[self.POLE]),
-                   mock.patch("rigmodules.query.is_control", return_value=True),
+                   mock.patch("rigmodules.query.filter_controls", return_value=[self.POLE]),
                    mock.patch("rigmodules.query.find_control_space", return_value=found),
                    mock.patch("maya.cmds.undoInfo"),
                    mock.patch("rigmodules.pose.key_controls")]
