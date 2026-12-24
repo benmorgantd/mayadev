@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import math
 import pathlib
 import string
 import tempfile
@@ -108,8 +109,8 @@ FILE_TYPE_COLORS = {
     "textures": "#a0a838", "rig": "#c0613a", "shapes": "#4aa3a3", "template": "#b8862a", "poses": "#cc5555",
 }
 FILE_TYPE_ICONS = {   # theme icon names (see icon())
-    "skeleton": "pose", "guides": "target", "markers": "key", "model": "eye", "weights": "mirror", "textures": "folder",
-    "rig": "module", "shapes": "pencil", "template": "save", "poses": "translate",
+    "skeleton": "bone", "guides": "pins", "markers": "axis", "model": "plane", "weights": "brush", "textures": "checker",
+    "rig": "pose", "shapes": "cv_circle", "template": "linked_squares", "poses": "bouncing_ball",
 }
 TILE_MIN_WIDTH = 150   # a tile is never narrower than this (more when the font is large); the grid shares out the rest of the width
 SIDEBAR_BACKGROUND = "#24262a"  # the template editor's properties sidebar: a little lighter than the window, with a fine grain over it
@@ -940,6 +941,101 @@ def _error_square(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> No
     _filled_dot(painter, size, color, 8, 11.4, 1.1)
 
 
+def _stroke_path(painter: QtGui.QPainter, size: int, path: QtGui.QPainterPath) -> None:
+    """Strokes a path given in the 16 grid with the painter's pen, whose width does not scale."""
+    painter.drawPath(QtGui.QTransform.fromScale(size / 16, size / 16).map(path))
+
+
+def _fill_path(painter: QtGui.QPainter, size: int, color: QtGui.QColor, path: QtGui.QPainterPath) -> None:
+    """Fills a path given in the 16 grid, with no outline."""
+    painter.fillPath(QtGui.QTransform.fromScale(size / 16, size / 16).map(path), color)
+
+
+def _bone(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """A bone on the diagonal: a shaft with two knobs at each end, as one outline."""
+    path = QtGui.QPainterPath()   # ten times the grid, so uniting the parts keeps the knobs round
+    path.addRect(QtCore.QRectF(-50, -13.5, 100, 27))
+    for x in (-52, 52):
+        for y in (-17.5, 17.5):
+            knob = QtGui.QPainterPath()
+            knob.addEllipse(QtCore.QPointF(x, y), 20.5, 20.5)
+            path = path.united(knob)
+    place = QtGui.QTransform()
+    place.translate(8, 8)
+    place.rotate(-45)
+    place.scale(0.1, 0.1)
+    _stroke_path(painter, size, place.map(path.simplified()))
+
+
+def _pins(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """Three hollow pins joined by dotted links: joints that are placed and not built."""
+    pins = ((3.4, 3.2), (11.6, 7), (6, 13))
+    path = QtGui.QPainterPath()
+    for x, y in pins:
+        path.addEllipse(QtCore.QPointF(x, y), 2, 2)
+    _stroke_path(painter, size, path)
+    for (ax, ay), (bx, by) in zip(pins, pins[1:]):
+        for t in (0.4, 0.6):
+            _filled_dot(painter, size, color, ax + (bx - ax) * t, ay + (by - ay) * t, 0.65)
+
+
+def _plane(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """A plane seen at an angle, three divisions each way."""
+    third_x, third_y = 7 / 3, 5.4 / 3   # one division along an edge; both edges leave the top corner, one each way
+    lines = [((8 + i * third_x, 2.6 + i * third_y), (1 + i * third_x, 8 + i * third_y)) for i in range(4)]
+    lines += [((8 - i * third_x, 2.6 + i * third_y), (15 - i * third_x, 8 + i * third_y)) for i in range(4)]
+    _strokes(*lines)(painter, size, color)
+
+
+def _brush(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """A paintbrush: an outlined handle and solid bristles that curl to a tip at the lower left."""
+    _strokes(((7.2, 7.4), (13, 1.6), (14.4, 3), (8.6, 8.8)))(painter, size, color)
+    bristles = QtGui.QPainterPath(QtCore.QPointF(6.1, 7.7))
+    bristles.cubicTo(3.6, 7.6, 2.9, 9.6, 2.9, 11.2)
+    bristles.cubicTo(2.9, 12.6, 2.2, 13.4, 1.2, 13.9)
+    bristles.cubicTo(4.4, 15.2, 8.6, 14, 8.4, 10)
+    bristles.closeSubpath()
+    _fill_path(painter, size, color, bristles)
+
+
+def _checker(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """A 2 x 2 checkerboard."""
+    squares = QtGui.QPainterPath()
+    squares.addRect(QtCore.QRectF(2.5, 2.5, 5.5, 5.5))
+    squares.addRect(QtCore.QRectF(8, 8, 5.5, 5.5))
+    _fill_path(painter, size, color, squares)
+    _strokes(((2.5, 2.5), (13.5, 2.5), (13.5, 13.5), (2.5, 13.5), (2.5, 2.5)))(painter, size, color)
+
+
+def _cv_circle(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """A control's curve: a circle with a CV at each quarter."""
+    circle = QtGui.QPainterPath()
+    circle.addEllipse(QtCore.QPointF(8, 8), 5.4, 5.4)
+    _stroke_path(painter, size, circle)
+    cvs = QtGui.QPainterPath()
+    for x, y in ((8, 2.6), (13.4, 8), (8, 13.4), (2.6, 8)):
+        cvs.addRect(QtCore.QRectF(x - 1.6, y - 1.6, 3.2, 3.2))
+    _fill_path(painter, size, color, cvs)
+
+
+def _linked_squares(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """Two squares joined by a curve: two nodes of a graph and their edge."""
+    path = QtGui.QPainterPath()
+    path.addRect(QtCore.QRectF(1.5, 1.8, 4.6, 4.6))
+    path.addRect(QtCore.QRectF(9.9, 9.6, 4.6, 4.6))
+    path.moveTo(6.1, 4.1)
+    path.cubicTo(11, 4.1, 5, 11.9, 9.9, 11.9)
+    _stroke_path(painter, size, path)
+
+
+def _bouncing_ball(painter: QtGui.QPainter, size: int, color: QtGui.QColor) -> None:
+    """A solid ball over its ghost, a dotted circle."""
+    _filled_dot(painter, size, color, 8, 4, 3.3)
+    for i in range(8):
+        angle = math.radians(22.5 + 45 * i)
+        _filled_dot(painter, size, color, 8 + 3 * math.cos(angle), 11.7 + 3 * math.sin(angle), 0.62)
+
+
 # icon name -> (colour field of the palette, painter function). The shapes are in a 16 x 16 grid.
 _ICONS = {
     "chevron_down": ("text", _polyline((3.5, 6), (8, 10.5), (12.5, 6))),
@@ -988,6 +1084,18 @@ _ICONS = {
     "pencil": ("text", _strokes(((3, 13), (3.5, 10), (11, 2.5), (13.5, 5), (6, 12.5), (3, 13)), ((9, 4.5), (11.5, 7)))),
     # a folder with its tab
     "folder": ("text", _strokes(((2, 4.5), (6.5, 4.5), (8, 6.5), (14, 6.5), (14, 13), (2, 13), (2, 4.5)))),
+    # the Asset Editor's file types (FILE_TYPE_ICONS)
+    "bone": ("text", _bone),
+    "pins": ("text", _pins),
+    # three arrows from one origin
+    "axis": ("text", _strokes(((6, 10), (6, 1.8)), ((3.8, 4), (6, 1.8), (8.2, 4)), ((6, 10), (14.2, 10)),
+                              ((12, 7.8), (14.2, 10), (12, 12.2)), ((6, 10), (2, 14)), ((2, 11.2), (2, 14), (4.8, 14)))),
+    "plane": ("text", _plane),
+    "brush": ("text", _brush),
+    "checker": ("text", _checker),
+    "cv_circle": ("text", _cv_circle),
+    "linked_squares": ("text", _linked_squares),
+    "bouncing_ball": ("text", _bouncing_ball),
     # a note's icons, in the accent and warning colours: a circle with an i, and a triangle with an exclamation mark
     "info": ("accent_hover", _info),
     "warning": ("warning", _warning),
@@ -1084,6 +1192,7 @@ def icon(name: str, palette: Palette = DARK) -> QtGui.QIcon:
     """A theme icon for widgets that set one in code (button.setIcon(theme.icon("key"))). The names are the keys of
     _ICONS: chevron_down, chevron_right, chevron_up, check, dot (the last two are white, for the accent colour), and,
     in the text colour, plus, minus, close, mirror, rotate, scale, translate, key, pose, module, save, load, eye, target, pencil and folder,
+    the Asset Editor's file types (bone, pins, axis, plane, brush, checker, cv_circle, linked_squares and bouncing_ball),
     and two coloured ones for a note: info (the accent, a circle with an i) and warning (a triangle with an exclamation mark), and error_square (the same in a red square)."""
     return QtGui.QIcon(str(icon_folder(palette) / f"{name}.png"))
 
